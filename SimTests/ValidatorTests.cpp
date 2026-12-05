@@ -5,10 +5,10 @@
  *          1. healthy worlds never trip it (no false alarms),
  *          2. calling it never changes a simulation (it is read-only),
  *          3. deliberately corrupted worlds are always caught, with a useful message.
- * Dependencies: TestHarness.h, World.h. Called by: main.cpp.
+ * Dependencies: TestHarness.h (makeBase), Tuning.h, World.h. Called by: main.cpp.
  */
 #include "TestHarness.h"
-#include "Tuning.h"       // Tune::FOOD_MAX
+#include "Tuning.h"       // Tune::FOOD_MAX, FOOD_DROP, FOOD_SEED_PERCENT
 #include <algorithm>
 #include <functional>
 #include <vector>
@@ -16,7 +16,11 @@
 
 namespace th {
 
-    /** 1. Many seeds and grid sizes, validated after every tick and every spawn/clear. */
+    /**
+     * 1. Many seeds and grid sizes, fed and starving, sparse and crowded, validated after
+     *    every tick and every spawn and clear. Because validate() checks the energy ledger
+     *    and pool bounds (I13-I15), this soak also covers every energy phase end to end.
+     */
     static void testHealthyWorlds(Stats& s) {
         long validations = 0;
         bool allClean = true;
@@ -24,6 +28,7 @@ namespace th {
             const bool small = (seed % 2) != 0;
             World w(small ? 30 : 60, small ? 20 : 40);
             w.rng.seed(uint32_t(seed));
+            if (seed % 4 != 0) w.seedFood(Tune::FOOD_SEED_PERCENT);   // most worlds fed, some starving
             w.spawnRandom(seed % 3 == 0 ? 120 : 40);          // some very crowded worlds
 
             auto verify = [&](const char* when, int tick) {
@@ -68,11 +73,7 @@ namespace th {
 
     /** 3. Every corruption must be detected, with a message naming the problem. */
     static void testCorruptionIsDetected(Stats& s) {
-        World base(30, 20);
-        base.rng.seed(7);
-        base.seedFood(100);                     // worms must have food, or they starve before the test starts
-        base.spawnRandom(10);
-        for (int t = 0; t < 60; ++t) base.step();
+        World base = makeBase();
 
         // Pick a victim worm with a body of at least 4 segments.
         size_t K = base.orgs.size();
@@ -125,9 +126,10 @@ namespace th {
             { "genome.growThreshold above 100",  "growThreshold",            [&](World& w) { w.orgs[K].genome.growThreshold = 101; } },
             { "genome.moveWeight not a number",  "moveWeight",               [&](World& w) { w.orgs[K].genome.moveWeight[4] = std::numeric_limits<float>::quiet_NaN(); }},
             { "genome.moveWeight negative",      "moveWeight",               [&](World& w) { w.orgs[K].genome.moveWeight[2] = -0.5f; } },
-            { "genome.moveWeight[6] (stay) negative", "moveWeight",           [&](World& w) { w.orgs[K].genome.moveWeight[6] = -1.0f; } },
+            { "genome.moveWeight[6] (stay) negative", "moveWeight",           [&](World& w) { w.orgs[K].genome.moveWeight[Genome::STAY] = -1.0f; } },
             { "body longer than targetLength",   "more than genome.target",  [&](World& w) { w.orgs[K].genome.targetLength = 2; } },
             { "tail type = empty",               "invalid cell type",        [&](World& w) { w.orgs[K].genome.tailType = T_EMPTY; } },
+            { "head type past T_COUNT",          "invalid cell type",        [&](World& w) { w.orgs[K].genome.headType = T_COUNT; } },
             { "facing out of range",             "facing",                   [&](World& w) { w.orgs[K].facing = 9; } },
             { "grid array wrong size",           "w*h elements",             [&](World& w) { w.grid.hp.pop_back(); } },
             { "grid food array wrong size",      "w*h elements",              [&](World& w) { w.grid.food.pop_back(); } },
@@ -171,4 +173,4 @@ namespace th {
         testCorruptionIsDetected(s);
     }
 
-} // namespace th
+} // namespace th

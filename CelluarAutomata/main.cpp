@@ -9,8 +9,8 @@
  *     HexGrid.h         flat structure-of-arrays grid + neighbor table
  *     Genome.h/.cpp     heritable body plan and behavior parameters
  *     Organism.h        per-worm state, Intent (a proposed move)
- *     World.h/.cpp      invariants I1-I11 and the tick pipeline
- *                       (DECIDE -> RESOLVE -> APPLY)
+ *     World.h/.cpp      invariants I1-I15 and the tick pipeline (DECIDE -> RESOLVE
+ *                       -> APPLY -> EAT -> METABOLISM -> ENVIRONMENT)
  *   Presentation (the only code allowed to include raylib.h)
  *     Render.h/.cpp     hex geometry, colors, view modes, drawing
  *     main.cpp          this file
@@ -18,8 +18,8 @@
  * LAYERING RULES
  *   - Simulation files never include raylib.h or Render.h.
  *   - The render layer reads the grid; it never mutates the World.
- *      - World state changes only through World::step(), spawn(), spawnRandom()
- *        and clear(), called from the driver and never while drawing.
+ *   - World state changes only through World::step(), spawn(), spawnRandom(),
+ *     seedFood() and clear(), called from the driver and never while drawing.
  */
 
 /*
@@ -156,4 +156,4 @@ int main() {
     }
     CloseWindow();
     return 0;
-}
+}

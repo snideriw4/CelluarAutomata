@@ -11,6 +11,7 @@
 
 int main() {
     th::Stats stats;
+    th::runCoreTests(stats);
     th::runValidatorTests(stats);
     th::runEnergyTests(stats);
     th::runRegressionTests(stats);
@@ -19,4 +20,4 @@ int main() {
     std::printf("%s\n", stats.failures ? "RESULT: FAILED"
         : (stats.pending ? "RESULT: PASSED (with pending items)" : "RESULT: PASSED"));
     return stats.failures ? 1 : 0;
-}
+}

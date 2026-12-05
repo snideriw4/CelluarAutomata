@@ -5,7 +5,7 @@
  * Dependencies: World.h (simulation only). No raylib, by design: if the
  * simulation ever starts depending on graphics code, this project stops
  * compiling, which is exactly the point.
- * Used by: ValidatorTests.cpp, RegressionTests.cpp, main.cpp.
+ * Used by: every test file (CoreTests, ValidatorTests, EnergyTests, RegressionTests) and main.cpp.
  */
 #include <cstdint>
 #include <cstdio>
@@ -74,9 +74,46 @@ namespace th {
         return h;
     }
 
-    // Test groups (each defined in its own .cpp, called from main.cpp).
+    // ---- shared fixtures ----
+
+    /** @brief Index of the first living worm with at least `minLen` segments, or w.orgs.size() if none. */
+    inline size_t findWorm(const World& w, size_t minLen) {
+        for (size_t i = 0; i < w.orgs.size(); ++i)
+            if (w.orgs[i].alive && w.orgs[i].body.size() >= minLen) return i;
+        return w.orgs.size();
+    }
+
+    /**
+     * @brief A fed 30x20 world (rng seed 7, 10 random worms) run for 60 ticks, so it holds
+     *        several multi-segment worms. The common starting point of the corruption,
+     *        energy and clear tests.
+     */
+    inline World makeBase() {
+        World w(30, 20);
+        w.rng.seed(7);
+        w.seedFood(100);                     // worms must have food, or they starve before the test starts
+        w.spawnRandom(10);
+        for (int t = 0; t < 60; ++t) w.step();
+        return w;
+    }
+
+    /** @brief Set a tile's food by hand, keeping the energy ledger exact (I15). */
+    inline void setFood(World& w, size_t tile, int amount) {
+        const int before = w.grid.food[tile];
+        if (amount >= before) w.energyIn += amount - before; else w.energyOut += before - amount;
+        w.grid.food[tile] = uint16_t(amount);
+    }
+
+    /** @brief Set a worm's energy by hand, keeping the energy ledger exact (I15). */
+    inline void setEnergy(World& w, Organism& o, int amount) {
+        if (amount >= o.energy) w.energyIn += amount - o.energy; else w.energyOut += o.energy - amount;
+        o.energy = amount;
+    }
+
+    // Test groups (each defined in its own .cpp, called from main.cpp in this order).
+    void runCoreTests(Stats& s);
     void runValidatorTests(Stats& s);
     void runEnergyTests(Stats& s);
     void runRegressionTests(Stats& s);
 
-} // namespace th
+} // namespace th

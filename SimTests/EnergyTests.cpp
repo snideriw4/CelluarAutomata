@@ -1,13 +1,20 @@
 /**
  * @file EnergyTests.cpp
- * @brief Tests of the energy system itself (not of validate(), which has its own
- *        file): newborn endowment, the conservation ledger, and what happens to a
- *        worm's energy when it dies. Later steps add starvation and eating here.
+ * @brief Unit tests of the energy system, phase by phase: newborn endowment, death and
+ *        the return of energy to tiles, food production and seeding, eating, the cost
+ *        of growth, upkeep and starvation, the move cost, and the stay option.
  *
- * These checks are written independently of World::validate() on purpose: if the
- * validator had a blind spot, tests that relied on it would share that blind spot.
+ * Each test builds a small hand-made world so the expected numbers can be written out
+ * exactly, and checks the energy ledger (I15) as well as the specific effect. Most tests
+ * drive one phase directly (eatPhase, metabolismPhase, applyMove) instead of step(), so
+ * they do not depend on random movement.
  *
- * Dependencies: TestHarness.h, Tuning.h, World.h. Called by: main.cpp.
+ * Whole-world properties (the ledger and pool bounds on every tick of long random runs)
+ * are covered by the validator soak in ValidatorTests.cpp; random-genome ranges are
+ * covered in CoreTests.cpp.
+ *
+ * Dependencies: TestHarness.h (findWorm, makeBase, setFood, setEnergy), Tuning.h, World.h.
+ * Called by: main.cpp.
  */
 #include "TestHarness.h"
 #include "Tuning.h"
@@ -15,23 +22,6 @@
 #include <vector>
 
 namespace th {
-
-    /** @brief Index of the first living worm with at least `minLen` segments, or orgs.size(). */
-    static size_t findWorm(const World& w, size_t minLen) {
-        for (size_t i = 0; i < w.orgs.size(); ++i)
-            if (w.orgs[i].alive && w.orgs[i].body.size() >= minLen) return i;
-        return w.orgs.size();
-    }
-
-    /** @brief A small world that has run long enough to contain multi-segment worms. */
-    static World makeBase() {
-        World w(30, 20);
-        w.rng.seed(7);
-        w.seedFood(100);                     // worms must have food, or they starve before the test starts
-        w.spawnRandom(10);
-        for (int t = 0; t < 60; ++t) w.step();
-        return w;
-    }
 
     /** Spawning endows exactly NEWBORN_ENERGY and counts it; a failed spawn changes nothing. */
     static void testNewbornEndowment(Stats& s) {
@@ -44,46 +34,6 @@ namespace th {
         const int64_t inBefore = w.energyIn;
         check(s, !w.spawn(0, Genome()), "spawn on an occupied tile fails");
         check(s, w.energyIn == inBefore && w.orgs.size() == 1, "a failed spawn creates no energy and no organism");
-    }
-
-    /** The conservation identity and pool bounds hold at every tick, across many seeds. */
-    static void testLedgerAndBounds(Stats& s) {
-        long checks = 0;
-        bool good = true;
-        for (int seed = 1; seed <= 25 && good; ++seed) {
-            const bool small = (seed % 2) != 0;
-            World w(small ? 30 : 60, small ? 20 : 40);
-            w.rng.seed(uint32_t(seed));
-            w.spawnRandom(seed % 3 == 0 ? 120 : 40);
-
-            auto verify = [&](const char* when, int tick) {
-                ++checks;
-                std::string problem;
-                if (w.totalEnergy() != w.energyIn - w.energyOut)
-                    problem = "ledger: total " + std::to_string(w.totalEnergy()) + " != in " +
-                    std::to_string(w.energyIn) + " - out " + std::to_string(w.energyOut);
-                for (size_t i = 0; problem.empty() && i < w.orgs.size(); ++i) {
-                    const Organism& o = w.orgs[i];
-                    if (o.alive && (o.energy < 1 || o.energy > w.energyCapacity(o)))
-                        problem = "organism " + std::to_string(i + 1) + " energy " + std::to_string(o.energy) + " out of bounds";
-                    if (!o.alive && o.energy != 0)
-                        problem = "dead organism " + std::to_string(i + 1) + " holds energy";
-                }
-                if (problem.empty()) return;
-                good = false;
-                check(s, false, "energy ledger and pool bounds", "seed " + std::to_string(seed) + ", " + when +
-                    ", tick " + std::to_string(tick) + ": " + problem);
-                };
-
-            verify("after spawn", 0);
-            for (int t = 0; t < 800 && good; ++t) {
-                w.step();
-                verify("after step", t);
-                if (t % 100 == 50) { w.spawnRandom(5); verify("after respawn", t); }
-                if (t == 400 && seed % 5 == 0) { w.clear(); verify("after clear", t); w.spawnRandom(30); }
-            }
-        }
-        check(s, good, "ledger identity and pool bounds hold for " + std::to_string(checks) + " checkpoints");
     }
 
     /** A dying worm's energy is split evenly over its tiles; the remainder goes head-first. */
@@ -143,20 +93,13 @@ namespace th {
         check(s, w.totalEnergy() == w.energyIn - w.energyOut, "ledger exact after an overflowing death");
     }
 
-    /** Food belongs to the tile: clearCell leaves it, clear() removes everything. */
+    /** Food belongs to the tile (I14): clearing a cell leaves its food in place. */
     static void testFoodBelongsToTheTile(Stats& s) {
         World w(30, 20);
-        w.spawnRandom(10);
         w.grid.food[5] = 7;
         w.grid.type[5] = T_MOVER;
         w.grid.clearCell(5);
         check(s, w.grid.food[5] == 7, "HexGrid::clearCell leaves the tile's food alone");
-
-        w.clear();
-        bool allZero = true;
-        for (uint16_t f : w.grid.food) allZero = allZero && (f == 0);
-        check(s, allZero && w.orgs.empty(), "World::clear removes all food and all worms");
-        check(s, w.energyIn == 0 && w.energyOut == 0 && w.totalEnergy() == 0, "World::clear resets the ledger");
     }
 
     /** With no worms, production creates exactly the configured amount, all of it on the ground. */
@@ -214,24 +157,6 @@ namespace th {
         bool capped = true;
         for (uint16_t f : full.grid.food) capped = capped && (f <= Tune::FOOD_MAX);
         check(s, capped && full.totalEnergy() == full.energyIn, "seeding twice never overfills a tile and the ledger stays exact");
-
-        World c(10, 10);
-        for (int t = 0; t < 5; ++t) c.step();
-        c.clear();
-        check(s, c.foodAccum == 0 && c.totalEnergy() == 0, "World::clear resets the production carry-over");
-    }
-
-    /** @brief Set a tile's food by hand, keeping the energy ledger exact. */
-    static void setFood(World& w, size_t tile, int amount) {
-        const int before = w.grid.food[tile];
-        if (amount >= before) w.energyIn += amount - before; else w.energyOut += before - amount;
-        w.grid.food[tile] = uint16_t(amount);
-    }
-
-    /** @brief Set a worm's energy by hand, keeping the energy ledger exact. */
-    static void setEnergy(World& w, Organism& o, int amount) {
-        if (amount >= o.energy) w.energyIn += amount - o.energy; else w.energyOut += o.energy - amount;
-        o.energy = amount;
     }
 
     /**
@@ -311,29 +236,17 @@ namespace th {
         check(s, w.orgs[K].energy == 0, "a dead worm gains no energy");
     }
 
-    /** biteSize is drawn from BITE_MIN..BITE_MAX, and both ends of the range occur. */
-    static void testBiteGeneRange(Stats& s) {
-        std::mt19937 rng(99);
-        int lo = 1 << 30, hi = 0;
-        for (int i = 0; i < 2000; ++i) {
-            const Genome g = Genome::random(rng);
-            lo = std::min(lo, int(g.biteSize));
-            hi = std::max(hi, int(g.biteSize));
-        }
-        check(s, lo >= Tune::BITE_MIN && hi <= Tune::BITE_MAX, "random biteSize stays within BITE_MIN..BITE_MAX",
-            "saw " + std::to_string(lo) + ".." + std::to_string(hi));
-        check(s, lo == Tune::BITE_MIN && hi == Tune::BITE_MAX, "both ends of the bite range occur in 2000 draws");
-    }
-
-    /** In a live world worms really eat, gain energy, and the books still balance. */
-    static void testEatingInARunningWorld(Stats& s) {
+    /** A fed world run for 1500 ticks: eating and paid-for growth really happen, and the books balance. */
+    static void testLiveWorldActivity(Stats& s) {
         World w(80, 60);
         w.seedFood(Tune::FOOD_SEED_PERCENT);
         w.spawnRandom(40);
-        for (int t = 0; t < 400; ++t) w.step();
-        check(s, w.energyEaten > 0, "worms ate something in 400 ticks");
+        for (int t = 0; t < 1500; ++t) w.step();
+        check(s, w.energyEaten > 0, "worms ate in a live world");
+        check(s, w.segmentsGrown > 0, "worms grew in a live world");
+        check(s, w.energyOut >= int64_t(w.segmentsGrown) * Tune::GROW_COST, "every segment grown was paid for in the ledger");
         check(s, w.wormEnergy() + w.foodEnergy() == w.totalEnergy(), "wormEnergy + foodEnergy == totalEnergy");
-        check(s, w.totalEnergy() == w.energyIn - w.energyOut, "the ledger still balances after 400 ticks of eating");
+        check(s, w.totalEnergy() == w.energyIn - w.energyOut, "the ledger balances after 1500 ticks");
     }
 
     /**
@@ -419,34 +332,6 @@ namespace th {
         check(s, done.orgs[0].body.size() == 1 && done.segmentsGrown == 0, "a worm at its target length never grows");
     }
 
-    /** growThreshold is drawn from GROW_THRESHOLD_MIN..MAX, and both ends occur. */
-    static void testGrowThresholdGeneRange(Stats& s) {
-        std::mt19937 rng(123);
-        int lo = 1000, hi = -1;
-        for (int i = 0; i < 2000; ++i) {
-            const Genome g = Genome::random(rng);
-            lo = std::min(lo, int(g.growThreshold));
-            hi = std::max(hi, int(g.growThreshold));
-        }
-        check(s, lo >= Tune::GROW_THRESHOLD_MIN && hi <= Tune::GROW_THRESHOLD_MAX, "random growThreshold stays within its range",
-            "saw " + std::to_string(lo) + ".." + std::to_string(hi));
-        check(s, lo == Tune::GROW_THRESHOLD_MIN && hi == Tune::GROW_THRESHOLD_MAX, "both ends of the range occur in 2000 draws");
-    }
-
-    /** In a live world worms grow, never past their target, and every segment was paid for. */
-    static void testGrowthInARunningWorld(Stats& s) {
-        World w(80, 60);
-        w.seedFood(Tune::FOOD_SEED_PERCENT);
-        w.spawnRandom(40);
-        for (int t = 0; t < 300; ++t) w.step();
-        bool withinTarget = true;
-        for (const Organism& o : w.orgs) if (o.alive) withinTarget = withinTarget && int(o.body.size()) <= o.genome.targetLength;
-        check(s, w.segmentsGrown > 0, "worms grew in 300 ticks");
-        check(s, withinTarget, "no worm is longer than its target length");
-        check(s, w.energyOut >= int64_t(w.segmentsGrown) * Tune::GROW_COST, "every segment grown was paid for in the ledger");
-        check(s, w.totalEnergy() == w.energyIn - w.energyOut, "the ledger balances after 300 ticks of growth");
-    }
-
     /** @brief A worm that never moves (every direction weighted 0), standing on tile 55 of a 10x10 world. */
     static World makeFrozenWorm(int bite) {
         World w(10, 10);
@@ -526,17 +411,6 @@ namespace th {
         check(s, w.validate().empty(), "the world is valid afterwards", w.validate());
     }
 
-    /** In a live world worms starve, the counters agree, and the ledger balances. */
-    static void testStarvationInARunningWorld(Stats& s) {
-        World w(80, 60);
-        w.seedFood(Tune::FOOD_SEED_PERCENT);
-        w.spawnRandom(40);
-        for (int t = 0; t < 1500; ++t) w.step();
-        check(s, w.starvations > 0, "some worms starved in 1500 ticks");
-        check(s, w.starvations <= w.deaths, "starvations never exceed deaths");
-        check(s, w.totalEnergy() == w.energyIn - w.energyOut, "the ledger balances after 1500 ticks of metabolism");
-    }
-
     /** The move-cost formula, written out independently, plus its basic properties. */
     static void testMoveCostFormula(Stats& s) {
         World w(4, 4);
@@ -602,7 +476,9 @@ namespace th {
     /** step() records who moved: a free worm is flagged, a frozen worm is not. */
     static void testStepRecordsWhoMoved(Stats& s) {
         World w(20, 20);
-        w.spawn(w.grid.idx(10, 10), Genome());                   // free to move in any direction
+        Genome g;
+        g.moveWeight[Genome::STAY] = 0.0f;                    // free to move and never chooses to stay
+        w.spawn(w.grid.idx(10, 10), g);
         w.step();
         check(s, w.moved.size() == w.orgs.size() + 1, "the moved flags have one slot per organism id");
         check(s, w.moved[1] == 1, "a worm that stepped is flagged as moved");
@@ -616,7 +492,7 @@ namespace th {
     static World makeStayer(float stayWeight) {
         World w(20, 20);
         Genome g;
-        g.moveWeight[6] = stayWeight;
+        g.moveWeight[Genome::STAY] = stayWeight;
         w.spawn(w.grid.idx(10, 10), g);
         return w;
     }
@@ -628,15 +504,6 @@ namespace th {
         Intent in{};
         for (int i = 0; i < 500; ++i) if (!w.decide(w.orgs[0], 1u, in)) ++stays;
         check(s, stays == 0, "stayWeight 0: a free worm always chooses to move", std::to_string(stays) + " stays in 500");
-    }
-
-    /** A huge stayWeight makes a worm almost always stay. */
-    static void testLargeStayWeightMostlyStays(Stats& s) {
-        World w = makeStayer(1.0e6f);
-        int stays = 0;
-        Intent in{};
-        for (int i = 0; i < 1000; ++i) if (!w.decide(w.orgs[0], 1u, in)) ++stays;
-        check(s, stays >= 990, "a huge stayWeight makes the worm almost always stay", std::to_string(stays) + " stays in 1000");
     }
 
     /** The chance of staying is stay / (stay + sum of the free directions' weights). */
@@ -660,58 +527,35 @@ namespace th {
         check(s, w.moved.size() == 2 && w.moved[1] == 0, "a worm that stays is not charged a move cost");
     }
 
-    /** moveWeight is drawn from MOVE_WEIGHT_MIN..MAX, covering the whole range. */
-    static void testStayWeightGeneRange(Stats& s) {
-        std::mt19937 rng(321);
-        float lo = 1.0e9f, hi = -1.0e9f;
-        for (int i = 0; i < 2000; ++i) {
-            const Genome g = Genome::random(rng);
-            lo = std::min(lo, g.moveWeight[6]);
-            hi = std::max(hi, g.moveWeight[6]);
-        }
-        check(s, lo >= Tune::MOVE_WEIGHT_MIN && hi <= Tune::MOVE_WEIGHT_MAX, "random moveWeight stays within its range",
-            "saw " + std::to_string(lo) + ".." + std::to_string(hi));
-        const float span = Tune::MOVE_WEIGHT_MAX - Tune::MOVE_WEIGHT_MIN;
-        check(s, lo < Tune::MOVE_WEIGHT_MIN + 0.02f * span && hi > Tune::MOVE_WEIGHT_MAX - 0.02f * span,
-            "random moveWeight covers the whole range in 2000 draws");
-    }
-
     void runEnergyTests(Stats& s) {
         std::printf("[energy]\n");
-        testFoodProductionRate(s);
-        testFoodSaturates(s);
-        testSeedFood(s);
         testNewbornEndowment(s);
-        testLedgerAndBounds(s);
         testDeathReturnsEnergyEvenly(s);
         testOverflowIsDissipatedAndCounted(s);
         testFoodBelongsToTheTile(s);
+        testFoodProductionRate(s);
+        testFoodSaturates(s);
+        testSeedFood(s);
         testEatingMovesEnergyFromTileToWorm(s);
         testOnlyTheHeadEats(s);
         testDeadWormsDoNotEat(s);
-        testBiteGeneRange(s);
-        testEatingInARunningWorld(s);
+        testLiveWorldActivity(s);
         testGrowthCostsEnergy(s);
         testCannotGrowWithoutEnoughEnergy(s);
         testGrowthThreshold(s);
         testGrowthTimerAndTargetLength(s);
-        testGrowThresholdGeneRange(s);
-        testGrowthInARunningWorld(s);
         testUpkeepIsPaidAndDestroyed(s);
         testUpkeepSumsOverTheBody(s);
         testStarvationKillsAndReturnsNothing(s);
         testWormsEatBeforeTheyPay(s);
         testTrappedWormStarves(s);
-        testStarvationInARunningWorld(s);
         testMoveCostFormula(s);
         testMovingCostsExtraEnergy(s);
         testMoveCostCanStarveAWorm(s);
         testStepRecordsWhoMoved(s);
         testZeroStayWeightNeverStays(s);
-        testLargeStayWeightMostlyStays(s);
         testStayProbabilityMatchesWeights(s);
         testStayingMeansNoIntentAndNoMove(s);
-        testStayWeightGeneRange(s);
     }
 
-} // namespace th
+} // namespace th

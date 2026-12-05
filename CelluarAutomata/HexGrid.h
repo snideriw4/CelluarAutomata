@@ -68,7 +68,7 @@ struct HexGrid {
      * @param index Flat index of the source cell (must be valid).
      * @param dir   0..5, counter-clockwise from east (0=E 1=NE 2=NW 3=W 4=SW 5=SE).
      * @return Flat index of the neighbor, or -1 if it falls off the grid.
-     * Called by: World::decide.
+     * Called by: World::decide, World::validate, tests.
      * @warning dir outside 0..5 indexes past DIRS[][] (undefined behavior).
      *          Callers compute it as (facing + rel) % 6.
      * @warning Always check for -1 before using the result as an index.
@@ -103,4 +103,4 @@ struct HexGrid {
         std::fill(hp.begin(), hp.end(), uint8_t(0));
         std::fill(food.begin(), food.end(), uint16_t(0));
     }
-};
+};

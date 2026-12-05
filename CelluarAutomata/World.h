@@ -1,11 +1,13 @@
 #pragma once
 /**
  * @file World.h
- * @brief Simulation state and the tick pipeline (DECIDE -> RESOLVE -> APPLY).
- * Dependencies: HexGrid.h, Genome.h, Organism.h, Tuning.h. No raylib, by design:
- * the simulation must stay buildable and testable without any graphics code.
- * Used by: the driver (main) and the render layer (read-only).
- * Implementation: World.cpp (clear, aliveCount and the constructor stay inline).
+ * @brief Simulation state, the project invariants, and the tick pipeline
+ *        (DECIDE -> RESOLVE -> APPLY -> EAT -> METABOLISM -> ENVIRONMENT).
+ * Dependencies: HexGrid.h, Genome.h, Organism.h (World.cpp also uses Tuning.h).
+ * No raylib, by design: the simulation must stay buildable and testable without
+ * any graphics code.
+ * Used by: the driver (main), SimTests. The render layer only sees world.grid.
+ * Implementation: World.cpp (the constructor and aliveCount stay inline).
  */
 #include <cstdint>
 #include <random>
@@ -40,8 +42,8 @@
   *                  Organism::body / Organism::hp. grid.hp is a render-only
   *                  mirror; never use it for simulation logic.
   *  I7  Phases.     DECIDE may mutate only the RNG and scratch buffers. RESOLVE
-  *                  may mutate only scratch buffers and stats. APPLY, EAT, METABOLISM,
-  *                  and ENVIRONMENT - are the only phases that change world state.
+  *                  may mutate only scratch buffers and stats. Only APPLY, EAT,
+  *                  METABOLISM and ENVIRONMENT change world state.
   *  I8  Targets.    decide() only targets cells that are EMPTY in the snapshot,
   *                  and resolve gives each cell at most one winner, so APPLY
   *                  moves can never overlap. Letting a head target an occupied
@@ -50,8 +52,13 @@
   *  I9  Directions. dir and rel are always 0..5 (0=E 1=NE 2=NW 3=W 4=SW 5=SE,
   *                  counter-clockwise). HexGrid::neighbor() returns -1 off the
   *                  edge, so always check. HexGrid::idx() does no bounds checks.
-  *  I10 Genome.     period must be 1..4, growInterval >= 1, targetLength >= 1.
-  *                  Zero causes modulo-by-zero; period > 4 reads past pattern[].
+  *                  moveWeight[Genome::STAY] is a choice, not a direction: it
+  *                  never becomes a dir, a rel or an Intent.
+  *  I10 Genome.     period 1..4, growInterval >= 1, targetLength >= 1,
+  *                  growThreshold <= 100, every moveWeight[] >= 0 and not NaN.
+  *                  A zero period or interval divides by zero; period > 4 reads
+  *                  past pattern[]; a negative or NaN weight makes
+  *                  std::discrete_distribution undefined.
   *  I11 Randomness. All randomness comes from World::rng. Never put two
   *                  RNG-consuming calls in one argument list (C++ leaves the
   *                  evaluation order unspecified). std:: distributions are not
@@ -59,7 +66,7 @@
   *                  identically only for the same compiler + library build.
   *  I12 Validation. World::validate() is the executable form of this list. It checks
   *                  I1, I3-I6, I8 (no shared cells), I9 (facing), I10 and I13-I15,
-  *                  plus the `deaths` bookkeeping. Whenever you add or change an
+  *                  plus the `deaths`/`starvations` bookkeeping. Whenever you add or change an
   *                  invariant here, change validate() in the same commit.
   *  I13 Energy pool. A living worm has 1 <= energy <= energyCapacity() (the sum of
   *                  Tune::CAPACITY over its segments); a dead worm has energy == 0.
@@ -78,9 +85,9 @@
   /**
    * @brief The whole simulation state plus the tick pipeline.
    *
-   * Owns the grid, the organism list, the RNG, and per-tick scratch buffers.
-   * Tick order (see step()): DECIDE -> RESOLVE -> APPLY. Rendering reads the
-   * grid only and must never mutate the world.
+   * Owns the grid, the organism list, the RNG, the statistics, the energy ledger
+   * and per-tick scratch buffers. Tick order: see step(). Rendering reads the grid
+   * only and must never mutate the world.
    *
    * @note The scratch vectors (intents, winners, damage, moved) are reused every tick
    *       and carry no meaning between ticks.
@@ -97,7 +104,7 @@ struct World {
 
     // Energy ledger. Every unit of energy that enters or leaves the world must be counted here,
     // so that  totalEnergy() == energyIn - energyOut  holds at all times.
-    int64_t energyIn = 0;   // created: newborn endowments (later: food production)
+    int64_t energyIn = 0;    // created: newborn endowments, food production, seedFood
     int64_t energyOut = 0;   // destroyed: upkeep, growth costs, food that did not fit on a tile, ...
 
     // Food production carry-over, in milli-energy (see environmentPhase). Not energy yet: it
@@ -119,10 +126,11 @@ struct World {
     World(int w, int h) : grid(w, h) {}
 
     /**
-     * @brief Remove every organism and reset the grid, tick and stats.
+     * @brief Return the world to its constructed state: no worms, an empty grid with
+     *        no food, and tick, every statistic and the energy ledger at zero.
      * @note Does NOT reseed `rng`, so clearing and respawning is not a
      *       reproducible replay of an earlier run.
-     * Called by: main (R key).
+     * Called by: main (R key), tests.
      */
     void clear();
 
@@ -133,15 +141,16 @@ struct World {
         return n;
     }
 
-    // ---- helpers ----
+    // ---- spawning, bookkeeping and energy helpers ----
 
-   /**
+    /**
      * @brief Create a single-cell worm at `cellIdx`.
      * @param cellIdx Flat grid index. Must be in range [0, w*h); not checked.
      * @param g       Genome to give the newborn.
      * @return true if spawned; false if the cell was occupied.
      * @post The new organism is orgs.back() with id = orgs.size(), one segment
-     *       (hp = Tune::SEGMENT_HP), random facing.
+     *       (hp = Tune::SEGMENT_HP), energy = Tune::NEWBORN_ENERGY (counted in
+     *       energyIn), and a random facing.
      * Called by: main (click), spawnRandom.
      * @warning May reallocate `orgs`, invalidating Organism references (I2).
      *          Never call during step().
@@ -158,8 +167,6 @@ struct World {
      *
      * Called by: main (S key). Calls: Genome::random, spawn.
      * @warning May reallocate `orgs` (I2); never call during step().
-     * @note For a given seed this produces a different layout than the old
-     *       version did. That is expected, because the draw order is now fixed.
      */
     void spawnRandom(int count);
 
@@ -210,9 +217,10 @@ struct World {
     /**
      * @brief Remove a worm from the world.
      * @param o The organism to kill. Must be alive with a valid body.
-     * @post All its cells are cleared on the grid, body and hp are emptied,
-     *       alive = false, and `deaths` is incremented.
-     * Called by: step (when head HP reaches 0).
+     * @post Its energy has been returned to its tiles (returnEnergyToTiles), all its
+     *       cells are cleared on the grid, body and hp are emptied, alive = false,
+     *       and `deaths` is incremented.
+     * Called by: step (head hp reached 0 in a contest), metabolismPhase (starvation).
      * @note The slot stays in World::orgs (I1), so memory use grows with total
      *       organisms ever born. Dead organisms must be skipped by any code
      *       that touches body.front() (it is empty).
@@ -223,7 +231,7 @@ struct World {
      * @brief Largest energy pool this worm can hold: the sum of Tune::CAPACITY over
      *        every segment's current type.
      * @return Non-negative integer. Pure function, O(body length).
-     * Called by: validate (E2), and the eating/growth steps (E4/E6).
+     * Called by: validate, eatPhase, applyMove (growth), tests.
      * @note Adding a segment never lowers capacity: the old tail slot becomes a pattern
      *       segment and a new tail is added, so capacity grows by the pattern type's
      *       capacity (>= 0).
@@ -236,7 +244,7 @@ struct World {
      * @return wormEnergy() + foodEnergy() as int64_t. O(orgs + w*h).
      * @note The energy ledger says this must equal energyIn - energyOut at all times.
      *       Dead worms hold 0 by definition (see returnEnergyToTiles) and are not summed.
-     * Called by: validate (E2), tests.
+     * Called by: validate, tests.
      */
     int64_t totalEnergy() const;
 
@@ -282,12 +290,15 @@ struct World {
      * Two heads never share a tile (I8), so there are no eating conflicts and the
      * order of worms does not matter. Draws no random numbers.
      * Mutates: o.energy for living worms, grid.food, energyEaten.
-     * Called by: step (after APPLY, before ENVIRONMENT). Calls: energyCapacity.
+     * Called by: step (after APPLY, before METABOLISM). Calls: energyCapacity.
      * @note Dead worms do not eat (including worms killed earlier in the same tick).
      */
     void eatPhase();
 
-    /** @brief Energy a worm must pay per tick: the sum of Tune::UPKEEP over its segments' types. Pure; O(length). */
+    /**
+     * @brief Energy a worm pays every tick: the sum of Tune::UPKEEP over its segments' types.
+     * Pure; O(length). Called by: metabolismPhase, tests.
+     */
     int upkeepCost(const Organism& o) const;
 
     /**
@@ -303,9 +314,10 @@ struct World {
     /**
      * @brief METABOLISM phase: every living worm pays its upkeep; worms left with no energy starve.
      *
-     * Each living worm pays min(upkeepCost + (moved this tick ? moveCost : 0), energy). 
-     * The payment is destroyed (added to energyOut), so the ledger stays exact. A worm whose energy is then 0 is killed and
-     * counted in `starvations`; a starved worm returns nothing to the tiles (it has none).
+     * Each living worm pays min(upkeepCost + (moved this tick ? moveCost : 0), energy).
+     * The payment is destroyed (added to energyOut), so the ledger stays exact. A worm
+     * whose energy is then 0 is killed and counted in `starvations`; a starved worm
+     * returns nothing to the tiles (it has nothing left).
      * Runs AFTER eatPhase on purpose: a worm that lands on food can eat before it pays.
      * Draws no random numbers.
      * Mutates: o.energy, energyOut, starvations, and (via kill) the grid and organism.
@@ -319,15 +331,18 @@ struct World {
      * @param o   The worm (alive, non-empty body).
      * @param id  Its organism id (index + 1).
      * @param out Filled with the intent when the function returns true.
-     * @return false if every neighbor is blocked or off-grid (no intent made).
+     * @return true with `out` filled if the worm wants to move; false if it is
+     *         boxed in (every neighbor blocked or off-grid) or chooses to stay.
      *
-     * Chooses a relative direction randomly, weighted by genome.moveWeight[]
-     * over neighbors that are empty in the snapshot. Score =
+     * Picks one of Genome::MOVE_OPTIONS choices at random, weighted by
+     * genome.moveWeight[]: each relative direction whose neighbor is empty in the
+     * snapshot (blocked directions get weight 0), plus Genome::STAY. A boxed-in
+     * worm returns before drawing. Score =
      * agility + Tune::SIZE_BONUS / bodyLength + Tune::JITTER * U(0,1).
      *
      * Reads: grid.type, grid.neighbor, o.body, o.facing, o.genome.
-     * Writes: only `out` and the RNG (I7). RNG draws are consumed only when
-     * it returns true.
+     * Writes: only `out` and the RNG (I7). RNG use: nothing when boxed in; the
+     * weighted pick when it stays; the pick plus the score jitter when it moves.
      * Called by: step (DECIDE). Calls: HexGrid::neighbor.
      * @pre  o.body is non-empty (front() is used).
      * @post out.target is empty in the snapshot (I8).
@@ -351,7 +366,8 @@ struct World {
      *
      * @note The asymmetry (body grows at the front, hp at the back) is
      *       deliberate: body holds positions, hp is indexed by segment (I3).
-     * Reads: tick, o.genome. Writes: o.body, o.hp, o.energy, o.facing, grid, segmentsGrown, energyOut.
+     * Reads: tick, o.genome, o.energy. Writes: o.body, o.hp, o.energy, o.facing, grid,
+     * segmentsGrown, energyOut.
      * Called by: step (APPLY). Calls: HexGrid::clearCell, retype, energyCapacity.
      * @warning Only valid for intents that won RESOLVE (see I8).
      */
@@ -360,7 +376,7 @@ struct World {
     /**
      * @brief Advance the world by one tick.
      *
-     * 1. DECIDE:  each alive worm proposes a move from the same snapshot.
+     * 1. DECIDE:  each alive worm proposes a move (or stays) from the same snapshot.
      * 2. RESOLVE: intents are sorted by target cell; per cell the highest score
      *             wins. Each losing worm contributes max(0, its attack - the
      *             winner's defense) damage to the winner (accumulated in
@@ -374,9 +390,11 @@ struct World {
      *
      * Losers do not move this tick. Update order does not affect the outcome
      * (aside from RNG draw order, which is deterministic).
-     * Mutates: grid, orgs, tick, contests, deaths, foodAccum, energyIn, energyEaten, and the scratch buffers.
-     * Called by: main's fixed-timestep loop. Calls: decide, attackPower,
-     * defensePower, applyMove, kill, retype, eatPhase, environmentPhase.
+     * Mutates: grid, orgs, tick, rng, the statistics (contests, deaths, starvations,
+     * energyEaten, segmentsGrown), the ledger (energyIn, energyOut), foodAccum and the
+     * scratch buffers (intents, winners, damage, moved).
+     * Called by: main's fixed-timestep loop, tests. Calls: decide, attackPower,
+     * defensePower, applyMove, kill, retype, eatPhase, metabolismPhase, environmentPhase.
      * @warning Do not call spawn() from inside this function (I2).
      */
     void step();

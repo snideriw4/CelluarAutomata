@@ -196,10 +196,10 @@ bool World::decide(const Organism& o, uint32_t id, Intent& out) {
     const Genome& g = o.genome;
     int head = o.body.front();
 
-    double w[7];                     // 6 directions + stay
-    int target[6];
+    double w[Genome::MOVE_OPTIONS];               // one weight per choice: 6 directions + stay
+    int target[Genome::DIRECTIONS];
     double sum = 0.0;
-    for (int rel = 0; rel < 6; ++rel) {
+    for (int rel = 0; rel < Genome::DIRECTIONS; ++rel) {
         int n = grid.neighbor(head, (o.facing + rel) % 6);
         target[rel] = n;
         bool free = (n >= 0 && grid.type[n] == T_EMPTY);
@@ -208,10 +208,10 @@ bool World::decide(const Organism& o, uint32_t id, Intent& out) {
     }
     if (sum <= 0.0) return false;                      // boxed in
 
-    w[6] = g.moveWeight[6];             // the option of not moving at all
-    std::discrete_distribution<int> pick(w, w + 7);
+    w[Genome::STAY] = g.moveWeight[Genome::STAY];  // the option of not moving at all
+    std::discrete_distribution<int> pick(w, w + Genome::MOVE_OPTIONS);
     int rel = pick(rng);
-    if (rel == 6) return false;
+    if (rel == Genome::STAY) return false;           // chose to stay put: no intent, no move
 
     std::uniform_real_distribution<float> u01(0.0f, 1.0f);
     out.id = id;
@@ -361,7 +361,7 @@ std::string World::validate() const {
             " segments, more than genome.targetLength " + std::to_string(int(g.targetLength));
         if (g.growThreshold > 100)
             return who + ": genome.growThreshold " + std::to_string(int(g.growThreshold)) + " is above 100 (I10)";
-        for (int i = 0; i < 7; ++i)
+        for (int i = 0; i < Genome::MOVE_OPTIONS; ++i)
             if (!(g.moveWeight[i] >= 0.0f))      // also rejects NaN
                 return who + ": genome.moveWeight[" + std::to_string(i) + "] is negative or not a number (I10)";
 
@@ -452,4 +452,4 @@ std::string World::validate() const {
         std::to_string(dropUnit - 1) + " (I14)";
 
     return std::string();
-}
+}
