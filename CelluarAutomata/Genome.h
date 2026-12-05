@@ -57,7 +57,7 @@ struct Genome {
     uint8_t  growThreshold = 50;                // growth needs energy >= this percent of capacity (and GROW_COST affordable)
     float    agility = 0.0f;                    // contest strength when two heads want the same cell
     uint16_t biteSize = 20;                     // most energy the head can eat from its tile in one tick (0 = cannot eat)
-    uint8_t  matureLength = 10;                 // may breed once the body has this many segments (1..targetLength)
+    uint8_t  matureLength = 1;                 // may breed once the body has this many segments (1..targetLength)
     uint8_t  breedThreshold = 80;               // may breed with energy >= this percent of capacity
     uint16_t breedInterval = 50;                // minimum ticks between eggs (>= 1)
     uint16_t eggEnergy = 10;                    // energy the parent gives each egg (>= 1)
