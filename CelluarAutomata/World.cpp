@@ -167,14 +167,26 @@ int World::upkeepCost(const Organism& o) const {
     return sum;
 }
 
+int World::moveCost(const Organism& o) const {
+    const int len = int(o.body.size());
+    int movers = 0;
+    for (int i = 0; i < len; ++i)
+        if (o.genome.typeAt(i, len) == T_MOVER) ++movers;
+    return std::max(Tune::MOVE_COST_MIN,
+        Tune::MOVE_COST_BASE + len / Tune::MOVE_DRAG_SEGMENTS - Tune::MOVER_REDUCTION * movers);
+}
+
 void World::metabolismPhase() {
-    for (Organism& o : orgs) {
+    for (size_t k = 0; k < orgs.size(); ++k) {
+        Organism& o = orgs[k];
         if (!o.alive) continue;
-        const int paid = std::min(upkeepCost(o), o.energy);    // cannot pay more than it has
+        const bool didMove = (k + 1 < moved.size()) && moved[k + 1] != 0;
+        const int cost = upkeepCost(o) + (didMove ? moveCost(o) : 0);   // moving costs extra
+        const int paid = std::min(cost, o.energy);                     // cannot pay more than it has
         o.energy -= paid;
-        energyOut += paid;                                     // upkeep is destroyed (heat)
-        if (o.energy <= 0) {                                   // nothing left: starvation
-            kill(o);                                           // returns 0 energy to the tiles
+        energyOut += paid;                                             // upkeep and movement are destroyed (heat)
+        if (o.energy <= 0) {                                           // nothing left: starvation
+            kill(o);                                                   // returns 0 energy to the tiles
             ++starvations;
         }
     }
@@ -270,7 +282,11 @@ void World::step() {
     }
 
     // 3. APPLY: winners move, then collision damage lands, then deaths.
-    for (const Intent& in : winners) applyMove(orgs[in.id - 1], in.id, in);
+    moved.assign(orgs.size() + 1, 0);             // who moved this tick (read by METABOLISM)
+    for (const Intent& in : winners) {
+        moved[in.id] = 1;
+        applyMove(orgs[in.id - 1], in.id, in);
+    }
 
     for (size_t i = 0; i < orgs.size(); ++i) {
         if (!orgs[i].alive || damage[i + 1] <= 0) continue;

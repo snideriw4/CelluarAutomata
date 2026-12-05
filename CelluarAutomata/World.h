@@ -82,7 +82,7 @@
    * Tick order (see step()): DECIDE -> RESOLVE -> APPLY. Rendering reads the
    * grid only and must never mutate the world.
    *
-   * @note The scratch vectors (intents, winners, damage) are reused every tick
+   * @note The scratch vectors (intents, winners, damage, moved) are reused every tick
    *       and carry no meaning between ticks.
    */
 struct World {
@@ -114,6 +114,7 @@ struct World {
     // scratch buffers reused every tick
     std::vector<Intent> intents, winners;
     std::vector<int> damage;
+    std::vector<uint8_t> moved;   // per organism id: 1 if that worm moved in the current tick (set by step)
 
     World(int w, int h) : grid(w, h) {}
 
@@ -290,15 +291,25 @@ struct World {
     int upkeepCost(const Organism& o) const;
 
     /**
+     * @brief Extra energy a worm pays in a tick in which it moves.
+     *
+     * max(Tune::MOVE_COST_MIN, MOVE_COST_BASE + length / MOVE_DRAG_SEGMENTS - MOVER_REDUCTION * movers),
+     * where length is the number of segments and movers the number of T_MOVER segments (by the
+     * genome's types, see I4). Longer bodies cost more to drag; mover segments reduce the cost.
+     * Pure; O(length). Called by: metabolismPhase, tests.
+     */
+    int moveCost(const Organism& o) const;
+
+    /**
      * @brief METABOLISM phase: every living worm pays its upkeep; worms left with no energy starve.
      *
-     * Each living worm pays min(upkeepCost, energy). The payment is destroyed (added to
-     * energyOut), so the ledger stays exact. A worm whose energy is then 0 is killed and
+     * Each living worm pays min(upkeepCost + (moved this tick ? moveCost : 0), energy). 
+     * The payment is destroyed (added to energyOut), so the ledger stays exact. A worm whose energy is then 0 is killed and
      * counted in `starvations`; a starved worm returns nothing to the tiles (it has none).
      * Runs AFTER eatPhase on purpose: a worm that lands on food can eat before it pays.
      * Draws no random numbers.
      * Mutates: o.energy, energyOut, starvations, and (via kill) the grid and organism.
-     * Called by: step (after EAT, before ENVIRONMENT). Calls: upkeepCost, kill.
+     * Reads: moved. Called by: step (after EAT, before ENVIRONMENT). Calls: upkeepCost, kill.
      */
     void metabolismPhase();
 
@@ -358,7 +369,7 @@ struct World {
      * 3. APPLY:   winners move; then damage is subtracted from head HP
      *             (hp[0]); worms with hp[0] <= 0 are killed.
      * 4. EAT:         living heads eat from their tile (eatPhase).
-     * 5. METABOLISM: every living worm pays upkeep; worms with 0 energy starve.
+     * 5. METABOLISM: every living worm pays upkeep (plus move cost if it moved); worms with 0 energy starve.
      * 6. ENVIRONMENT: new food appears on the ground (environmentPhase).
      *
      * Losers do not move this tick. Update order does not affect the outcome

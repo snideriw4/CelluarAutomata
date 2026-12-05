@@ -71,6 +71,17 @@ namespace Tune {
     //                                   EMPTY HEAD MOVER STOR DEF OFF TAIL
     inline constexpr int UPKEEP[] = { 0,   1,    0,   0,   0,  1,   0 };
 
+    // ---- movement (World::moveCost, paid in World::metabolismPhase) ----
+    // A worm that moves this tick pays, on top of its upkeep,
+    //     max(MOVE_COST_MIN, MOVE_COST_BASE + length / MOVE_DRAG_SEGMENTS - MOVER_REDUCTION * movers)
+    // where length is its number of segments and movers is how many of them are T_MOVER.
+    // The energy is destroyed (counted in energyOut). A worm that does not move pays no move cost.
+    // PLACEHOLDER values, untuned; they are calibrated in step E5e.
+    inline constexpr int MOVE_COST_BASE = 1;
+    inline constexpr int MOVE_DRAG_SEGMENTS = 2;   // every this-many segments add 1 to the cost
+    inline constexpr int MOVER_REDUCTION = 1;   // each mover segment removes this much
+    inline constexpr int MOVE_COST_MIN = 0;
+
     static_assert(sizeof(ATTACK) / sizeof(ATTACK[0]) == T_COUNT, "ATTACK needs one entry per CellType");
     static_assert(sizeof(DEFENSE) / sizeof(DEFENSE[0]) == T_COUNT, "DEFENSE needs one entry per CellType");
     static_assert(sizeof(CAPACITY) / sizeof(CAPACITY[0]) == T_COUNT, "CAPACITY needs one entry per CellType");
@@ -86,4 +97,6 @@ namespace Tune {
         "growth threshold is a percentage: 0..100 and ordered");
     static_assert(sizeof(UPKEEP) / sizeof(UPKEEP[0]) == T_COUNT, "UPKEEP needs one entry per CellType");
     static_assert(NEWBORN_ENERGY > UPKEEP[T_HEAD], "a newborn must survive its first tick");
+    static_assert(MOVE_COST_BASE >= 0 && MOVE_DRAG_SEGMENTS >= 1 && MOVER_REDUCTION >= 0 && MOVE_COST_MIN >= 0,
+        "move cost parameters must be non-negative and the drag divisor at least 1");
 }

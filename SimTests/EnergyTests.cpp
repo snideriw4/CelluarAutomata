@@ -537,6 +537,81 @@ namespace th {
         check(s, w.totalEnergy() == w.energyIn - w.energyOut, "the ledger balances after 1500 ticks of metabolism");
     }
 
+    /** The move-cost formula, written out independently, plus its basic properties. */
+    static void testMoveCostFormula(Stats& s) {
+        World w(4, 4);
+        auto makeWorm = [](int len, uint8_t pattern) {
+            Organism o;
+            o.genome.period = 1;
+            o.genome.pattern[0] = pattern;
+            o.body.assign(size_t(len), 0);
+            return o;
+            };
+        bool formulaOk = true, moversNeverHurt = true, longerNeverCheaper = true, nonNegative = true;
+        int prevWithout = -1;
+        for (int len = 1; len <= 12; ++len) {
+            const Organism rich = makeWorm(len, T_MOVER), plain = makeWorm(len, T_STORAGE);
+            const int movers = (len >= 3) ? len - 2 : 0;          // head and tail are never movers
+            const int expectRich = std::max(Tune::MOVE_COST_MIN, Tune::MOVE_COST_BASE + len / Tune::MOVE_DRAG_SEGMENTS - Tune::MOVER_REDUCTION * movers);
+            const int expectPlain = std::max(Tune::MOVE_COST_MIN, Tune::MOVE_COST_BASE + len / Tune::MOVE_DRAG_SEGMENTS);
+            formulaOk = formulaOk && w.moveCost(rich) == expectRich && w.moveCost(plain) == expectPlain;
+            moversNeverHurt = moversNeverHurt && w.moveCost(rich) <= w.moveCost(plain);
+            longerNeverCheaper = longerNeverCheaper && w.moveCost(plain) >= prevWithout;
+            nonNegative = nonNegative && w.moveCost(rich) >= 0 && w.moveCost(plain) >= 0;
+            prevWithout = w.moveCost(plain);
+        }
+        check(s, formulaOk, "moveCost matches the documented formula for lengths 1..12");
+        check(s, moversNeverHurt, "mover segments never raise the move cost");
+        check(s, longerNeverCheaper, "a longer body never costs less to move");
+        check(s, nonNegative, "move cost is never negative");
+    }
+
+    /** A worm that moved pays upkeep plus move cost; one that did not pays upkeep only. */
+    static void testMovingCostsExtraEnergy(Stats& s) {
+        World w(10, 10);
+        Genome g;
+        w.spawn(11, g);
+        w.spawn(88, g);
+        for (Organism& o : w.orgs) setEnergy(w, o, w.energyCapacity(o) - 5);
+        check(s, w.moveCost(w.orgs[1]) > 0, "setup: a single-head worm has a positive move cost");
+        w.moved.assign(w.orgs.size() + 1, 0);
+        w.moved[2] = 1;                                           // only the second worm moved
+        const int still0 = w.orgs[0].energy, mover1 = w.orgs[1].energy;
+        const int64_t outBefore = w.energyOut;
+        w.metabolismPhase();
+        check(s, w.orgs[0].energy == still0 - Tune::UPKEEP[T_HEAD], "a worm that did not move pays upkeep only");
+        check(s, w.orgs[1].energy == mover1 - Tune::UPKEEP[T_HEAD] - w.moveCost(w.orgs[1]), "a worm that moved also pays its move cost");
+        check(s, w.energyOut - outBefore == 2 * Tune::UPKEEP[T_HEAD] + w.moveCost(w.orgs[1]), "both payments are counted as destroyed energy");
+        check(s, w.totalEnergy() == w.energyIn - w.energyOut, "the ledger balances after paying for movement");
+    }
+
+    /** Moving with too little energy kills the worm; it pays only what it has. */
+    static void testMoveCostCanStarveAWorm(Stats& s) {
+        World w = makeEater(10, 0, 0);
+        setEnergy(w, w.orgs[0], 1);
+        check(s, Tune::UPKEEP[T_HEAD] + w.moveCost(w.orgs[0]) > 1, "setup: upkeep plus move cost exceeds 1 energy");
+        w.moved.assign(w.orgs.size() + 1, 0);
+        w.moved[1] = 1;
+        const int64_t outBefore = w.energyOut;
+        w.metabolismPhase();
+        check(s, !w.orgs[0].alive && w.starvations == 1, "a worm that cannot afford to move starves");
+        check(s, w.energyOut - outBefore == 1, "it paid only the 1 energy it had");
+        check(s, w.totalEnergy() == w.energyIn - w.energyOut, "the ledger balances");
+    }
+
+    /** step() records who moved: a free worm is flagged, a frozen worm is not. */
+    static void testStepRecordsWhoMoved(Stats& s) {
+        World w(20, 20);
+        w.spawn(w.grid.idx(10, 10), Genome());                   // free to move in any direction
+        w.step();
+        check(s, w.moved.size() == w.orgs.size() + 1, "the moved flags have one slot per organism id");
+        check(s, w.moved[1] == 1, "a worm that stepped is flagged as moved");
+
+        World f = makeFrozenWorm(10);
+        f.step();
+        check(s, f.moved.size() == f.orgs.size() + 1 && f.moved[1] == 0, "a worm that cannot move is not flagged");
+    }
+
     void runEnergyTests(Stats& s) {
         std::printf("[energy]\n");
         testFoodProductionRate(s);
@@ -564,6 +639,10 @@ namespace th {
         testWormsEatBeforeTheyPay(s);
         testTrappedWormStarves(s);
         testStarvationInARunningWorld(s);
+        testMoveCostFormula(s);
+        testMovingCostsExtraEnergy(s);
+        testMoveCostCanStarveAWorm(s);
+        testStepRecordsWhoMoved(s);
     }
 
 } // namespace th

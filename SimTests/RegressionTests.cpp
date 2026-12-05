@@ -46,8 +46,8 @@ namespace th {
      */
     static const Scenario SCENARIOS[] = {
         // name        w   h  worms ticks  golden (0 = not recorded)
-        { "standard", 60, 40,   40,  600,  0xd566dd5e50aeb390 },
-        { "crowded",  30, 20,  120,  800,  0xa675bff09afce7b8 },
+        { "standard", 60, 40,   40,  600,  0xff6f0456dfc2f7c4 },
+        { "crowded",  30, 20,  120,  800,  0x3a5c2e51d9891a20 },
     };
 
     /**
