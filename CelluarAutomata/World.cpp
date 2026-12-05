@@ -196,7 +196,7 @@ bool World::decide(const Organism& o, uint32_t id, Intent& out) {
     const Genome& g = o.genome;
     int head = o.body.front();
 
-    double w[6];
+    double w[7];                     // 6 directions + stay
     int target[6];
     double sum = 0.0;
     for (int rel = 0; rel < 6; ++rel) {
@@ -208,8 +208,10 @@ bool World::decide(const Organism& o, uint32_t id, Intent& out) {
     }
     if (sum <= 0.0) return false;                      // boxed in
 
-    std::discrete_distribution<int> pick(w, w + 6);
+    w[6] = g.moveWeight[6];             // the option of not moving at all
+    std::discrete_distribution<int> pick(w, w + 7);
     int rel = pick(rng);
+    if (rel == 6) return false;
 
     std::uniform_real_distribution<float> u01(0.0f, 1.0f);
     out.id = id;
@@ -359,6 +361,9 @@ std::string World::validate() const {
             " segments, more than genome.targetLength " + std::to_string(int(g.targetLength));
         if (g.growThreshold > 100)
             return who + ": genome.growThreshold " + std::to_string(int(g.growThreshold)) + " is above 100 (I10)";
+        for (int i = 0; i < 7; ++i)
+            if (!(g.moveWeight[i] >= 0.0f))      // also rejects NaN
+                return who + ": genome.moveWeight[" + std::to_string(i) + "] is negative or not a number (I10)";
 
         const int len = int(o.body.size());
         for (int i = 0; i < len; ++i) {

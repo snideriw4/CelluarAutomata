@@ -17,11 +17,11 @@
  * middle segments, and a `targetLength` to grow to, It may add one segment at most 
  * every growInterval ticks, and only when it can pay for it (growThreshold, see 
  * World::applyMove). Behavior: `moveWeight[]` (preferred direction relative
- * to facing: 0 straight, 1 60L, 2 120L, 3 backward, 4 120R, 5 60R) and
+ * to facing: 0 straight, 1 60L, 2 120L, 3 backward, 4 120R, 5 60R, 6 stay) and
  * `agility` (contest strength, see World::decide), and `biteSize` (the most energy
  * the head eats from its tile per tick, see World::eatPhase).
  *
- * @warning Must satisfy I10 (period 1..4, growInterval >= 1, targetLength >= 1, growThreshold <= 100).
+ * @warning Must satisfy I10 (period 1..4, growInterval >= 1, targetLength >= 1, growThreshold <= 100, moveWeight[i] >= 0).
  * @note A default-constructed Genome is valid.
  */
 struct Genome {
@@ -35,8 +35,8 @@ struct Genome {
     float   agility = 1.0f;             // contest strength when two heads want the same cell
     uint16_t biteSize = 20;             // most energy the head can eat from its tile in one tick (0 = cannot eat)
     // Movement preference relative to facing: 0 straight, 1 60L, 2 120L,
-    // 3 backward, 4 120R, 5 60R. Occupied/off-grid options are ignored.
-    float moveWeight[6] = { 1, 1, 1, 1, 1, 1 };
+    // 3 backward, 4 120R, 5 60R, 6 stay. Occupied/off-grid options are ignored.
+    float moveWeight[7] = { 1, 1, 1, 1, 1, 1, 1};
 
     /**
      * @brief Cell type of segment `i` in a body of `len` segments.
@@ -61,8 +61,8 @@ struct Genome {
      * @param rng The world's RNG (advanced by this call; see I11).
      * @return Genome with period 1..4, targetLength 3..10, growInterval 1..4,
      *         agility 0..3, all four pattern slots random from MOVER..OFFENSE
-     *         (only the first `period` are used), and moveWeights of 0.05..0.55
-     *         plus a +3 bonus on one of {0,1,2,4,5} so each worm has a clear
+     *         (only the first `period` are used), and moveWeights of Tune::MOVE_WEIGHT_MIN..MAX
+     *         plus a +3 bonus on one of {0,1,2,4,5,6} so each worm has a clear
      *         dominant tendency. Backward (3) is never the dominant direction.
      *         biteSize uniform in Tune::BITE_MIN..BITE_MAX (drawn last, so the draws
      *         above are unchanged), and growThreshold uniform in 

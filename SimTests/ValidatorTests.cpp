@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <functional>
 #include <vector>
+#include <limits>
 
 namespace th {
 
@@ -122,6 +123,8 @@ namespace th {
             { "genome.growInterval = 0",         "growInterval",             [&](World& w) { w.orgs[K].genome.growInterval = 0; } },
             { "genome.targetLength = 0",         "targetLength is 0",        [&](World& w) { w.orgs[K].genome.targetLength = 0; } },
             { "genome.growThreshold above 100",  "growThreshold",            [&](World& w) { w.orgs[K].genome.growThreshold = 101; } },
+            { "genome.moveWeight not a number",  "moveWeight",               [&](World& w) { w.orgs[K].genome.moveWeight[4] = std::numeric_limits<float>::quiet_NaN(); }},
+            { "genome.moveWeight negative",      "moveWeight",               [&](World& w) { w.orgs[K].genome.moveWeight[2] = -0.5f; } },
             { "body longer than targetLength",   "more than genome.target",  [&](World& w) { w.orgs[K].genome.targetLength = 2; } },
             { "tail type = empty",               "invalid cell type",        [&](World& w) { w.orgs[K].genome.tailType = T_EMPTY; } },
             { "facing out of range",             "facing",                   [&](World& w) { w.orgs[K].facing = 9; } },

@@ -42,9 +42,9 @@ namespace Tune {
     // The world adds FOOD_RATE * (number of tiles) milli-energy to an accumulator every tick and
     // turns each whole FOOD_DROP * 1000 of it into one drop of FOOD_DROP energy on a random tile.
     // PLACEHOLDER values; they are calibrated once eating and metabolism exist.
-    inline constexpr int FOOD_RATE = 50;
+    inline constexpr int FOOD_RATE = 30;
     inline constexpr int FOOD_DROP = 10;
-    inline constexpr int FOOD_SEED_PERCENT = 30;   // World::seedFood: each tile gets a random 0..30% of FOOD_MAX
+    inline constexpr int FOOD_SEED_PERCENT = 20;   // World::seedFood: each tile gets a random 0..30% of FOOD_MAX
 
     // ---- eating (World::eatPhase) ----
     // Each worm's genome has a biteSize: the most energy its head can take from the tile it
@@ -82,6 +82,13 @@ namespace Tune {
     inline constexpr int MOVER_REDUCTION = 1;   // each mover segment removes this much
     inline constexpr int MOVE_COST_MIN = 0;
 
+    // ---- moving weights (World::decide) ----
+    // A worm's genome has a moveWeights: the preference to move (or not) in a particular direction.
+    // Genome::random draws it uniformly from MOVE_WEIGHT_MIN..MAX.
+    // PLACEHOLDER values, untuned.
+    inline constexpr float MOVE_WEIGHT_MIN = 0.0f;
+    inline constexpr float MOVE_WEIGHT_MAX = 1.0f;
+
     static_assert(sizeof(ATTACK) / sizeof(ATTACK[0]) == T_COUNT, "ATTACK needs one entry per CellType");
     static_assert(sizeof(DEFENSE) / sizeof(DEFENSE[0]) == T_COUNT, "DEFENSE needs one entry per CellType");
     static_assert(sizeof(CAPACITY) / sizeof(CAPACITY[0]) == T_COUNT, "CAPACITY needs one entry per CellType");
@@ -99,4 +106,5 @@ namespace Tune {
     static_assert(NEWBORN_ENERGY > UPKEEP[T_HEAD], "a newborn must survive its first tick");
     static_assert(MOVE_COST_BASE >= 0 && MOVE_DRAG_SEGMENTS >= 1 && MOVER_REDUCTION >= 0 && MOVE_COST_MIN >= 0,
         "move cost parameters must be non-negative and the drag divisor at least 1");
+    static_assert(MOVE_WEIGHT_MIN >= 0.0f && MOVE_WEIGHT_MIN <= MOVE_WEIGHT_MAX, "move weight range must be non-negative and ordered");
 }

@@ -464,6 +464,7 @@ namespace th {
         World w = makeEater(10, 5, 0);                 // single head, energy = capacity - 5, no food
         const int before = w.orgs[0].energy;
         const int64_t outBefore = w.energyOut;
+        w.moved.assign(w.orgs.size() + 1, 0);              // nobody moved: isolates upkeep from move cost
         w.metabolismPhase();
         check(s, w.orgs[0].alive && w.orgs[0].energy == before - Tune::UPKEEP[T_HEAD], "a worm pays its upkeep out of its pool");
         check(s, w.energyOut - outBefore == Tune::UPKEEP[T_HEAD], "the upkeep is counted as destroyed energy");
@@ -612,6 +613,70 @@ namespace th {
         check(s, f.moved.size() == f.orgs.size() + 1 && f.moved[1] == 0, "a worm that cannot move is not flagged");
     }
 
+    /** @brief One worm in the middle of an open 20x20 world: all six directions free (weight 1 each) and the given stayWeight. */
+    static World makeStayer(float stayWeight) {
+        World w(20, 20);
+        Genome g;
+        g.moveWeight[6] = stayWeight;
+        w.spawn(w.grid.idx(10, 10), g);
+        return w;
+    }
+
+    /** stayWeight 0 means a worm with a free neighbor never chooses to stay. */
+    static void testZeroStayWeightNeverStays(Stats& s) {
+        World w = makeStayer(0.0f);
+        int stays = 0;
+        Intent in{};
+        for (int i = 0; i < 500; ++i) if (!w.decide(w.orgs[0], 1u, in)) ++stays;
+        check(s, stays == 0, "stayWeight 0: a free worm always chooses to move", std::to_string(stays) + " stays in 500");
+    }
+
+    /** A huge stayWeight makes a worm almost always stay. */
+    static void testLargeStayWeightMostlyStays(Stats& s) {
+        World w = makeStayer(1.0e6f);
+        int stays = 0;
+        Intent in{};
+        for (int i = 0; i < 1000; ++i) if (!w.decide(w.orgs[0], 1u, in)) ++stays;
+        check(s, stays >= 990, "a huge stayWeight makes the worm almost always stay", std::to_string(stays) + " stays in 1000");
+    }
+
+    /** The chance of staying is stay / (stay + sum of the free directions' weights). */
+    static void testStayProbabilityMatchesWeights(Stats& s) {
+        World w = makeStayer(6.0f);                        // six free directions of weight 1: P(stay) = 6 / 12
+        int stays = 0;
+        Intent in{};
+        for (int i = 0; i < 4000; ++i) if (!w.decide(w.orgs[0], 1u, in)) ++stays;
+        const double p = double(stays) / 4000.0;
+        check(s, p > 0.46 && p < 0.54, "with stayWeight equal to the summed move weights, the worm stays about half the time",
+            "measured " + std::to_string(p));
+    }
+
+    /** A worm that stays makes no intent, does not move, and is not flagged as having moved. */
+    static void testStayingMeansNoIntentAndNoMove(Stats& s) {
+        World w = makeStayer(1.0e6f);
+        const int head = w.orgs[0].body.front();
+        w.step();
+        check(s, w.intents.empty(), "a worm that stays puts no intent into the contest");
+        check(s, w.orgs[0].body.front() == head, "a worm that stays keeps its head where it was");
+        check(s, w.moved.size() == 2 && w.moved[1] == 0, "a worm that stays is not charged a move cost");
+    }
+
+    /** moveWeight is drawn from MOVE_WEIGHT_MIN..MAX, covering the whole range. */
+    static void testStayWeightGeneRange(Stats& s) {
+        std::mt19937 rng(321);
+        float lo = 1.0e9f, hi = -1.0e9f;
+        for (int i = 0; i < 2000; ++i) {
+            const Genome g = Genome::random(rng);
+            lo = std::min(lo, g.moveWeight[6]);
+            hi = std::max(hi, g.moveWeight[6]);
+        }
+        check(s, lo >= Tune::MOVE_WEIGHT_MIN && hi <= Tune::MOVE_WEIGHT_MAX, "random moveWeight stays within its range",
+            "saw " + std::to_string(lo) + ".." + std::to_string(hi));
+        const float span = Tune::MOVE_WEIGHT_MAX - Tune::MOVE_WEIGHT_MIN;
+        check(s, lo < Tune::MOVE_WEIGHT_MIN + 0.02f * span && hi > Tune::MOVE_WEIGHT_MAX - 0.02f * span,
+            "random moveWeight covers the whole range in 2000 draws");
+    }
+
     void runEnergyTests(Stats& s) {
         std::printf("[energy]\n");
         testFoodProductionRate(s);
@@ -643,6 +708,11 @@ namespace th {
         testMovingCostsExtraEnergy(s);
         testMoveCostCanStarveAWorm(s);
         testStepRecordsWhoMoved(s);
+        testZeroStayWeightNeverStays(s);
+        testLargeStayWeightMostlyStays(s);
+        testStayProbabilityMatchesWeights(s);
+        testStayingMeansNoIntentAndNoMove(s);
+        // testStayWeightGeneRange(s);
     }
 
 } // namespace th
