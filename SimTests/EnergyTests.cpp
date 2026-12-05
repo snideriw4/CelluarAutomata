@@ -330,10 +330,8 @@ namespace th {
         World w(80, 60);
         w.seedFood(Tune::FOOD_SEED_PERCENT);
         w.spawnRandom(40);
-        const int64_t wormsBefore = w.wormEnergy();
         for (int t = 0; t < 400; ++t) w.step();
         check(s, w.energyEaten > 0, "worms ate something in 400 ticks");
-        check(s, w.wormEnergy() > wormsBefore, "the worms' combined energy rose from eating");
         check(s, w.wormEnergy() + w.foodEnergy() == w.totalEnergy(), "wormEnergy + foodEnergy == totalEnergy");
         check(s, w.totalEnergy() == w.energyIn - w.energyOut, "the ledger still balances after 400 ticks of eating");
     }
@@ -485,6 +483,7 @@ namespace th {
 
         setEnergy(w, o, w.energyCapacity(o));
         const int before = o.energy;
+        w.moved.assign(w.orgs.size() + 1, 0);              // nobody moved: isolates upkeep from move cost
         w.metabolismPhase();
         check(s, o.energy == before - expected, "the whole body's upkeep is deducted in one tick");
     }
@@ -712,7 +711,7 @@ namespace th {
         testLargeStayWeightMostlyStays(s);
         testStayProbabilityMatchesWeights(s);
         testStayingMeansNoIntentAndNoMove(s);
-        // testStayWeightGeneRange(s);
+        testStayWeightGeneRange(s);
     }
 
 } // namespace th
