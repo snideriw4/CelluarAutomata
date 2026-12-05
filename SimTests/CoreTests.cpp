@@ -134,14 +134,14 @@ namespace th {
 
     /**
      * @brief A 5x1 strip where two worms can only move into the same cell (2).
-     *        A: head on cell 1, defense tail on cell 0, agility 100, so it wins.
+     *        A: head on cell 1, defense tail on cell 0, agility JITTER + 0.5, so it always wins.
      *        B: head on cell 3, offense tail on cell 4, agility 0.
      *        Neither worm grows (both are at their target length) or chooses to stay.
      */
     static World makeContest() {
         World w(5, 1);
         Genome a, b;
-        a.targetLength = 2;  a.agility = 100.0f;  a.moveWeight[Genome::STAY] = 0.0f;  a.tailType = T_DEFENSE;
+        a.targetLength = 2;  a.agility = Tune::JITTER + 0.5f;  a.moveWeight[Genome::STAY] = 0.0f;  a.tailType = T_DEFENSE;
         b.targetLength = 2;  b.agility = 0.0f;    b.moveWeight[Genome::STAY] = 0.0f;  b.tailType = T_OFFENSE;
         w.spawn(1, a);
         w.spawn(3, b);
@@ -159,6 +159,8 @@ namespace th {
     static void testContestResolution(Stats& s) {
         World w = makeContest();
         check(s, w.validate().empty(), "setup: the contest world is valid", w.validate());
+        check(s, w.orgs[0].genome.agility > w.orgs[1].genome.agility + Tune::JITTER,
+            "setup: A's lowest possible score beats B's highest (same length, so only agility and jitter differ)");
         const int damage = std::max(0, w.attackPower(w.orgs[1]) - w.defensePower(w.orgs[0]));
         check(s, w.defensePower(w.orgs[0]) > 0, "setup: the winner has some defense, so the formula's subtraction is exercised");
         check(s, damage > 0 && damage < Tune::SEGMENT_HP, "setup: the loser's collision does some, but not lethal, damage");

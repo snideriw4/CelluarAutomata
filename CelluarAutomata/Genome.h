@@ -21,14 +21,15 @@
  * Behavior: `moveWeight[]` weighs the MOVE_OPTIONS choices a worm has each tick: the
  * six directions relative to its facing (0 straight, 1 60L, 2 120L, 3 backward,
  * 4 120R, 5 60R) and STAY (do not move). `agility` is its contest strength
- * (World::decide) and `biteSize` the most energy its head eats per tick
- * (World::eatPhase).
+ * (World::decide), paid for every tick in agility upkeep (World::agilityCostMilli),
+ * and `biteSize` the most energy its head eats per tick (World::eatPhase).
  *
  * @warning Must satisfy I10 (World.h): period 1..PATTERN_SLOTS, growInterval >= 1,
- *          targetLength >= 1, growThreshold <= 100, every moveWeight[] >= 0 and
- *          not NaN.
+ *          targetLength >= 1, growThreshold <= 100, agility and every moveWeight[]
+ *          >= 0 and not NaN.
  * @note A default-constructed Genome is valid. Its defaults are fixed values for
- *       tests and hand-made worms; random() draws from the ranges in Tuning.h.
+ *       tests and hand-made worms (agility 0, so they pay no agility upkeep);
+ *       random() draws from the ranges in Tuning.h.
  */
 struct Genome {
     static constexpr int PATTERN_SLOTS = 4;     // size of pattern[]; period is 1..PATTERN_SLOTS
@@ -44,7 +45,7 @@ struct Genome {
     uint8_t  targetLength = 10;                 // the worm stops growing at this many segments
     uint8_t  growInterval = 2;                  // a segment can be added at most on every growInterval-th tick
     uint8_t  growThreshold = 50;                // growth needs energy >= this percent of capacity (and GROW_COST affordable)
-    float    agility = 1.0f;                    // contest strength when two heads want the same cell
+    float    agility = 0.0f;                    // contest strength when two heads want the same cell
     uint16_t biteSize = 20;                     // most energy the head can eat from its tile in one tick (0 = cannot eat)
     float    moveWeight[MOVE_OPTIONS] = { 1, 1, 1, 1, 1, 1, 1 };   // [0..5] directions relative to facing, [STAY] stay put
 

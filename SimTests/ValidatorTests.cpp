@@ -147,6 +147,11 @@ namespace th {
             { "starvations exceed deaths",         "starvations counter",      [&](World& w) { w.starvations = w.deaths + 1; } },
             { "food accumulator negative",       "food accumulator",          [&](World& w) { w.foodAccum = -1; } },
             { "food accumulator too large",      "food accumulator",          [&](World& w) { w.foodAccum = int64_t(Tune::FOOD_DROP) * 1000; } },
+                        { "agility negative",                  "genome.agility",           [&](World& w) { w.orgs[K].genome.agility = -0.5f; } },
+            { "agility not a number",              "genome.agility",           [&](World& w) { w.orgs[K].genome.agility = std::numeric_limits<float>::quiet_NaN(); } },
+            { "agility carry negative",            "agilityCarry",             [&](World& w) { w.orgs[K].agilityCarry = -1; } },
+            { "agility carry holds a whole unit",  "agilityCarry",             [&](World& w) { w.orgs[K].agilityCarry = 1000; } },
+            { "dead worm keeps an agility carry",  "still has agilityCarry",   [&](World& w) { w.kill(w.orgs[K]); w.orgs[K].agilityCarry = 7; } },
         };
 
         for (const Case& c : cases) {

@@ -39,14 +39,14 @@ namespace Tune {
     inline constexpr float AGILITY_MAX        = 3.0f;   // agility is drawn from 0..AGILITY_MAX
     inline constexpr float MOVE_WEIGHT_MIN    = 0.0f;   // every moveWeight (stay included) is drawn from MIN..MAX,
     inline constexpr float MOVE_WEIGHT_MAX    = 1.0f;
-    inline constexpr float MOVE_WEIGHT_BONUS  = 3.0f;   // then one forward or sideways direction, or stay gets this bonus
+    inline constexpr float MOVE_WEIGHT_BONUS  = 3.0f;   // then one choice - forward, sideways, or stay - gets this bonus
     inline constexpr int   BITE_MIN           = 10;     // biteSize range: most energy the head eats per tick
     inline constexpr int   BITE_MAX           = 50;
     inline constexpr int   GROW_THRESHOLD_MIN = 30;     // growThreshold range: percent of capacity needed to grow
     inline constexpr int   GROW_THRESHOLD_MAX = 90;
 
     // ---- energy storage ----
-    inline constexpr int FOOD_MAX       = 100;   // most food one tile can hold (also the full-scale for the food color)
+    inline constexpr int FOOD_MAX       = 80;   // most food one tile can hold (also the full-scale for the food color)
     inline constexpr int NEWBORN_ENERGY = 20;    // energy a freshly spawned worm starts with (counted in energyIn)
     // Energy capacity contributed by each segment, indexed by CellType.
     //                                EMPTY HEAD MOVER STOR DEF OFF TAIL
@@ -56,9 +56,9 @@ namespace Tune {
     // FOOD_RATE is in milli-energy per tile per tick: 30 means 0.03 energy per tile per tick.
     // Every tick the world adds FOOD_RATE * (number of tiles) to an accumulator and turns each
     // whole FOOD_DROP * 1000 of it into one drop of FOOD_DROP energy on a random tile.
-    inline constexpr int FOOD_RATE         = 30;
-    inline constexpr int FOOD_DROP         = 10;
-    inline constexpr int FOOD_SEED_PERCENT = 20;   // startup seedFood: each tile gets a random 0..FOOD_SEED_PERCENT % of FOOD_MAX
+    inline constexpr int FOOD_RATE         = 20;
+    inline constexpr int FOOD_DROP         = 5;
+    inline constexpr int FOOD_SEED_PERCENT = 15;   // startup seedFood: each tile gets a random 0..FOOD_SEED_PERCENT % of FOOD_MAX
 
     // ---- growth (World::applyMove) ----
     // Adding a segment costs GROW_COST from the worm's own pool; that energy is destroyed
@@ -82,6 +82,13 @@ namespace Tune {
     inline constexpr int MOVER_REDUCTION    = 1;   // each mover segment removes this much
     inline constexpr int MOVE_COST_MIN      = 0;
 
+    // ---- agility upkeep (World::agilityCostMilli, paid in World::metabolismPhase) ----
+    // Every tick, moving or not, a living worm pays AGILITY_UPKEEP_MILLI milli-energy per unit of
+    // agility (rounded to the nearest milli-energy). Whole units are paid that same tick; only the
+    // fraction below one unit is carried to the next tick in Organism::agilityCarry (0..999), so
+    // the carry is a decimal holder, never a bank. The energy is destroyed (energyOut).
+    inline constexpr int AGILITY_UPKEEP_MILLI = 300;   // 0.3 energy per tick per unit of agility
+
     // ---- compile-time checks ----
     static_assert(sizeof(ATTACK) / sizeof(ATTACK[0]) == T_COUNT, "ATTACK needs one entry per CellType");
     static_assert(sizeof(DEFENSE) / sizeof(DEFENSE[0]) == T_COUNT, "DEFENSE needs one entry per CellType");
@@ -91,6 +98,8 @@ namespace Tune {
     static_assert(GROW_INTERVAL_MIN >= 1 && GROW_INTERVAL_MIN <= GROW_INTERVAL_MAX && GROW_INTERVAL_MAX <= 255,
         "growInterval range must be ordered, at least 1 and fit in a uint8_t (I10)");
     static_assert(AGILITY_MAX >= 0.0f, "agility cannot be negative");
+    static_assert(AGILITY_UPKEEP_MILLI >= 0 && AGILITY_MAX * float(AGILITY_UPKEEP_MILLI) < 1.0e6f,
+        "agility upkeep must be non-negative and small enough to stay far from int overflow");
     static_assert(MOVE_WEIGHT_MIN >= 0.0f && MOVE_WEIGHT_MIN <= MOVE_WEIGHT_MAX && MOVE_WEIGHT_BONUS >= 0.0f,
         "move weights must be non-negative and ordered (I10)");
     static_assert(BITE_MIN >= 1 && BITE_MIN <= BITE_MAX && BITE_MAX <= 65535, "bite range must be ordered and fit in a uint16_t");

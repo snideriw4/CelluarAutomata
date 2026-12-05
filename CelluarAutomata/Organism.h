@@ -26,6 +26,8 @@ struct Organism {
     bool alive = true;        // false once killed; the slot stays in World::orgs (I1)
     int energy = 0;           // energy pool in integer units: 1..World::energyCapacity() while alive,
                               // 0 when dead (I13); see the energy ledger (I15)
+    int agilityCarry = 0;     // unpaid FRACTION of agility upkeep, in milli-energy: 0..999 while alive,
+                              // 0 when dead (I13). Not energy and not part of the ledger.
 };
 
 /**

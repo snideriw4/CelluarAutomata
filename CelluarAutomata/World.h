@@ -55,8 +55,8 @@
   *                  moveWeight[Genome::STAY] is a choice, not a direction: it
   *                  never becomes a dir, a rel or an Intent.
   *  I10 Genome.     period 1..4, growInterval >= 1, targetLength >= 1,
-  *                  growThreshold <= 100, every moveWeight[] >= 0 and not NaN.
-  *                  A zero period or interval divides by zero; period > 4 reads
+  *                  growThreshold <= 100, agility and every moveWeight[] >= 0 and
+  *                  not NaN. A zero period or interval divides by zero; period > 4 reads
   *                  past pattern[]; a negative or NaN weight makes
   *                  std::discrete_distribution undefined.
   *  I11 Randomness. All randomness comes from World::rng. Never put two
@@ -71,6 +71,8 @@
   *  I13 Energy pool. A living worm has 1 <= energy <= energyCapacity() (the sum of
   *                  Tune::CAPACITY over its segments); a dead worm has energy == 0.
   *                  A worm whose energy reaches 0 dies in that same tick (starvation).
+  *                  agilityCarry holds only a fraction of one unit: 0..999 milli-energy
+  *                  while alive, 0 when dead.
   *  I14 Food.       Every tile holds 0..Tune::FOOD_MAX food. Food belongs to the
   *                  tile: HexGrid::clearCell never touches it, and a tile with food
   *                  is still T_EMPTY for movement. The production carry-over
@@ -221,6 +223,8 @@ struct World {
      *       cells are cleared on the grid, body and hp are emptied, alive = false,
      *       and `deaths` is incremented.
      * Called by: step (head hp reached 0 in a contest), metabolismPhase (starvation).
+     * @note Also sets agilityCarry to 0: an unpaid fraction is not energy, so dropping it
+     *       does not affect the ledger.
      * @note The slot stays in World::orgs (I1), so memory use grows with total
      *       organisms ever born. Dead organisms must be skipped by any code
      *       that touches body.front() (it is empty).
@@ -312,16 +316,27 @@ struct World {
     int moveCost(const Organism& o) const;
 
     /**
+     * @brief Agility upkeep per tick, in milli-energy: agility * Tune::AGILITY_UPKEEP_MILLI,
+     *        rounded to the nearest milli-energy. Paid every tick, moving or not.
+     * Pure; O(1). Called by: metabolismPhase, tests.
+     * @pre genome.agility >= 0 and not NaN (I10).
+     */
+    int agilityCostMilli(const Organism& o) const;
+
+    /**
      * @brief METABOLISM phase: every living worm pays its upkeep; worms left with no energy starve.
      *
-     * Each living worm pays min(upkeepCost + (moved this tick ? moveCost : 0), energy).
-     * The payment is destroyed (added to energyOut), so the ledger stays exact. A worm
-     * whose energy is then 0 is killed and counted in `starvations`; a starved worm
+     * Each living worm owes upkeepCost + (moved this tick ? moveCost : 0) + its agility
+     * units, and pays min(that, energy). Agility units: agilityCarry + agilityCostMilli
+     * milli-energy is split into whole units, all paid this tick, and a remainder below
+     * 1000 that stays in agilityCarry, so nothing is ever deferred by more than a fraction.
+     * The payment is destroyed (added to energyOut), so the ledger stays exact. A worm* whose energy is then 0 is killed and counted in `starvations`; a starved worm
      * returns nothing to the tiles (it has nothing left).
      * Runs AFTER eatPhase on purpose: a worm that lands on food can eat before it pays.
      * Draws no random numbers.
-     * Mutates: o.energy, energyOut, starvations, and (via kill) the grid and organism.
-     * Reads: moved. Called by: step (after EAT, before ENVIRONMENT). Calls: upkeepCost, kill.
+     * Mutates: o.energy, o.agilityCarry, energyOut, starvations, and (via kill) the grid and organism.
+     * Reads: moved. Called by: step (after EAT, before ENVIRONMENT).
+     * Calls: upkeepCost, moveCost, agilityCostMilli, kill.
      */
     void metabolismPhase();
 

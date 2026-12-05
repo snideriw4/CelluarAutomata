@@ -20,6 +20,7 @@
 #include "Tuning.h"
 #include <algorithm>
 #include <vector>
+#include <cmath>
 
 namespace th {
 
@@ -367,6 +368,8 @@ namespace th {
         check(s, w.upkeepCost(o) == expected, "upkeepCost is the sum over the body", "got " + std::to_string(w.upkeepCost(o)) + ", expected " + std::to_string(expected));
 
         setEnergy(w, o, w.energyCapacity(o));
+        o.genome.agility = 0.0f;                           // no agility upkeep: isolates segment upkeep
+        o.agilityCarry = 0;
         const int before = o.energy;
         w.moved.assign(w.orgs.size() + 1, 0);              // nobody moved: isolates upkeep from move cost
         w.metabolismPhase();
@@ -488,6 +491,70 @@ namespace th {
         check(s, f.moved.size() == f.orgs.size() + 1 && f.moved[1] == 0, "a worm that cannot move is not flagged");
     }
 
+    /** @brief A full single-head worm with the given agility in an empty 10x10 world; it never moves. */
+    static World makeAgileWorm(float agility) {
+        World w = makeFrozenWorm(10);
+        w.orgs[0].genome.agility = agility;
+        setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0]));
+        return w;
+    }
+
+    /** Agility upkeep is agility * AGILITY_UPKEEP_MILLI milli-energy, rounded; agility 0 costs nothing. */
+    static void testAgilityCostFormula(Stats& s) {
+        World w = makeAgileWorm(0.0f);
+        check(s, w.agilityCostMilli(w.orgs[0]) == 0, "agility 0 costs no upkeep");
+        w.orgs[0].genome.agility = 2.5f;
+        check(s, w.agilityCostMilli(w.orgs[0]) == int(std::lround(2.5f * float(Tune::AGILITY_UPKEEP_MILLI))),
+            "agility 2.5 costs 2.5 * AGILITY_UPKEEP_MILLI milli-energy per tick");
+
+        World slow = makeAgileWorm(0.0f), fast = makeAgileWorm(Tune::AGILITY_MAX);
+        for (int t = 0; t < 10; ++t) { slow.metabolismPhase(); fast.metabolismPhase(); }
+        check(s, Tune::AGILITY_UPKEEP_MILLI == 0 || fast.orgs[0].energy < slow.orgs[0].energy,
+            "a resting worm with maximum agility loses more energy than an identical worm with none");
+    }
+
+    /**
+     * The carry is a decimal holder, not a bank: every tick all whole units are paid at once,
+     * and only a fraction below one unit (0..999 milli) is ever left over.
+     */
+    static void testAgilityCarryHoldsOnlyAFraction(Stats& s) {
+        if (Tune::AGILITY_UPKEEP_MILLI <= 0) { check(s, false, "test needs a positive AGILITY_UPKEEP_MILLI"); return; }
+        const float agilities[3] = { 1.0f, 2.0f, 1000.0f * 2.0f / float(Tune::AGILITY_UPKEEP_MILLI) + 0.4f / float(Tune::AGILITY_UPKEEP_MILLI) };
+        for (float a : agilities) {                       // a slow, a medium, and one owing 2 whole units + 0.4 milli per tick
+            World w = makeAgileWorm(a);
+            const int milli = w.agilityCostMilli(w.orgs[0]);
+            bool exact = true, fraction = true;
+            int carry = 0, ticks = 0;
+            while (ticks < 5 && w.orgs[0].alive) {
+                const int energyBefore = w.orgs[0].energy;
+                w.metabolismPhase();
+                const int owed = carry + milli;
+                const int expectedPaid = Tune::UPKEEP[T_HEAD] + owed / 1000;
+                carry = owed % 1000;
+                if (w.orgs[0].alive) {
+                    exact = exact && (energyBefore - w.orgs[0].energy == expectedPaid) && w.orgs[0].agilityCarry == carry;
+                    fraction = fraction && w.orgs[0].agilityCarry >= 0 && w.orgs[0].agilityCarry <= 999;
+                }
+                ++ticks;
+            }
+            const std::string tag = " (agility " + std::to_string(a) + ", " + std::to_string(milli) + " milli per tick)";
+            check(s, exact, "each tick pays upkeep plus every whole unit of agility owed" + tag);
+            check(s, fraction, "the carry never reaches a whole unit" + tag);
+            check(s, w.totalEnergy() == w.energyIn - w.energyOut, "the ledger balances under agility upkeep" + tag);
+        }
+    }
+
+    /** A worm that cannot pay its agility upkeep starves; its carry is cleared and the world stays valid. */
+    static void testAgilityCanStarveAWorm(Stats& s) {
+        if (Tune::AGILITY_UPKEEP_MILLI <= 0) { check(s, false, "test needs a positive AGILITY_UPKEEP_MILLI"); return; }
+        World w = makeAgileWorm(2000.0f / float(Tune::AGILITY_UPKEEP_MILLI));   // owes 2 whole units every tick
+        setEnergy(w, w.orgs[0], Tune::UPKEEP[T_HEAD] + 1);                       // enough for upkeep, not for agility
+        w.metabolismPhase();
+        check(s, !w.orgs[0].alive && w.starvations == 1, "a worm that cannot afford its agility starves");
+        check(s, w.orgs[0].agilityCarry == 0, "a dead worm's agility carry is cleared");
+        check(s, w.totalEnergy() == w.energyIn - w.energyOut && w.validate().empty(), "the ledger balances and the world is valid", w.validate());
+    }
+
     /** @brief One worm in the middle of an open 20x20 world: all six directions free (weight 1 each) and the given stayWeight. */
     static World makeStayer(float stayWeight) {
         World w(20, 20);
@@ -556,6 +623,9 @@ namespace th {
         testZeroStayWeightNeverStays(s);
         testStayProbabilityMatchesWeights(s);
         testStayingMeansNoIntentAndNoMove(s);
+        testAgilityCostFormula(s);
+        testAgilityCarryHoldsOnlyAFraction(s);
+        testAgilityCanStarveAWorm(s);
     }
 
 } // namespace th

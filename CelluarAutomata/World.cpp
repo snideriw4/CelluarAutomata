@@ -4,6 +4,7 @@
  *        preconditions, callers) is documented with its declaration in World.h.
  */
 #include "World.h"
+#include <cmath>       // std::lround (agility upkeep)
 
 #include <algorithm>   // std::sort, std::max, std::clamp
 #include "Tuning.h"    // Tune::SEGMENT_HP, SIZE_BONUS, JITTER, ATTACK, DEFENSE
@@ -87,6 +88,7 @@ void World::kill(Organism& o) {
     o.body.clear();
     o.hp.clear();
     o.alive = false;
+    o.agilityCarry = 0;                      // an unpaid fraction is not energy; nothing to account for
     ++deaths;
 }
 
@@ -176,12 +178,19 @@ int World::moveCost(const Organism& o) const {
         Tune::MOVE_COST_BASE + len / Tune::MOVE_DRAG_SEGMENTS - Tune::MOVER_REDUCTION * movers);
 }
 
+int World::agilityCostMilli(const Organism& o) const {
+    return int(std::lround(o.genome.agility * float(Tune::AGILITY_UPKEEP_MILLI)));
+}
+
 void World::metabolismPhase() {
     for (size_t k = 0; k < orgs.size(); ++k) {
         Organism& o = orgs[k];
         if (!o.alive) continue;
         const bool didMove = (k + 1 < moved.size()) && moved[k + 1] != 0;
-        const int cost = upkeepCost(o) + (didMove ? moveCost(o) : 0);   // moving costs extra
+        // Agility upkeep: whole units are paid now; only the fraction (< 1000 milli) is carried.
+        const int agilityMilli = o.agilityCarry + agilityCostMilli(o);
+        o.agilityCarry = agilityMilli % 1000;
+        const int cost = upkeepCost(o) + (didMove ? moveCost(o) : 0) + agilityMilli / 1000;   // moving costs extra
         const int paid = std::min(cost, o.energy);                     // cannot pay more than it has
         o.energy -= paid;
         energyOut += paid;                                             // upkeep and movement are destroyed (heat)
@@ -339,6 +348,8 @@ std::string World::validate() const {
                 return who + " is dead but still has body/hp entries (I1/I3)";
             if (o.energy != 0)
                 return who + " is dead but still holds energy " + std::to_string(o.energy) + " (I13)";
+            if (o.agilityCarry != 0)
+                return who + " is dead but still has agilityCarry " + std::to_string(o.agilityCarry) + " (I13)";
             continue;
         }
 
@@ -361,6 +372,8 @@ std::string World::validate() const {
             " segments, more than genome.targetLength " + std::to_string(int(g.targetLength));
         if (g.growThreshold > 100)
             return who + ": genome.growThreshold " + std::to_string(int(g.growThreshold)) + " is above 100 (I10)";
+        if (!(g.agility >= 0.0f))                 // also rejects NaN
+            return who + ": genome.agility is negative or not a number (I10)";
         for (int i = 0; i < Genome::MOVE_OPTIONS; ++i)
             if (!(g.moveWeight[i] >= 0.0f))      // also rejects NaN
                 return who + ": genome.moveWeight[" + std::to_string(i) + "] is negative or not a number (I10)";
@@ -412,6 +425,8 @@ std::string World::validate() const {
         if (o.energy < 1 || o.energy > capacity)
             return who + ": energy " + std::to_string(o.energy) + " is outside 1.." +
             std::to_string(capacity) + " (I13)";
+        if (o.agilityCarry < 0 || o.agilityCarry > 999)
+            return who + ": agilityCarry " + std::to_string(o.agilityCarry) + " is outside 0..999 (I13)";
     }
 
     // ---- C. grid sweep ----
