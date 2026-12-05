@@ -11,11 +11,13 @@
 
 int main() {
     th::Stats stats;
+    th::runCoreTests(stats);
     th::runValidatorTests(stats);
+    th::runEnergyTests(stats);
     th::runRegressionTests(stats);
 
     std::printf("\n%d checks, %d failed, %d pending\n", stats.checks, stats.failures, stats.pending);
     std::printf("%s\n", stats.failures ? "RESULT: FAILED"
         : (stats.pending ? "RESULT: PASSED (with pending items)" : "RESULT: PASSED"));
     return stats.failures ? 1 : 0;
-}
+}

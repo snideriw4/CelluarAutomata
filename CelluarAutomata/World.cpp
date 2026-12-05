@@ -4,9 +4,41 @@
  *        preconditions, callers) is documented with its declaration in World.h.
  */
 #include "World.h"
+#include <cmath>       // std::lround (agility upkeep)
 
 #include <algorithm>   // std::sort, std::max, std::clamp
 #include "Tuning.h"    // Tune::SEGMENT_HP, SIZE_BONUS, JITTER, ATTACK, DEFENSE
+
+void World::clear() { 
+    grid.clear(); orgs.clear(); tick = 0; 
+    contests = deaths = 0; starvations = 0;
+    energyIn = energyOut = 0; 
+    foodAccum = 0; energyEaten = 0; 
+    segmentsGrown = 0; 
+}
+
+bool World::spawn(int cellIdx, const Genome& g) {
+    if (grid.type[cellIdx] != T_EMPTY) return false;
+    Organism o;
+    o.genome = g;
+    o.facing = int(rng() % 6);
+    o.body.push_back(cellIdx);
+    o.hp.assign(1, Tune::SEGMENT_HP);
+    o.energy = Tune::NEWBORN_ENERGY;
+    energyIn += Tune::NEWBORN_ENERGY;       // created from nothing; counted in the ledger
+    orgs.push_back(o);
+    retype(orgs.back(), uint32_t(orgs.size()));
+    return true;
+}
+
+void World::spawnRandom(int count) {
+    int total = grid.w * grid.h;
+    for (int tries = 0, made = 0; made < count && tries < count * 20; ++tries) {
+        int cell = int(rng() % total);   // draw 1: where
+        Genome g = Genome::random(rng);  // draw 2: what
+        if (spawn(cell, g)) ++made;
+    }
+}
 
 void World::retype(const Organism& o, uint32_t id) {
     int len = int(o.body.size());
@@ -29,45 +61,154 @@ int World::defensePower(const Organism& o) const {
     return sum;
 }
 
+void World::returnEnergyToTiles(Organism& o) {
+    const int n = int(o.body.size());
+    if (n == 0) {                                // should not happen; keep the ledger exact anyway
+        energyOut += std::max(0, o.energy);
+        o.energy = 0;
+        return;
+    }
+    const int pool = std::max(0, o.energy);
+    const int share = pool / n;
+    const int extra = pool % n;                  // the first `extra` segments get one more unit
+    for (int i = 0; i < n; ++i) {
+        const int amount = share + (i < extra ? 1 : 0);
+        uint16_t& tile = grid.food[size_t(o.body[size_t(i)])];
+        const int room = std::max(0, Tune::FOOD_MAX - int(tile));
+        const int put = std::min(amount, room);
+        tile = uint16_t(tile + put);
+        energyOut += amount - put;               // what does not fit on the tile is dissipated
+    }
+    o.energy = 0;
+}
+
 void World::kill(Organism& o) {
+    returnEnergyToTiles(o);
     for (int c : o.body) grid.clearCell(c);
     o.body.clear();
     o.hp.clear();
     o.alive = false;
+    o.agilityCarry = 0;                      // an unpaid fraction is not energy; nothing to account for
     ++deaths;
 }
 
-bool World::spawn(int cellIdx, const Genome& g) {
-    if (grid.type[cellIdx] != T_EMPTY) return false;
-    Organism o;
-    o.genome = g;
-    o.facing = int(rng() % 6);
-    o.body.push_back(cellIdx);
-    o.hp.assign(1, Tune::SEGMENT_HP);
-    orgs.push_back(o);
-    retype(orgs.back(), uint32_t(orgs.size()));
-    return true;
+int World::energyCapacity(const Organism& o) const {
+    const int len = int(o.body.size());
+    int sum = 0;
+    for (int i = 0; i < len; ++i) sum += Tune::CAPACITY[o.genome.typeAt(i, len)];
+    return sum;
 }
 
-void World::spawnRandom(int count) {
-    int total = grid.w * grid.h;
-    for (int tries = 0, made = 0; made < count && tries < count * 20; ++tries) {
-        int cell = int(rng() % total);   // draw 1: where
-        Genome g = Genome::random(rng);  // draw 2: what
-        if (spawn(cell, g)) ++made;
-    }
+int64_t World::wormEnergy() const {
+    int64_t sum = 0;
+    for (const Organism& o : orgs)
+        if (o.alive) sum += o.energy;
+    return sum;
+}
+
+int64_t World::foodEnergy() const {
+    int64_t sum = 0;
+    for (uint16_t f : grid.food) sum += f;
+    return sum;
+}
+
+int64_t World::totalEnergy() const {
+    return wormEnergy() + foodEnergy();
 }
 
 // ------------------------ Step Pipeline --------------------------
+
+// -------------- Environment --------------
+
+void World::environmentPhase() {
+    const int cells = grid.w * grid.h;
+    const int64_t dropUnit = int64_t(Tune::FOOD_DROP) * 1000;      // milli-energy per drop
+    foodAccum += int64_t(Tune::FOOD_RATE) * cells;
+    const int64_t drops = foodAccum / dropUnit;
+    foodAccum -= drops * dropUnit;
+    for (int64_t d = 0; d < drops; ++d) {
+        const size_t tile = size_t(rng() % uint32_t(cells));
+        const int room = std::max(0, Tune::FOOD_MAX - int(grid.food[tile]));
+        const int added = std::min(Tune::FOOD_DROP, room);
+        grid.food[tile] = uint16_t(grid.food[tile] + added);
+        energyIn += added;                       // only what actually lands is created
+    }
+}
+
+void World::seedFood(int percentOfMax) {
+    const int top = Tune::FOOD_MAX * std::clamp(percentOfMax, 0, 100) / 100;
+    for (uint16_t& f : grid.food) {
+        const int want = int(rng() % uint32_t(top + 1));
+        const int added = std::min(want, std::max(0, Tune::FOOD_MAX - int(f)));
+        f = uint16_t(f + added);
+        energyIn += added;
+    }
+}
+
+// -------------- Eating --------------
+
+void World::eatPhase() {
+    for (Organism& o : orgs) {
+        if (!o.alive) continue;
+        uint16_t& tile = grid.food[size_t(o.body.front())];
+        const int room = energyCapacity(o) - o.energy;
+        const int bite = std::min({ int(o.genome.biteSize), int(tile), room });
+        if (bite <= 0) continue;                 // full, hungry-but-nothing-here, or bite 0
+        o.energy += bite;
+        tile = uint16_t(tile - bite);
+        energyEaten += bite;
+    }
+}
+
+// ------------------------ Metabolism --------------------------
+
+int World::upkeepCost(const Organism& o) const {
+    const int len = int(o.body.size());
+    int sum = 0;
+    for (int i = 0; i < len; ++i) sum += Tune::UPKEEP[o.genome.typeAt(i, len)];
+    return sum;
+}
+
+int World::moveCost(const Organism& o) const {
+    const int len = int(o.body.size());
+    int movers = 0;
+    for (int i = 0; i < len; ++i)
+        if (o.genome.typeAt(i, len) == T_MOVER) ++movers;
+    return std::max(Tune::MOVE_COST_MIN,
+        Tune::MOVE_COST_BASE + len / Tune::MOVE_DRAG_SEGMENTS - Tune::MOVER_REDUCTION * movers);
+}
+
+int World::agilityCostMilli(const Organism& o) const {
+    return int(std::lround(o.genome.agility * float(Tune::AGILITY_UPKEEP_MILLI)));
+}
+
+void World::metabolismPhase() {
+    for (size_t k = 0; k < orgs.size(); ++k) {
+        Organism& o = orgs[k];
+        if (!o.alive) continue;
+        const bool didMove = (k + 1 < moved.size()) && moved[k + 1] != 0;
+        // Agility upkeep: whole units are paid now; only the fraction (< 1000 milli) is carried.
+        const int agilityMilli = o.agilityCarry + agilityCostMilli(o);
+        o.agilityCarry = agilityMilli % 1000;
+        const int cost = upkeepCost(o) + (didMove ? moveCost(o) : 0) + agilityMilli / 1000;   // moving costs extra
+        const int paid = std::min(cost, o.energy);                     // cannot pay more than it has
+        o.energy -= paid;
+        energyOut += paid;                                             // upkeep and movement are destroyed (heat)
+        if (o.energy <= 0) {                                           // nothing left: starvation
+            kill(o);                                                   // returns 0 energy to the tiles
+            ++starvations;
+        }
+    }
+}
 
 bool World::decide(const Organism& o, uint32_t id, Intent& out) {
     const Genome& g = o.genome;
     int head = o.body.front();
 
-    double w[6];
-    int target[6];
+    double w[Genome::MOVE_OPTIONS];               // one weight per choice: 6 directions + stay
+    int target[Genome::DIRECTIONS];
     double sum = 0.0;
-    for (int rel = 0; rel < 6; ++rel) {
+    for (int rel = 0; rel < Genome::DIRECTIONS; ++rel) {
         int n = grid.neighbor(head, (o.facing + rel) % 6);
         target[rel] = n;
         bool free = (n >= 0 && grid.type[n] == T_EMPTY);
@@ -76,8 +217,10 @@ bool World::decide(const Organism& o, uint32_t id, Intent& out) {
     }
     if (sum <= 0.0) return false;                      // boxed in
 
-    std::discrete_distribution<int> pick(w, w + 6);
+    w[Genome::STAY] = g.moveWeight[Genome::STAY];  // the option of not moving at all
+    std::discrete_distribution<int> pick(w, w + Genome::MOVE_OPTIONS);
     int rel = pick(rng);
+    if (rel == Genome::STAY) return false;           // chose to stay put: no intent, no move
 
     std::uniform_real_distribution<float> u01(0.0f, 1.0f);
     out.id = id;
@@ -90,13 +233,20 @@ bool World::decide(const Organism& o, uint32_t id, Intent& out) {
 }
 
 void World::applyMove(Organism& o, uint32_t id, const Intent& in) {
-    bool grow = int(o.body.size()) < o.genome.targetLength
+    // Growing is allowed by length and timing, and must be paid for out of the worm's own energy.
+    const bool wantsToGrow = int(o.body.size()) < o.genome.targetLength
         && (tick % o.genome.growInterval == 0);
+    const bool grow = wantsToGrow
+        && o.energy - Tune::GROW_COST >= 1
+        && o.energy * 100 >= int(o.genome.growThreshold) * energyCapacity(o);
 
     o.body.push_front(in.target);
     o.facing = (o.facing + in.rel) % 6;
     if (grow) {
         o.hp.push_back(Tune::SEGMENT_HP);       // new segment appended at the tail end
+        o.energy -= Tune::GROW_COST;            // the worm pays for the new segment ...
+        energyOut += Tune::GROW_COST;           // ... and that energy is destroyed (ledger)
+        ++segmentsGrown;
     }
     else {
         grid.clearCell(o.body.back());
@@ -143,7 +293,11 @@ void World::step() {
     }
 
     // 3. APPLY: winners move, then collision damage lands, then deaths.
-    for (const Intent& in : winners) applyMove(orgs[in.id - 1], in.id, in);
+    moved.assign(orgs.size() + 1, 0);             // who moved this tick (read by METABOLISM)
+    for (const Intent& in : winners) {
+        moved[in.id] = 1;
+        applyMove(orgs[in.id - 1], in.id, in);
+    }
 
     for (size_t i = 0; i < orgs.size(); ++i) {
         if (!orgs[i].alive || damage[i + 1] <= 0) continue;
@@ -151,6 +305,15 @@ void World::step() {
         if (orgs[i].hp[0] <= 0) kill(orgs[i]);      // head destroyed = organism dies (for now)
         else                    retype(orgs[i], uint32_t(i + 1));
     }
+
+    // 4. EAT: living heads take food from the tile they stand on.
+    eatPhase();
+
+    // 5. METABOLISM: every living worm pays upkeep; worms with no energy left starve.
+    metabolismPhase();
+
+    // 6. ENVIRONMENT: new food appears on the ground.
+    environmentPhase();
     ++tick;
 }
 
@@ -166,7 +329,8 @@ std::string World::validate() const {
 
     // ---- A. grid arrays ----
     if (cells <= 0 || grid.type.size() != size_t(cells) ||
-        grid.orgId.size() != size_t(cells) || grid.hp.size() != size_t(cells))
+        grid.orgId.size() != size_t(cells) || grid.hp.size() != size_t(cells) ||
+        grid.food.size() != size_t(cells))
         return "grid arrays do not all have exactly w*h elements";
 
     // ---- B. organisms (also records which organism owns each cell) ----
@@ -182,6 +346,10 @@ std::string World::validate() const {
             ++deadCount;
             if (!o.body.empty() || !o.hp.empty())
                 return who + " is dead but still has body/hp entries (I1/I3)";
+            if (o.energy != 0)
+                return who + " is dead but still holds energy " + std::to_string(o.energy) + " (I13)";
+            if (o.agilityCarry != 0)
+                return who + " is dead but still has agilityCarry " + std::to_string(o.agilityCarry) + " (I13)";
             continue;
         }
 
@@ -202,6 +370,13 @@ std::string World::validate() const {
         if (o.body.size() > g.targetLength)
             return who + ": has " + std::to_string(o.body.size()) +
             " segments, more than genome.targetLength " + std::to_string(int(g.targetLength));
+        if (g.growThreshold > 100)
+            return who + ": genome.growThreshold " + std::to_string(int(g.growThreshold)) + " is above 100 (I10)";
+        if (!(g.agility >= 0.0f))                 // also rejects NaN
+            return who + ": genome.agility is negative or not a number (I10)";
+        for (int i = 0; i < Genome::MOVE_OPTIONS; ++i)
+            if (!(g.moveWeight[i] >= 0.0f))      // also rejects NaN
+                return who + ": genome.moveWeight[" + std::to_string(i) + "] is negative or not a number (I10)";
 
         const int len = int(o.body.size());
         for (int i = 0; i < len; ++i) {
@@ -242,10 +417,23 @@ std::string World::validate() const {
                 std::to_string(int(grid.hp[size_t(c)])) + " but segment hp is " +
                 std::to_string(o.hp[size_t(i)]) + " (I5/I6)";
         }
+
+        // Energy pool (I13). Checked AFTER the segment loop because energyCapacity()
+        // indexes Tune::CAPACITY by segment type, which is only safe once every type
+        // has been validated above.
+        const int capacity = energyCapacity(o);
+        if (o.energy < 1 || o.energy > capacity)
+            return who + ": energy " + std::to_string(o.energy) + " is outside 1.." +
+            std::to_string(capacity) + " (I13)";
+        if (o.agilityCarry < 0 || o.agilityCarry > 999)
+            return who + ": agilityCarry " + std::to_string(o.agilityCarry) + " is outside 0..999 (I13)";
     }
 
     // ---- C. grid sweep ----
     for (int i = 0; i < cells; ++i) {
+        if (grid.food[size_t(i)] > Tune::FOOD_MAX)
+            return cellStr(i) + " holds food " + std::to_string(int(grid.food[size_t(i)])) +
+            ", above FOOD_MAX " + std::to_string(Tune::FOOD_MAX) + " (I14)";
         if (grid.type[size_t(i)] == T_EMPTY) {
             if (grid.orgId[size_t(i)] != 0 || grid.hp[size_t(i)] != 0)
                 return cellStr(i) + " is empty but has stale orgId/hp (I5)";
@@ -260,6 +448,23 @@ std::string World::validate() const {
     if (uint64_t(deadCount) != deaths)
         return "deaths counter is " + std::to_string(deaths) +
         " but the number of dead organisms is " + std::to_string(deadCount);
+    if (starvations > deaths)
+        return "starvations counter " + std::to_string(starvations) + " exceeds deaths " + std::to_string(deaths);
+
+    // ---- E. energy ledger (I15) ----
+    if (energyIn < 0 || energyOut < 0)
+        return "energy ledger counters are negative (in " + std::to_string(energyIn) +
+        ", out " + std::to_string(energyOut) + ") (I15)";
+    const int64_t held = totalEnergy();
+    if (held != energyIn - energyOut)
+        return "energy ledger broken: the world holds " + std::to_string(held) +
+        " but energyIn - energyOut is " + std::to_string(energyIn - energyOut) + " (I15)";
+
+    // ---- F. food production carry-over (I14) ----
+    const int64_t dropUnit = int64_t(Tune::FOOD_DROP) * 1000;
+    if (foodAccum < 0 || foodAccum >= dropUnit)
+        return "food accumulator " + std::to_string(foodAccum) + " is outside 0.." +
+        std::to_string(dropUnit - 1) + " (I14)";
 
     return std::string();
-}
+}

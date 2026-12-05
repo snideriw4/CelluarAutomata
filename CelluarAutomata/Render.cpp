@@ -10,19 +10,30 @@
 #include "Tuning.h"    // Tune::SEGMENT_HP (full-scale for the health view)
 
 static const Color TYPE_COLOR[] = {
-    { 30,  30,  38, 255 },  // empty
-    { 245, 245, 245, 255 },  // head
-    { 240, 160,  50, 255 },  // mover
-    { 240, 230,  80, 255 },  // storage
-    { 70, 150, 230, 255 },  // defense
-    { 230,  70,  70, 255 },  // offense
-    { 170,  90, 220, 255 },  // tail
+    { 0,   0,   0, 255 },      // empty     black
+    { 245, 245, 245, 255 },  // head        white
+    { 240, 160,  50, 255 },  // mover       orange
+    { 240, 230,  80, 255 },  // storage     yellow
+    { 70, 150, 230, 255 },  // defense      blue
+    { 230,  70,  70, 255 },  // offense     red
+    { 170,  90, 220, 255 },  // tail        purple
 };
 static_assert(sizeof(TYPE_COLOR) / sizeof(TYPE_COLOR[0]) == T_COUNT, "TYPE_COLOR needs one entry per CellType");
 
+/** Hue (degrees) of food; saturation is always full and brightness rises with the amount. */
+static constexpr float FOOD_HUE = 120.0f;     // green
+/** Brightness curve exponent. Below 1 lifts small amounts so a little food is still visible. */
+static constexpr float FOOD_GAMMA = 0.7f;
+
+/** Color of a tile's food: black for none, fully saturated FOOD_HUE at Tune::FOOD_MAX. */
+static Color foodColor(int food) {
+    const float frac = std::clamp(float(food) / float(Tune::FOOD_MAX), 0.0f, 1.0f);
+    return ColorFromHSV(FOOD_HUE, 1.0f, std::pow(frac, FOOD_GAMMA));
+}
+
 Color cellColor(const HexGrid& g, int i, int view) {
     uint8_t t = g.type[i];
-    if (t == T_EMPTY) return TYPE_COLOR[T_EMPTY];
+    if (t == T_EMPTY) return foodColor(int(g.food[size_t(i)]));
     switch (view) {
     case VIEW_ORGANISM: {
         float hue = std::fmod(float(g.orgId[i]) * 137.5f, 360.0f);
