@@ -124,10 +124,15 @@ namespace th {
             { "genome.growInterval = 0",         "growInterval",             [&](World& w) { w.orgs[K].genome.growInterval = 0; } },
             { "genome.targetLength = 0",         "targetLength is 0",        [&](World& w) { w.orgs[K].genome.targetLength = 0; } },
             { "genome.growThreshold above 100",  "growThreshold",            [&](World& w) { w.orgs[K].genome.growThreshold = 101; } },
+            { "genome.matureLength = 0",            "matureLength",             [&](World& w) { w.orgs[K].genome.matureLength = 0; } },
+            { "matureLength above targetLength",    "matureLength",             [&](World& w) { w.orgs[K].genome.matureLength = uint8_t(w.orgs[K].genome.targetLength + 1); } },
+            { "genome.breedThreshold above 100",    "breedThreshold",           [&](World& w) { w.orgs[K].genome.breedThreshold = 101; } },
+            { "genome.breedInterval = 0",           "breedInterval",            [&](World& w) { w.orgs[K].genome.breedInterval = 0; } },
+            { "genome.eggEnergy = 0",               "eggEnergy",                [&](World& w) { w.orgs[K].genome.eggEnergy = 0; } },
             { "genome.moveWeight not a number",  "moveWeight",               [&](World& w) { w.orgs[K].genome.moveWeight[4] = std::numeric_limits<float>::quiet_NaN(); }},
             { "genome.moveWeight negative",      "moveWeight",               [&](World& w) { w.orgs[K].genome.moveWeight[2] = -0.5f; } },
             { "genome.moveWeight[6] (stay) negative", "moveWeight",           [&](World& w) { w.orgs[K].genome.moveWeight[Genome::STAY] = -1.0f; } },
-            { "body longer than targetLength",   "more than genome.target",  [&](World& w) { w.orgs[K].genome.targetLength = 2; } },
+            { "body longer than targetLength",   "more than genome.target",  [&](World& w) { w.orgs[K].genome.targetLength = 2; w.orgs[K].genome.matureLength = 1; } },
             { "tail type = empty",               "invalid cell type",        [&](World& w) { w.orgs[K].genome.tailType = T_EMPTY; } },
             { "head type past T_COUNT",          "invalid cell type",        [&](World& w) { w.orgs[K].genome.headType = T_COUNT; } },
             { "facing out of range",             "facing",                   [&](World& w) { w.orgs[K].facing = 9; } },
@@ -147,7 +152,7 @@ namespace th {
             { "starvations exceed deaths",         "starvations counter",      [&](World& w) { w.starvations = w.deaths + 1; } },
             { "food accumulator negative",       "food accumulator",          [&](World& w) { w.foodAccum = -1; } },
             { "food accumulator too large",      "food accumulator",          [&](World& w) { w.foodAccum = int64_t(Tune::FOOD_DROP) * 1000; } },
-                        { "agility negative",                  "genome.agility",           [&](World& w) { w.orgs[K].genome.agility = -0.5f; } },
+            { "agility negative",                  "genome.agility",           [&](World& w) { w.orgs[K].genome.agility = -0.5f; } },
             { "agility not a number",              "genome.agility",           [&](World& w) { w.orgs[K].genome.agility = std::numeric_limits<float>::quiet_NaN(); } },
             { "agility carry negative",            "agilityCarry",             [&](World& w) { w.orgs[K].agilityCarry = -1; } },
             { "agility carry holds a whole unit",  "agilityCarry",             [&](World& w) { w.orgs[K].agilityCarry = 1000; } },
@@ -178,4 +183,4 @@ namespace th {
         testCorruptionIsDetected(s);
     }
 
-} // namespace th
+} // namespace th

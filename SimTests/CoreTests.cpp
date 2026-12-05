@@ -58,6 +58,9 @@ namespace th {
         int lenLo = 1 << 30, lenHi = -1, ivLo = 1 << 30, ivHi = -1, biteLo = 1 << 30, biteHi = -1, thrLo = 1 << 30, thrHi = -1;
         float stayLo = 1.0e9f, stayHi = -1.0e9f;
         int stayDominant = 0;                               // genomes whose bonus went to STAY
+        bool matureOk = true;
+        int matureAtMin = 0, matureAtTarget = 0;
+        int brThrLo = 1 << 30, brThrHi = -1, brIvLo = 1 << 30, brIvHi = -1, eggLo = 1 << 30, eggHi = -1;
         // The dominance bonus is only recognizable if a bonused weight cannot fall inside the normal range.
         const bool bonusVisible = Tune::MOVE_WEIGHT_MIN + Tune::MOVE_WEIGHT_BONUS > Tune::MOVE_WEIGHT_MAX;
         for (int n = 0; n < 3000; ++n) {
@@ -80,6 +83,13 @@ namespace th {
             thrLo = std::min(thrLo, int(g.growThreshold));  thrHi = std::max(thrHi, int(g.growThreshold));
             stayLo = std::min(stayLo, g.moveWeight[Genome::STAY]);
             stayHi = std::max(stayHi, g.moveWeight[Genome::STAY]);
+            const int matureMin = std::min(Tune::MATURE_LENGTH_MIN, int(g.targetLength));
+            matureOk = matureOk && g.matureLength >= matureMin && g.matureLength <= g.targetLength;
+            if (g.matureLength == matureMin) ++matureAtMin;
+            if (g.matureLength == g.targetLength) ++matureAtTarget;
+            brThrLo = std::min(brThrLo, int(g.breedThreshold));  brThrHi = std::max(brThrHi, int(g.breedThreshold));
+            brIvLo = std::min(brIvLo, int(g.breedInterval));     brIvHi = std::max(brIvHi, int(g.breedInterval));
+            eggLo = std::min(eggLo, int(g.eggEnergy));           eggHi = std::max(eggHi, int(g.eggEnergy));
         }
         check(s, inRange, "period, pattern, agility and every move weight stay within their ranges");
         check(s, oneBonus, "exactly one forward or sideways direction, or stay gets the dominance bonus (never backward)");
@@ -99,6 +109,14 @@ namespace th {
         check(s, !bonusVisible || (stayDominant > 400 && stayDominant < 600),          // expected 3000 / 6 = 500
             "stay is the dominant behavior in about 1 of 6 random genomes",
             std::to_string(stayDominant) + " of 3000");
+        check(s, matureOk, "matureLength stays within MATURE_LENGTH_MIN..targetLength");
+        check(s, matureAtMin > 0 && matureAtTarget > 0, "matureLength reaches both ends (breed small, breed fully grown)");
+        check(s, brThrLo == Tune::BREED_THRESHOLD_MIN && brThrHi == Tune::BREED_THRESHOLD_MAX, "breedThreshold covers exactly its range",
+            "saw " + std::to_string(brThrLo) + ".." + std::to_string(brThrHi));
+        check(s, brIvLo == Tune::BREED_INTERVAL_MIN && brIvHi == Tune::BREED_INTERVAL_MAX, "breedInterval covers exactly its range",
+            "saw " + std::to_string(brIvLo) + ".." + std::to_string(brIvHi));
+        check(s, eggLo == Tune::EGG_ENERGY_MIN && eggHi == Tune::EGG_ENERGY_MAX, "eggEnergy covers exactly its range",
+            "saw " + std::to_string(eggLo) + ".." + std::to_string(eggHi));
 
         World w(20, 20);
         w.spawnRandom(60);

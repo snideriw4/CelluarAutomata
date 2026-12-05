@@ -5,6 +5,7 @@
  */
 #include "Genome.h"
 #include "Tuning.h"      // the genome ranges: LENGTH_*, GROW_INTERVAL_*, AGILITY_MAX, MOVE_WEIGHT_*, BITE_*, GROW_THRESHOLD_*
+#include <algorithm>
 
 Genome Genome::random(std::mt19937& rng) {
 	// The ORDER of these draws is part of the simulation's behavior (I11): append new genes at the end.
@@ -21,5 +22,11 @@ Genome Genome::random(std::mt19937& rng) {
 	g.moveWeight[dominant[rng() % 6]] += Tune::MOVE_WEIGHT_BONUS;
 	g.biteSize = uint16_t(Tune::BITE_MIN + rng() % uint32_t(Tune::BITE_MAX - Tune::BITE_MIN + 1));
 	g.growThreshold = uint8_t(Tune::GROW_THRESHOLD_MIN + rng() % uint32_t(Tune::GROW_THRESHOLD_MAX - Tune::GROW_THRESHOLD_MIN + 1));
+	// Reproduction genes (E6a). matureLength depends on targetLength, so it is drawn after it.
+	const int matureMin = std::min(Tune::MATURE_LENGTH_MIN, int(g.targetLength));
+	g.matureLength = uint8_t(matureMin + rng() % uint32_t(g.targetLength - matureMin + 1));
+	g.breedThreshold = uint8_t(Tune::BREED_THRESHOLD_MIN + rng() % uint32_t(Tune::BREED_THRESHOLD_MAX - Tune::BREED_THRESHOLD_MIN + 1));
+	g.breedInterval = uint16_t(Tune::BREED_INTERVAL_MIN + rng() % uint32_t(Tune::BREED_INTERVAL_MAX - Tune::BREED_INTERVAL_MIN + 1));
+	g.eggEnergy = uint16_t(Tune::EGG_ENERGY_MIN + rng() % uint32_t(Tune::EGG_ENERGY_MAX - Tune::EGG_ENERGY_MIN + 1));
 	return g;
 }

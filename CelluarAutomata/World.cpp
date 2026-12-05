@@ -360,6 +360,15 @@ std::string World::validate() const {
             return who + ": genome.growInterval is 0 (I10)";
         if (g.targetLength < 1)
             return who + ": genome.targetLength is 0 (I10)";
+        if (g.matureLength < 1 || g.matureLength > g.targetLength)
+            return who + ": genome.matureLength " + std::to_string(int(g.matureLength)) +
+            " is outside 1..targetLength " + std::to_string(int(g.targetLength)) + " (I10)";
+        if (g.breedThreshold > 100)
+            return who + ": genome.breedThreshold " + std::to_string(int(g.breedThreshold)) + " is above 100 (I10)";
+        if (g.breedInterval < 1)
+            return who + ": genome.breedInterval is 0 (I10)";
+        if (g.eggEnergy < 1)
+            return who + ": genome.eggEnergy is 0 (I10)";
         if (o.facing < 0 || o.facing > 5)
             return who + ": facing " + std::to_string(o.facing) + " is outside 0..5 (I9)";
         if (o.body.empty())
@@ -467,4 +476,4 @@ std::string World::validate() const {
         std::to_string(dropUnit - 1) + " (I14)";
 
     return std::string();
-}
+}

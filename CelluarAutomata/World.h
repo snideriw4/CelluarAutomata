@@ -55,8 +55,10 @@
   *                  moveWeight[Genome::STAY] is a choice, not a direction: it
   *                  never becomes a dir, a rel or an Intent.
   *  I10 Genome.     period 1..4, growInterval >= 1, targetLength >= 1,
-  *                  growThreshold <= 100, agility and every moveWeight[] >= 0 and
-  *                  not NaN. A zero period or interval divides by zero; period > 4 reads
+  *                  1 <= matureLength <= targetLength, growThreshold and
+  *                  breedThreshold <= 100, breedInterval >= 1, eggEnergy >= 1,
+  *                  agility and every moveWeight[] >= 0 and not NaN.
+  *                  A zero period or interval divides by zero; period > 4 reads
   *                  past pattern[]; a negative or NaN weight makes
   *                  std::discrete_distribution undefined.
   *  I11 Randomness. All randomness comes from World::rng. Never put two

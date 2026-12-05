@@ -31,7 +31,7 @@ namespace Tune {
     inline constexpr int ATTACK[]  = {    0,   0,    0,   0,  0,  2,   0 };
     inline constexpr int DEFENSE[] = {    0,   0,    0,   0,  1,  0,   0 };
 
-    // ---- random genomes (Genome::random) ----
+    // ---- random genome ranges (Genome::random) ----
     inline constexpr int   LENGTH_MIN         = 3;      // targetLength range
     inline constexpr int   LENGTH_MAX         = 10;
     inline constexpr int   GROW_INTERVAL_MIN  = 1;      // growInterval range, in ticks
@@ -39,11 +39,19 @@ namespace Tune {
     inline constexpr float AGILITY_MAX        = 3.0f;   // agility is drawn from 0..AGILITY_MAX
     inline constexpr float MOVE_WEIGHT_MIN    = 0.0f;   // every moveWeight (stay included) is drawn from MIN..MAX,
     inline constexpr float MOVE_WEIGHT_MAX    = 1.0f;
-    inline constexpr float MOVE_WEIGHT_BONUS  = 3.0f;   // then one choice - forward, sideways, or stay - gets this bonus
     inline constexpr int   BITE_MIN           = 10;     // biteSize range: most energy the head eats per tick
     inline constexpr int   BITE_MAX           = 50;
     inline constexpr int   GROW_THRESHOLD_MIN = 30;     // growThreshold range: percent of capacity needed to grow
     inline constexpr int   GROW_THRESHOLD_MAX = 90;
+    inline constexpr int   MATURE_LENGTH_MIN = 2;      // matureLength is drawn from MATURE_LENGTH_MIN..targetLength
+    inline constexpr int   BREED_THRESHOLD_MIN = 50;    // breedThreshold range: percent of capacity needed to lay an egg
+    inline constexpr int   BREED_THRESHOLD_MAX = 95;
+    inline constexpr int   BREED_INTERVAL_MIN = 20;     // breedInterval range: minimum ticks between eggs
+    inline constexpr int   BREED_INTERVAL_MAX = 200;
+    inline constexpr int   EGG_ENERGY_MIN = 5;      // eggEnergy range: energy the parent gives each egg
+    inline constexpr int   EGG_ENERGY_MAX = 20;
+
+    inline constexpr float MOVE_WEIGHT_BONUS = 3.0f;   // one move choice - forward, sideways, or stay - gets this bonus
 
     // ---- energy storage ----
     inline constexpr int FOOD_MAX       = 80;   // most food one tile can hold (also the full-scale for the food color)
@@ -105,6 +113,14 @@ namespace Tune {
     static_assert(BITE_MIN >= 1 && BITE_MIN <= BITE_MAX && BITE_MAX <= 65535, "bite range must be ordered and fit in a uint16_t");
     static_assert(GROW_THRESHOLD_MIN >= 0 && GROW_THRESHOLD_MIN <= GROW_THRESHOLD_MAX && GROW_THRESHOLD_MAX <= 100,
         "growth threshold is a percentage: 0..100 and ordered (I10)");
+    static_assert(MATURE_LENGTH_MIN >= 1 && MATURE_LENGTH_MIN <= LENGTH_MIN,
+        "every random worm must be able to mature: MATURE_LENGTH_MIN must be 1..LENGTH_MIN (I10)");
+    static_assert(BREED_THRESHOLD_MIN >= 0 && BREED_THRESHOLD_MIN <= BREED_THRESHOLD_MAX && BREED_THRESHOLD_MAX <= 100,
+        "breed threshold is a percentage: 0..100 and ordered (I10)");
+    static_assert(BREED_INTERVAL_MIN >= 1 && BREED_INTERVAL_MIN <= BREED_INTERVAL_MAX && BREED_INTERVAL_MAX <= 65535,
+        "breed interval must be ordered, at least 1 and fit in a uint16_t (I10)");
+    static_assert(EGG_ENERGY_MIN >= 1 && EGG_ENERGY_MIN <= EGG_ENERGY_MAX && EGG_ENERGY_MAX <= CAPACITY[T_HEAD],
+        "egg energy must be ordered, at least 1, and fit in a newborn head's capacity");
     static_assert(NEWBORN_ENERGY <= CAPACITY[T_HEAD], "a newborn is one head cell and its energy must fit in the capacity");
     static_assert(FOOD_MAX > 0 && FOOD_MAX <= 65535, "food is stored in a uint16_t");
     static_assert(FOOD_RATE >= 0, "food rate cannot be negative");

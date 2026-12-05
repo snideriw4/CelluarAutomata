@@ -23,10 +23,18 @@
  * 4 120R, 5 60R) and STAY (do not move). `agility` is its contest strength
  * (World::decide), paid for every tick in agility upkeep (World::agilityCostMilli),
  * and `biteSize` the most energy its head eats per tick (World::eatPhase).
+ * 
+ * Reproduction: a worm may lay an egg once its body is at least `matureLength` segments, 
+ * its energy is at least `breedThreshold` percent of its
+ * capacity, and `breedInterval` ticks have passed since its last egg. Each egg gets
+ * `eggEnergy` from the parent. A low matureLength breeds young and small (r-selected);
+ * matureLength == targetLength breeds only when fully grown (K-selected).
+ *
  *
  * @warning Must satisfy I10 (World.h): period 1..PATTERN_SLOTS, growInterval >= 1,
- *          targetLength >= 1, growThreshold <= 100, agility and every moveWeight[]
- *          >= 0 and not NaN.
+ *          targetLength >= 1, 1 <= matureLength <= targetLength, growThreshold
+ *          and breedThreshold <= 100, breedInterval >= 1, eggEnergy >= 1, agility
+ *          and every moveWeight[] >= 0 and not NaN.
  * @note A default-constructed Genome is valid. Its defaults are fixed values for
  *       tests and hand-made worms (agility 0, so they pay no agility upkeep);
  *       random() draws from the ranges in Tuning.h.
@@ -40,6 +48,8 @@ struct Genome {
 
     uint8_t  headType = T_HEAD;                 // type of segment 0
     uint8_t  tailType = T_TAIL;                 // type of the last segment (bodies of 2 or more)
+
+    // Genes
     uint8_t  period = 1;                        // how many pattern[] slots repeat (1..PATTERN_SLOTS)
     uint8_t  pattern[PATTERN_SLOTS] = { T_MOVER, T_MOVER, T_MOVER, T_MOVER };   // middle-segment types
     uint8_t  targetLength = 10;                 // the worm stops growing at this many segments
@@ -47,6 +57,10 @@ struct Genome {
     uint8_t  growThreshold = 50;                // growth needs energy >= this percent of capacity (and GROW_COST affordable)
     float    agility = 0.0f;                    // contest strength when two heads want the same cell
     uint16_t biteSize = 20;                     // most energy the head can eat from its tile in one tick (0 = cannot eat)
+    uint8_t  matureLength = 10;                 // may breed once the body has this many segments (1..targetLength)
+    uint8_t  breedThreshold = 80;               // may breed with energy >= this percent of capacity
+    uint16_t breedInterval = 50;                // minimum ticks between eggs (>= 1)
+    uint16_t eggEnergy = 10;                    // energy the parent gives each egg (>= 1)
     float    moveWeight[MOVE_OPTIONS] = { 1, 1, 1, 1, 1, 1, 1 };   // [0..5] directions relative to facing, [STAY] stay put
 
     /**
@@ -79,7 +93,11 @@ struct Genome {
      *         Tune::MOVE_WEIGHT_BONUS on one of straight, 60L, 120L, 120R, 60R, or stay so
      *         each worm has a clear dominant tendency (never backward);
      *         biteSize in Tune::BITE_MIN..MAX; growThreshold in
-     *         Tune::GROW_THRESHOLD_MIN..MAX. Head and tail types keep their defaults.
+     *         Tune::GROW_THRESHOLD_MIN..MAX; then, in this order, matureLength in
+     *         Tune::MATURE_LENGTH_MIN..targetLength, breedThreshold in
+     *         Tune::BREED_THRESHOLD_MIN..MAX, breedInterval in Tune::BREED_INTERVAL_MIN..MAX
+     *         and eggEnergy in Tune::EGG_ENERGY_MIN..MAX. Head and tail types keep their
+     *         defaults.
      * @note The order of the random draws is part of the simulation's behavior
      *       (I11). Add new genes at the END of random(), or every seeded run and
      *       regression golden changes.
