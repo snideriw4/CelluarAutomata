@@ -57,6 +57,7 @@ namespace th {
         bool inRange = true, oneBonus = true;
         int lenLo = 1 << 30, lenHi = -1, ivLo = 1 << 30, ivHi = -1, biteLo = 1 << 30, biteHi = -1, thrLo = 1 << 30, thrHi = -1;
         float stayLo = 1.0e9f, stayHi = -1.0e9f;
+        int stayDominant = 0;                               // genomes whose bonus went to STAY
         // The dominance bonus is only recognizable if a bonused weight cannot fall inside the normal range.
         const bool bonusVisible = Tune::MOVE_WEIGHT_MIN + Tune::MOVE_WEIGHT_BONUS > Tune::MOVE_WEIGHT_MAX;
         for (int n = 0; n < 3000; ++n) {
@@ -72,6 +73,7 @@ namespace th {
                 if (wgt > Tune::MOVE_WEIGHT_MAX) { ++bonused; bonusIndex = i; }
             }
             if (bonusVisible) oneBonus = oneBonus && bonused == 1 && bonusIndex != 3;
+            if (bonusIndex == Genome::STAY) ++stayDominant;
             lenLo = std::min(lenLo, int(g.targetLength));   lenHi = std::max(lenHi, int(g.targetLength));
             ivLo = std::min(ivLo, int(g.growInterval));     ivHi = std::max(ivHi, int(g.growInterval));
             biteLo = std::min(biteLo, int(g.biteSize));     biteHi = std::max(biteHi, int(g.biteSize));
@@ -90,10 +92,13 @@ namespace th {
         check(s, thrLo == Tune::GROW_THRESHOLD_MIN && thrHi == Tune::GROW_THRESHOLD_MAX, "growThreshold covers exactly GROW_THRESHOLD_MIN..MAX",
               "saw " + std::to_string(thrLo) + ".." + std::to_string(thrHi));
         const float span = Tune::MOVE_WEIGHT_MAX + Tune::MOVE_WEIGHT_BONUS - Tune::MOVE_WEIGHT_MIN;
-        check(s, stayLo >= Tune::MOVE_WEIGHT_MIN && stayHi <= Tune::MOVE_WEIGHT_MAX
-                 && (span <= 0.0f || (stayLo < Tune::MOVE_WEIGHT_MIN + 0.02f * span && stayHi > Tune::MOVE_WEIGHT_MAX + Tune::MOVE_WEIGHT_BONUS - 0.02f * span)),
-              "the stay weight covers MOVE_WEIGHT_MIN..MAX",
-              "saw " + std::to_string(stayLo) + ".." + std::to_string(stayHi));
+        check(s, stayLo >= Tune::MOVE_WEIGHT_MIN && stayHi <= Tune::MOVE_WEIGHT_MAX + Tune::MOVE_WEIGHT_BONUS
+            && (span <= 0.0f || stayLo < Tune::MOVE_WEIGHT_MIN + 0.02f * span),
+            "the stay weight covers MOVE_WEIGHT_MIN..MAX, plus the bonus when stay is dominant",
+            "saw " + std::to_string(stayLo) + ".." + std::to_string(stayHi));
+        check(s, !bonusVisible || (stayDominant > 400 && stayDominant < 600),          // expected 3000 / 6 = 500
+            "stay is the dominant behavior in about 1 of 6 random genomes",
+            std::to_string(stayDominant) + " of 3000");
 
         World w(20, 20);
         w.spawnRandom(60);

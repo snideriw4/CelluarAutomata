@@ -39,7 +39,7 @@ namespace Tune {
     inline constexpr float AGILITY_MAX        = 3.0f;   // agility is drawn from 0..AGILITY_MAX
     inline constexpr float MOVE_WEIGHT_MIN    = 0.0f;   // every moveWeight (stay included) is drawn from MIN..MAX,
     inline constexpr float MOVE_WEIGHT_MAX    = 1.0f;
-    inline constexpr float MOVE_WEIGHT_BONUS  = 3.0f;   // then one forward or sideways direction gets this bonus
+    inline constexpr float MOVE_WEIGHT_BONUS  = 3.0f;   // then one forward or sideways direction, or stay gets this bonus
     inline constexpr int   BITE_MIN           = 10;     // biteSize range: most energy the head eats per tick
     inline constexpr int   BITE_MAX           = 50;
     inline constexpr int   GROW_THRESHOLD_MIN = 30;     // growThreshold range: percent of capacity needed to grow
