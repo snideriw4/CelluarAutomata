@@ -97,6 +97,16 @@ void World::kill(Organism& o) {
     ++deaths;
 }
 
+uint8_t World::growingSegmentType(const Organism& o) const {
+    const int len = int(o.body.size());
+    if (len <= 1) return o.genome.tailType;                // first growth: the worm gains its tail
+    return o.genome.typeAt(len - 1, len + 1);              // the old tail becomes this pattern segment
+}
+
+int World::growCost(const Organism& o) const {
+    return Tune::GROW_COST[growingSegmentType(o)];
+}
+
 int World::energyCapacity(const Organism& o) const {
     const int len = int(o.body.size());
     int sum = 0;
@@ -241,16 +251,17 @@ void World::applyMove(Organism& o, uint32_t id, const Intent& in) {
     // Growing is allowed by length and timing, and must be paid for out of the worm's own energy.
     const bool wantsToGrow = int(o.body.size()) < o.genome.targetLength
         && (tick - o.lastGrowTick >= o.genome.growInterval);
+    const int cost = growCost(o);               // priced BEFORE the body changes length
     const bool grow = wantsToGrow
-        && o.energy - Tune::GROW_COST >= 1
+        && o.energy - cost >= 1
         && o.energy * 100 >= int(o.genome.growThreshold) * energyCapacity(o);
 
     o.body.push_front(in.target);
     o.facing = (o.facing + in.rel) % 6;
     if (grow) {
         o.hp.push_back(Tune::SEGMENT_HP);       // new segment appended at the tail end
-        o.energy -= Tune::GROW_COST;            // the worm pays for the new segment ...
-        energyOut += Tune::GROW_COST;           // ... and that energy is destroyed (ledger)
+        o.energy -= cost;                      // the worm pays for the new segment ...
+        energyOut += cost;                     // ... and that energy is destroyed (ledger)
         ++segmentsGrown;
         o.lastGrowTick = tick;                  // restart this worm's growth clock
     }

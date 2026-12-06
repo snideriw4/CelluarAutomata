@@ -68,11 +68,15 @@ namespace Tune {
     inline constexpr int FOOD_DROP         = 5;
     inline constexpr int FOOD_SEED_PERCENT = 15;   // startup seedFood: each tile gets a random 0..FOOD_SEED_PERCENT % of FOOD_MAX
 
-    // ---- growth (World::applyMove) ----
-    // Adding a segment costs GROW_COST from the worm's own pool; that energy is destroyed
-    // (energyOut). A worm grows only if it keeps at least 1 energy afterwards AND its energy
-    // is at least its genome's growThreshold percent of its capacity.
-    inline constexpr int GROW_COST = 10;
+    // ---- growth (World::applyMove, World::growCost) ----
+    // Adding a segment costs GROW_COST[type] from the worm's own pool, where type is the segment the
+    // growth adds to the body plan (World::growingSegmentType): the pattern type the old tail turns
+    // into, or the tail type when a single-cell worm grows its first segment. That energy is destroyed
+    // (energyOut). A worm grows only if it keeps at least 1 energy afterwards AND its energy is at least
+    // its genome's growThreshold percent of its capacity.
+    // Uniform placeholder (same as the old flat cost): differentiate during calibration.
+    //                                EMPTY HEAD MOVER STOR DEF OFF TAIL
+    inline constexpr int GROW_COST[] = { 0,  10,   10,  10, 10, 10,  10 };
 
     // ---- metabolism (World::metabolismPhase) ----
     // Every tick each living worm pays the sum of UPKEEP over its segments; the energy is
@@ -97,6 +101,11 @@ namespace Tune {
     // the carry is a decimal holder, never a bank. The energy is destroyed (energyOut).
     inline constexpr int AGILITY_UPKEEP_MILLI = 300;   // 0.3 energy per tick per unit of agility
 
+    /** @brief True if no entry of a per-CellType table is negative (for static_asserts). */
+    constexpr bool noNegatives(const int(&table)[T_COUNT]) {
+        for (int v : table) if (v < 0) return false;
+        return true;
+    }
     // ---- compile-time checks ----
     static_assert(sizeof(ATTACK) / sizeof(ATTACK[0]) == T_COUNT, "ATTACK needs one entry per CellType");
     static_assert(sizeof(DEFENSE) / sizeof(DEFENSE[0]) == T_COUNT, "DEFENSE needs one entry per CellType");
@@ -126,8 +135,9 @@ namespace Tune {
     static_assert(FOOD_RATE >= 0, "food rate cannot be negative");
     static_assert(FOOD_DROP > 0 && FOOD_DROP <= FOOD_MAX, "a drop must fit on a tile");
     static_assert(FOOD_SEED_PERCENT >= 0 && FOOD_SEED_PERCENT <= 100, "seed percent is 0..100");
-    static_assert(GROW_COST >= 0, "growth cost cannot be negative");
-    static_assert(NEWBORN_ENERGY - GROW_COST >= 1, "a newborn must be able to afford its first segment");
+    static_assert(sizeof(GROW_COST) / sizeof(GROW_COST[0]) == T_COUNT, "GROW_COST needs one entry per CellType");
+    static_assert(noNegatives(GROW_COST), "growth costs cannot be negative");
+    static_assert(NEWBORN_ENERGY - GROW_COST[T_TAIL] >= 1, "a newborn must be able to afford its first segment (its tail)");    
     static_assert(NEWBORN_ENERGY > UPKEEP[T_HEAD], "a newborn must survive its first tick");
     static_assert(MOVE_COST_BASE >= 0 && MOVE_DRAG_SEGMENTS >= 1 && MOVER_REDUCTION >= 0 && MOVE_COST_MIN >= 0,
         "move cost parameters must be non-negative and the drag divisor at least 1");

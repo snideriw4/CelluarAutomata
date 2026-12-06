@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <vector>
 #include <cmath>
+#include <iterator>
 
 namespace th {
 
@@ -245,7 +246,8 @@ namespace th {
         for (int t = 0; t < 1500; ++t) w.step();
         check(s, w.energyEaten > 0, "worms ate in a live world");
         check(s, w.segmentsGrown > 0, "worms grew in a live world");
-        check(s, w.energyOut >= int64_t(w.segmentsGrown) * Tune::GROW_COST, "every segment grown was paid for in the ledger");
+        const int cheapest = *std::min_element(std::begin(Tune::GROW_COST) + 1, std::end(Tune::GROW_COST));   // skip T_EMPTY
+        check(s, w.energyOut >= int64_t(w.segmentsGrown) * cheapest, "every segment grown was paid for in the ledger");
         check(s, w.wormEnergy() + w.foodEnergy() == w.totalEnergy(), "wormEnergy + foodEnergy == totalEnergy");
         check(s, w.totalEnergy() == w.energyIn - w.energyOut, "the ledger balances after 1500 ticks");
     }
@@ -273,31 +275,33 @@ namespace th {
         w.applyMove(o, 1u, in);
     }
 
-    /** Growing costs energy: the pool is drawn down, the cost is destroyed, and the books balance. */
+    /** Growing costs energy: the pool is drawn down by growCost, the cost is destroyed, and the books balance. */
     static void testGrowthCostsEnergy(Stats& s) {
         World w = makeGrower(5, 0);
         const int before = w.orgs[0].energy;
+        const int cost = w.growCost(w.orgs[0]);
         stepStraight(w);
         check(s, w.orgs[0].body.size() == 2, "a rich worm grows by one segment when it steps");
-        check(s, w.orgs[0].energy == before - Tune::GROW_COST, "growing took exactly GROW_COST from the pool");
-        check(s, w.energyOut == Tune::GROW_COST && w.segmentsGrown == 1, "the cost is counted as destroyed energy");
+        check(s, w.orgs[0].energy == before - cost, "growing took exactly growCost from the pool");
+        check(s, w.energyOut == cost && w.segmentsGrown == 1, "the cost is counted as destroyed energy");
         check(s, w.totalEnergy() == w.energyIn - w.energyOut, "the ledger balances after a growth step");
     }
 
-    /** A worm must keep at least 1 energy: with exactly GROW_COST it moves but does not grow. */
+    /** A worm must keep at least 1 energy: with exactly growCost it moves but does not grow. */
     static void testCannotGrowWithoutEnoughEnergy(Stats& s) {
         World w = makeGrower(5, 0);
-        setEnergy(w, w.orgs[0], Tune::GROW_COST);
+        const int cost = w.growCost(w.orgs[0]);
+        setEnergy(w, w.orgs[0], cost);
         const int head = w.orgs[0].body.front();
         stepStraight(w);
-        check(s, w.orgs[0].body.size() == 1, "a worm with only GROW_COST energy does not grow");
+        check(s, w.orgs[0].body.size() == 1, "a worm with only growCost energy does not grow");
         check(s, w.orgs[0].body.front() != head, "...but it still moves");
-        check(s, w.orgs[0].energy == Tune::GROW_COST && w.segmentsGrown == 0, "...and pays nothing");
+        check(s, w.orgs[0].energy == cost && w.segmentsGrown == 0, "...and pays nothing");
 
         World r = makeGrower(5, 0);
-        setEnergy(r, r.orgs[0], Tune::GROW_COST + 1);
+        setEnergy(r, r.orgs[0], r.growCost(r.orgs[0]) + 1);
         stepStraight(r);
-        check(s, r.orgs[0].body.size() == 2 && r.orgs[0].energy == 1, "with GROW_COST + 1 it grows and is left with exactly 1");
+        check(s, r.orgs[0].body.size() == 2 && r.orgs[0].energy == 1, "with growCost + 1 it grows and is left with exactly 1");
     }
 
     /** growThreshold: energy must be at least that percent of capacity. */
@@ -335,6 +339,33 @@ namespace th {
     }
 
     /**
+     * Growth is priced by the segment it adds to the body plan: the pattern type the old tail turns
+     * into, or the tail when a single cell grows. Capacity rising by exactly CAPACITY[that type]
+     * cross-checks the rule independently of the GROW_COST values.
+     */
+    static void testGrowCostFollowsTheNewSegmentType(Stats& s) {
+        World w(4, 4);
+        Organism o;
+        o.genome.period = 2;
+        o.genome.pattern[0] = T_STORAGE;
+        o.genome.pattern[1] = T_OFFENSE;
+        const uint8_t expected[5] = { 0, o.genome.tailType, T_STORAGE, T_OFFENSE, T_STORAGE };   // index = current length
+        bool typeOk = true, priceOk = true, capacityOk = true;
+        for (int len = 1; len <= 4; ++len) {
+            o.body.assign(size_t(len), 0);
+            const uint8_t t = w.growingSegmentType(o);
+            typeOk = typeOk && t == expected[len];
+            priceOk = priceOk && w.growCost(o) == Tune::GROW_COST[t];
+            const int before = w.energyCapacity(o);
+            o.body.assign(size_t(len + 1), 0);
+            capacityOk = capacityOk && w.energyCapacity(o) - before == Tune::CAPACITY[t];
+        }
+        check(s, typeOk, "a single cell grows its tail; longer worms grow the pattern type their old tail turns into");
+        check(s, priceOk, "growCost is GROW_COST of that type");
+        check(s, capacityOk, "growing raises capacity by exactly CAPACITY of that type");
+    }
+
+    /**
      * The growth timer belongs to the worm: a worm that is due but cannot afford to grow tries
      * again on the very next tick (no wait for a global multiple), and growing restarts its clock.
      */
@@ -343,8 +374,7 @@ namespace th {
         Organism& o = w.orgs[0];
         o.genome.growInterval = 3;
         w.tick = 3;                                        // due: 3 ticks since birth
-        setEnergy(w, o, Tune::GROW_COST);                  // ...but cannot afford it (would drop to 0)
-        stepStraight(w);
+        setEnergy(w, o, w.growCost(o));                    // ...but cannot afford it (would drop to 0)
         check(s, o.body.size() == 1 && o.lastGrowTick == 0, "a due worm that cannot pay does not grow and keeps its clock");
 
         w.tick = 4;                                        // not a multiple of 3: the old global timer would refuse here
@@ -641,6 +671,7 @@ namespace th {
         testCannotGrowWithoutEnoughEnergy(s);
         testGrowthThreshold(s);
         testGrowthTimerAndTargetLength(s);
+        testGrowCostFollowsTheNewSegmentType(s);
         testGrowthTimerIsPerWorm(s);
         testUpkeepIsPaidAndDestroyed(s);
         testUpkeepSumsOverTheBody(s);

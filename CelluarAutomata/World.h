@@ -124,7 +124,7 @@ struct World {
     // eating. (Eating moves energy; it neither creates nor destroys any.)
     int64_t energyEaten = 0;
 
-    // Statistic only: how many segments worms have ever added (each cost Tune::GROW_COST).
+    // Statistic only: how many segments worms have ever added (each paid World::growCost at the time).
     uint64_t segmentsGrown = 0;
 
     // scratch buffers reused every tick
@@ -238,6 +238,22 @@ struct World {
      *       that touches body.front() (it is empty).
      */
     void kill(Organism& o);
+
+    /**
+     * @brief The type of segment a worm would add to its body plan by growing one segment.
+     * @return The pattern type its old tail turns into (typeAt(len-1, len+1)) when len >= 2,
+     *         or its tail type when a single-cell worm grows its first segment.
+     * @note Capacity rises by exactly Tune::CAPACITY of this type when the worm grows.
+     * Pure; O(1). Called by: growCost, tests.
+     * @pre o.body is non-empty.
+     */
+    uint8_t growingSegmentType(const Organism& o) const;
+
+    /**
+     * @brief Energy a worm pays to grow one segment: Tune::GROW_COST[growingSegmentType(o)].
+     * Pure; O(1). Called by: applyMove (before the body changes length), tests.
+     */
+    int growCost(const Organism& o) const;
 
     /**
      * @brief Largest energy pool this worm can hold: the sum of Tune::CAPACITY over
@@ -381,9 +397,9 @@ struct World {
      *
      * Pushes the target as the new head and updates facing. The worm GROWS if all of
      * these hold: it is below its target length; tick - lastGrowTick >= growInterval; it would
-     * still have at least 1 energy after paying Tune::GROW_COST; and its energy is at
+     * still have at least 1 energy after paying growCost(o); and its energy is at
      * least growThreshold percent of its capacity. Growing keeps the tail cell, adds a
-     * segment to hp at the BACK, takes GROW_COST from the worm's pool and counts it in
+     * segment to hp at the BACK, takes growCost(o) from the worm's pool and counts it in
      * energyOut (the energy is destroyed). Otherwise the tail cell is cleared and
      * popped. Then retype() refreshes the grid. A worm that cannot move cannot grow.
      *
