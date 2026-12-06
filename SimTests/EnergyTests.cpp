@@ -22,6 +22,7 @@
 #include <vector>
 #include <cmath>
 #include <iterator>
+#include <cstdlib>
 
 namespace th {
 
@@ -615,6 +616,26 @@ namespace th {
         check(s, w.totalEnergy() == w.energyIn - w.energyOut && w.validate().empty(), "the ledger balances and the world is valid", w.validate());
     }
 
+    /** energyFillById: one byte of fullness per organism id, 0 for dead worms and for id 0. */
+    static void testEnergyFillById(Stats& s) {
+        World w(10, 10);
+        w.spawn(11, Genome());
+        w.spawn(55, Genome());
+        w.spawn(88, Genome());
+        Organism& full = w.orgs[0];
+        Organism& half = w.orgs[1];
+        const int cap = w.energyCapacity(full);
+        setEnergy(w, full, cap);
+        setEnergy(w, half, cap / 2);
+        w.kill(w.orgs[2]);
+        const std::vector<uint8_t> fill = w.energyFillById();
+        check(s, fill.size() == w.orgs.size() + 1 && fill[0] == 0, "one entry per organism id, plus 0 for 'no organism'");
+        check(s, fill[1] == 255, "a full worm is 255");
+        check(s, std::abs(int(fill[2]) - 255 * (cap / 2) / cap) <= 1, "a half-full worm is about 128",
+            "got " + std::to_string(int(fill[2])));
+        check(s, fill[3] == 0, "a dead worm is 0");
+    }
+
     /** @brief One worm in the middle of an open 20x20 world: all six directions free (weight 1 each) and the given stayWeight. */
     static World makeStayer(float stayWeight) {
         World w(20, 20);
@@ -688,6 +709,7 @@ namespace th {
         testAgilityCostFormula(s);
         testAgilityCarryHoldsOnlyAFraction(s);
         testAgilityCanStarveAWorm(s);
+        testEnergyFillById(s);
     }
 
 } // namespace th

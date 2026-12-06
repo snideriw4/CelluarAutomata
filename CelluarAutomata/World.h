@@ -279,6 +279,15 @@ struct World {
     /** @brief Sum of the energy pools of all living worms. O(orgs). Called by: totalEnergy, the HUD, tests. */
     int64_t wormEnergy() const;
 
+    /**
+     * @brief How full each worm's energy pool is, for the energy view: index = organism id
+     *        (I1), value = round(255 * energy / energyCapacity) for a living worm, 0 for a dead
+     *        one or an empty-capacity worm. Index 0 (no organism) is 0.
+     * @return A vector of size orgs.size() + 1. O(total body length). Pure: changes nothing.
+     * Called by: main (only while the energy view is shown), tests.
+     */
+    std::vector<uint8_t> energyFillById() const;
+
     /** @brief Sum of all food on all tiles. O(w*h). Called by: totalEnergy, the HUD, tests. */
     int64_t foodEnergy() const;
 

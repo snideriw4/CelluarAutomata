@@ -121,6 +121,18 @@ int64_t World::wormEnergy() const {
     return sum;
 }
 
+std::vector<uint8_t> World::energyFillById() const {
+    std::vector<uint8_t> fill(orgs.size() + 1, 0);
+    for (size_t k = 0; k < orgs.size(); ++k) {
+        const Organism& o = orgs[k];
+        if (!o.alive) continue;
+        const int capacity = energyCapacity(o);
+        if (capacity <= 0) continue;
+        fill[k + 1] = uint8_t(std::clamp((255 * o.energy + capacity / 2) / capacity, 0, 255));   // rounded
+    }
+    return fill;
+}
+
 int64_t World::foodEnergy() const {
     int64_t sum = 0;
     for (uint16_t f : grid.food) sum += f;

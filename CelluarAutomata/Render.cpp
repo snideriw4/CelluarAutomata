@@ -31,7 +31,12 @@ static Color foodColor(int food) {
     return ColorFromHSV(FOOD_HUE, 1.0f, std::pow(frac, FOOD_GAMMA));
 }
 
-Color cellColor(const HexGrid& g, int i, int view) {
+/** Energy view: one gold hue; brightness goes from ENERGY_DIM (empty) to 1 (full). */
+static constexpr float ENERGY_HUE = 45.0f;    // gold: distinct from green food and the red-green health view
+static constexpr float ENERGY_SAT = 0.9f;
+static constexpr float ENERGY_DIM = 0.2f;     // an almost-empty worm stays visible against black tiles
+
+Color cellColor(const HexGrid& g, int i, int view, const std::vector<uint8_t>& energyFill) {
     uint8_t t = g.type[i];
     if (t == T_EMPTY) return foodColor(int(g.food[size_t(i)]));
     switch (view) {
@@ -43,16 +48,21 @@ Color cellColor(const HexGrid& g, int i, int view) {
         float frac = std::clamp(float(g.hp[i]) / float(Tune::SEGMENT_HP), 0.0f, 1.0f);
         return ColorFromHSV(120.0f * frac, 0.85f, 0.9f);      // red (hurt) -> green (healthy)
     }
+    case VIEW_ENERGY: {
+        const uint32_t id = g.orgId[i];
+        const float frac = (id < energyFill.size()) ? float(energyFill[id]) / 255.0f : 0.0f;
+        return ColorFromHSV(ENERGY_HUE, ENERGY_SAT, ENERGY_DIM + (1.0f - ENERGY_DIM) * frac);
+    }
     default:
         return TYPE_COLOR[t];
     }
 }
 
-void drawGrid(const HexGrid& g, const HexLayout& L, bool outlines, int view) {
+void drawGrid(const HexGrid& g, const HexLayout& L, bool outlines, int view, const std::vector<uint8_t>& energyFill) {
     for (int r = 0; r < g.h; ++r) {
         for (int c = 0; c < g.w; ++c) {
             Vector2 ctr = L.center(c, r);
-            DrawPoly(ctr, 6, L.R, 30.0f, cellColor(g, g.idx(c, r), view));
+            DrawPoly(ctr, 6, L.R, 30.0f, cellColor(g, g.idx(c, r), view, energyFill));
             if (outlines) DrawPolyLines(ctr, 6, L.R, 30.0f, Fade(BLACK, 0.5f));
         }
     }

@@ -72,7 +72,7 @@ int main() {
     int view = VIEW_TYPE;
     float ticksPerSec = 10.0f;
     float accum = 0.0f;
-    static const char* VIEW_NAMES[VIEW_COUNT] = { "type", "organism", "health" };
+    static const char* VIEW_NAMES[VIEW_COUNT] = { "type", "organism", "health", "energy" };
 
 
     // Debug-only self-check: validates the world after every change to it. On
@@ -140,7 +140,9 @@ int main() {
         BeginDrawing();
         ClearBackground(BLACK);
         BeginMode2D(cam);
-        drawGrid(world.grid, layout, cam.zoom > 0.6f, view);
+        const std::vector<uint8_t> energyFill =
+            (view == VIEW_ENERGY) ? world.energyFillById() : std::vector<uint8_t>();
+        drawGrid(world.grid, layout, cam.zoom > 0.6f, view, energyFill);
         if (hoverOk)
             DrawPolyLinesEx(layout.center(hc, hr), 6, layout.R, 30.0f, 2.0f / cam.zoom, WHITE);
         EndMode2D();

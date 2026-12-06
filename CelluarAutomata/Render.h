@@ -11,6 +11,7 @@
  */
 #include "raylib.h"
 #include <cmath>       // std::round, std::fabs (HexLayout::pixelToCell)
+#include <vector>
 #include "HexGrid.h"
 
 inline constexpr float SQRT3 = 1.7320508f;
@@ -62,27 +63,31 @@ struct HexLayout {
  *          size its VIEW_NAMES[] table. When adding a view, add its case in
  *          cellColor() (Render.cpp) and its name in VIEW_NAMES[] in main.
  */
-enum ViewMode { VIEW_TYPE = 0, VIEW_ORGANISM, VIEW_HEALTH, VIEW_COUNT };
+enum ViewMode { VIEW_TYPE = 0, VIEW_ORGANISM, VIEW_HEALTH, VIEW_ENERGY, VIEW_COUNT };
 
 /**
  * @brief Color for one cell under the current view mode.
- * @param g    Grid to read (read-only).
- * @param i    Flat cell index.
- * @param view VIEW_TYPE, VIEW_ORGANISM, or VIEW_HEALTH.
+ * @param g          Grid to read (read-only).
+ * @param i          Flat cell index.
+ * @param view       VIEW_TYPE, VIEW_ORGANISM, VIEW_HEALTH or VIEW_ENERGY.
+ * @param energyFill Per-organism fullness, index = orgId (from World::energyFillById).
+ *                   Only read in VIEW_ENERGY; may be empty in the other views.
  * Empty cells show their food in every view: black for none up to a fully
  * saturated green at Tune::FOOD_MAX. Organism view hashes orgId to a hue
- * (golden-angle spread); health view maps hp / SEGMENT_HP to red..green.
+ * (golden-angle spread); health view maps hp / SEGMENT_HP to red..green;
+ * energy view colors the whole worm one gold whose brightness is its fullness.
  * @note Reads grid.hp, which is only a mirror (I6). It is correct as of the
  *       last retype() and is for display only.
  * Called by: drawGrid.
  */
-Color cellColor(const HexGrid& g, int i, int view);
+Color cellColor(const HexGrid& g, int i, int view, const std::vector<uint8_t>& energyFill);
 
 /**
  * @brief Draw every cell as a filled hex (one DrawPoly per cell per frame).
  * @param outlines Draw cell outlines too (main passes zoom > 0.6).
+ * @param energyFill Per-organism fullness for VIEW_ENERGY (see cellColor); may be empty otherwise.
  * @note O(w*h) draw calls. Fine at this size; this is the first thing to
  *       replace with a single mesh/texture if the grid gets large.
  * Must be called between BeginMode2D and EndMode2D.
  */
-void drawGrid(const HexGrid& g, const HexLayout& L, bool outlines, int view);
+void drawGrid(const HexGrid& g, const HexLayout& L, bool outlines, int view, const std::vector<uint8_t>& energyFill);
