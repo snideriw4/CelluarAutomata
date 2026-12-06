@@ -115,5 +115,5 @@ namespace th {
     void runValidatorTests(Stats& s);
     void runEnergyTests(Stats& s);
     void runRegressionTests(Stats& s);
-
-} // namespace th
+    void runReproductionTests(Stats& s);
+} // namespace th

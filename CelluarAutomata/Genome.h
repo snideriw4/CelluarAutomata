@@ -25,15 +25,15 @@
  * and `biteSize` the most energy its head eats per tick (World::eatPhase).
  * 
  * Reproduction: a worm may lay an egg once its body is at least `matureLength` segments, 
- * its energy is at least `breedThreshold` percent of its
- * capacity, and `breedInterval` ticks have passed since its last egg. Each egg gets
- * `eggEnergy` from the parent. A low matureLength breeds young and small (r-selected);
- * matureLength == targetLength breeds only when fully grown (K-selected).
+ * its energy is at least `layThreshold` percent of its
+ * capacity, and `layInterval` ticks have passed since its last egg. Each egg gets
+ * `eggEnergy` from the parent. A low matureLength lays young and small (r-selected);
+ * matureLength == targetLength lays only when fully grown (K-selected).
  *
  *
  * @warning Must satisfy I10 (World.h): period 1..PATTERN_SLOTS, growInterval >= 1,
  *          targetLength >= 1, 1 <= matureLength <= targetLength, growThreshold
- *          and breedThreshold <= 100, breedInterval >= 1, eggEnergy >= 1, agility
+ *          and layThreshold <= 100, layInterval >= 1, eggEnergy >= 1, agility
  *          and every moveWeight[] >= 0 and not NaN.
  * @note A default-constructed Genome is valid. Its defaults are fixed values for
  *       tests and hand-made worms (agility 0, so they pay no agility upkeep);
@@ -57,9 +57,9 @@ struct Genome {
     uint8_t  growThreshold = 50;                // growth needs energy >= this percent of capacity (and the growth cost affordable)
     float    agility = 0.0f;                    // contest strength when two heads want the same cell
     uint16_t biteSize = 20;                     // most energy the head can eat from its tile in one tick (0 = cannot eat)
-    uint8_t  matureLength = 1;                 // may breed once the body has this many segments (1..targetLength)
-    uint8_t  breedThreshold = 80;               // may breed with energy >= this percent of capacity
-    uint16_t breedInterval = 50;                // minimum ticks between eggs (>= 1)
+    uint8_t  matureLength = 1;                 // may lay eggs once the body has this many segments (1..targetLength)
+    uint8_t  layThreshold = 80;               // may lay eggs with energy >= this percent of capacity
+    uint16_t layInterval = 50;                // minimum ticks between eggs (>= 1)
     uint16_t eggEnergy = 10;                    // energy the parent gives each egg (>= 1)
     float    moveWeight[MOVE_OPTIONS] = { 1, 1, 1, 1, 1, 1, 1 };   // [0..5] directions relative to facing, [STAY] stay put
 
@@ -94,8 +94,8 @@ struct Genome {
      *         each worm has a clear dominant tendency (never backward);
      *         biteSize in Tune::BITE_MIN..MAX; growThreshold in
      *         Tune::GROW_THRESHOLD_MIN..MAX; then, in this order, matureLength in
-     *         Tune::MATURE_LENGTH_MIN..targetLength, breedThreshold in
-     *         Tune::BREED_THRESHOLD_MIN..MAX, breedInterval in Tune::BREED_INTERVAL_MIN..MAX
+     *         Tune::MATURE_LENGTH_MIN..targetLength, layThreshold in
+     *         Tune::LAY_THRESHOLD_MIN..MAX, layInterval in Tune::LAY_INTERVAL_MIN..MAX
      *         and eggEnergy in Tune::EGG_ENERGY_MIN..MAX. Head and tail types keep their
      *         defaults.
      * @note The order of the random draws is part of the simulation's behavior

@@ -43,7 +43,7 @@
   *                  mirror; never use it for simulation logic.
   *  I7  Phases.     DECIDE may mutate only the RNG and scratch buffers. RESOLVE
   *                  may mutate only scratch buffers and stats. Only APPLY, EAT,
-  *                  METABOLISM and ENVIRONMENT change world state.
+  *                  METABOLISM, LAY and ENVIRONMENT change world state.
   *  I8  Targets.    decide() only targets cells that are EMPTY in the snapshot,
   *                  and resolve gives each cell at most one winner, so APPLY
   *                  moves can never overlap. Letting a head target an occupied
@@ -56,7 +56,7 @@
   *                  never becomes a dir, a rel or an Intent.
   *  I10 Genome.     period 1..4, growInterval >= 1, targetLength >= 1,
   *                  1 <= matureLength <= targetLength, growThreshold and
-  *                  breedThreshold <= 100, breedInterval >= 1, eggEnergy >= 1,
+  *                  layThreshold <= 100, layInterval >= 1, eggEnergy >= 1,
   *                  agility and every moveWeight[] >= 0 and not NaN.
   *                  A zero period or interval divides by zero; period > 4 reads
   *                  past pattern[]; a negative or NaN weight makes
@@ -68,8 +68,8 @@
   *                  identically only for the same compiler + library build.
   *  I12 Validation. World::validate() is the executable form of this list. It checks
   *                  I1, I3-I6, I8 (no shared cells), I9 (facing), I10 and I13-I16,
-  *                  plus the `deaths`/`starvations` bookkeeping. Whenever you add or change an
-  *                  invariant here, change validate() in the same commit.
+  *                  plus the deaths/starvations/births bookkeeping. Whenever you add 
+  *                  or change an invariant here, change validate() in the same commit.
   *  I13 Energy pool. A living worm has 1 <= energy <= energyCapacity() (the sum of
   *                  Tune::CAPACITY over its segments); a dead worm has energy == 0.
   *                  A worm whose energy reaches 0 dies in that same tick (starvation).
@@ -82,11 +82,12 @@
   *  I15 Ledger.     Energy is conserved: totalEnergy() (all living pools + all food)
   *                  == energyIn - energyOut, always. Energy may only be created by
   *                  adding to energyIn, destroyed by adding to energyOut, or moved
-  *                  between a worm and tiles. Any other change is a bug.
+  *                  between a worm and tiles, or from a parent to its egg. 
+  *                  Any other change is a bug.
   *  I16 Lineage.    For every organism, dead or alive: parentId == 0 (spawned) or
   *                  parentId < its own id (a parent always exists before its child),
   *                  and generation == 0 when parentId == 0, otherwise the parent's
-  *                  generation + 1. birthTick <= lastBredTick <= tick and
+  *                  generation + 1. birthTick <= lastLaidTick <= tick and
   *                  birthTick <= lastGrowTick <= tick.
   * =============================================================================
   */
@@ -127,6 +128,9 @@ struct World {
     // Statistic only: how many segments worms have ever added (each paid World::growCost at the time).
     uint64_t segmentsGrown = 0;
 
+    // Statistic and bookkeeping: eggs ever laid. Always equals the number of organisms with a parent.
+    uint64_t births = 0;
+
     // scratch buffers reused every tick
     std::vector<Intent> intents, winners;
     std::vector<int> damage;
@@ -160,7 +164,7 @@ struct World {
      * @post The new organism is orgs.back() with id = orgs.size(), one segment
      *       (hp = Tune::SEGMENT_HP), energy = Tune::NEWBORN_ENERGY (counted in
      *       energyIn), a random facing, generation 0 with no parent, and
-     *       birthTick = lastBredTick = the current tick.
+     *       birthTick = lastLaidTick = the current tick.
      * Called by: main (click), spawnRandom.
      * @warning May reallocate `orgs`, invalidating Organism references (I2).
      *          Never call during step().
@@ -373,6 +377,35 @@ struct World {
      */
     void metabolismPhase();
 
+    /**
+     * @brief LAY phase: every living worm that qualifies lays one egg next to its tail.
+     *
+     * A worm qualifies when: body length >= matureLength; tick - lastLaidTick >= layInterval;
+     * energy >= layThreshold percent of capacity; energy - egg - Tune::LAY_COST >= 1; and its
+     * tail has an empty neighboring tile. The egg's energy is min(eggEnergy, the newborn head's
+     * capacity). Only worms that existed when the phase began can lay, so a newborn never lays in
+     * the tick it was born; parents are visited in id order, so earlier ids get first pick of a tile.
+     * Random draws per egg, in order: the tile (among the tail's empty neighbors), then those made
+     * by layEgg (facing, then mutation). Worms that do not lay draw nothing.
+     * Mutates: orgs (appends), the grid, parents' energy and lastLaidTick, energyOut, births, rng.
+     * Called by: step (after METABOLISM, before ENVIRONMENT). Calls: energyCapacity, layEgg.
+     * @warning Appends to orgs, which may reallocate it (I2). Never hold an Organism& across it.
+     */
+    void layPhase();
+
+    /**
+     * @brief Create one egg for orgs[parentIndex] on `cell`, carrying `egg` energy.
+     * @pre   The parent is alive and qualifies (see layPhase); `cell` is empty; 1 <= egg <= the
+     *        newborn head's capacity; parent energy - egg - Tune::LAY_COST >= 1.
+     * @post  A new single-cell organism is appended: the parent's genome mutated, a random facing,
+     *        parentId = parentIndex + 1, generation = parent's + 1, birthTick = lastLaidTick =
+     *        lastGrowTick = tick, energy = egg. The parent loses egg + LAY_COST energy (LAY_COST is
+     *        counted in energyOut) and its lastLaidTick becomes tick; births is incremented.
+     * Random draws, in order: facing, then Genome::mutate.
+     * Called by: layPhase, tests.
+     */
+    void layEgg(size_t parentIndex, int cell, int egg);
+
     // ---- phase 1: DECIDE (reads the grid, mutates nothing but the RNG) ----
     /**
      * @brief DECIDE phase: pick this worm's desired move from the current grid.
@@ -433,16 +466,17 @@ struct World {
      * 3. APPLY:   winners move; then damage is subtracted from head HP
      *             (hp[0]); worms with hp[0] <= 0 are killed.
      * 4. EAT:         living heads eat from their tile (eatPhase).
-     * 5. METABOLISM: every living worm pays upkeep (plus move cost if it moved); worms with 0 energy starve.
-     * 6. ENVIRONMENT: new food appears on the ground (environmentPhase).
+     * 5. METABOLISM:  every living worm pays upkeep (plus move cost if it moved); worms with 0 energy starve.
+     * 6. LAY:         qualifying worms lay one egg each next to their tail (layPhase).
+     * 7. ENVIRONMENT: new food appears on the ground (environmentPhase).
      *
      * Losers do not move this tick. Update order does not affect the outcome
      * (aside from RNG draw order, which is deterministic).
      * Mutates: grid, orgs, tick, rng, the statistics (contests, deaths, starvations,
-     * energyEaten, segmentsGrown), the ledger (energyIn, energyOut), foodAccum and the
-     * scratch buffers (intents, winners, damage, moved).
+     * energyEaten, segmentsGrown), the ledger (energyIn, energyOut), foodAccum, the
+     * scratch buffers (intents, winners, damage, moved), and births.
      * Called by: main's fixed-timestep loop, tests. Calls: decide, attackPower,
-     * defensePower, applyMove, kill, retype, eatPhase, metabolismPhase, environmentPhase.
+     * defensePower, applyMove, kill, retype, eatPhase, metabolismPhase, layPhase, environmentPhase.
      * @warning Do not call spawn() from inside this function (I2).
      */
     void step();

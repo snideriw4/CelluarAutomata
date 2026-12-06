@@ -25,6 +25,7 @@
     <ClCompile Include="EnergyTests.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="RegressionTests.cpp" />
+    <ClCompile Include="ReproductionTests.cpp" />
     <ClCompile Include="ValidatorTests.cpp" />
   </ItemGroup>
   <ItemGroup>

@@ -44,10 +44,10 @@ namespace Tune {
     inline constexpr int   GROW_THRESHOLD_MIN = 30;     // growThreshold range: percent of capacity needed to grow
     inline constexpr int   GROW_THRESHOLD_MAX = 90;
     inline constexpr int   MATURE_LENGTH_MIN = 2;      // matureLength is drawn from MATURE_LENGTH_MIN..targetLength
-    inline constexpr int   BREED_THRESHOLD_MIN = 50;    // breedThreshold range: percent of capacity needed to lay an egg
-    inline constexpr int   BREED_THRESHOLD_MAX = 95;
-    inline constexpr int   BREED_INTERVAL_MIN = 20;     // breedInterval range: minimum ticks between eggs
-    inline constexpr int   BREED_INTERVAL_MAX = 200;
+    inline constexpr int   LAY_THRESHOLD_MIN = 50;    // layThreshold range: percent of capacity needed to lay an egg
+    inline constexpr int   LAY_THRESHOLD_MAX = 95;
+    inline constexpr int   LAY_INTERVAL_MIN = 20;     // layInterval range: minimum ticks between eggs
+    inline constexpr int   LAY_INTERVAL_MAX = 200;
     inline constexpr int   EGG_ENERGY_MIN = 5;      // eggEnergy range: energy the parent gives each egg
     inline constexpr int   EGG_ENERGY_MAX = 20;
 
@@ -116,8 +116,13 @@ namespace Tune {
     inline constexpr float AGILITY_LIMIT = 10.0f;                   // agility 0..AGILITY_LIMIT
     inline constexpr float MOVE_WEIGHT_LIMIT = 10.0f;               // every moveWeight 0..MOVE_WEIGHT_LIMIT
     inline constexpr int   BITE_LIMIT = 255;                        // biteSize 0..BITE_LIMIT
-    inline constexpr int   BREED_INTERVAL_LIMIT = 2000;             // breedInterval 1..BREED_INTERVAL_LIMIT
+    inline constexpr int   LAY_INTERVAL_LIMIT = 2000;             // layInterval 1..LAY_INTERVAL_LIMIT
     inline constexpr int   EGG_ENERGY_LIMIT = CAPACITY[T_HEAD];     // a newborn head cannot hold more
+
+    // ---- laying (World::layPhase) ----
+    // Laying an egg moves the egg's energy (the eggEnergy gene) from the parent to the child, and
+    // destroys LAY_COST more from the parent (energyOut). A worm lays only if it keeps at least 1 energy.
+    inline constexpr int LAY_COST = 5;                       // PLACEHOLDER, untuned: flat cost per egg
 
     /** @brief True if no entry of a per-CellType table is negative (for static_asserts). */
     constexpr bool noNegatives(const int(&table)[T_COUNT]) {
@@ -142,10 +147,10 @@ namespace Tune {
         "growth threshold is a percentage: 0..100 and ordered (I10)");
     static_assert(MATURE_LENGTH_MIN >= 1 && MATURE_LENGTH_MIN <= LENGTH_MIN,
         "every random worm must be able to mature: MATURE_LENGTH_MIN must be 1..LENGTH_MIN (I10)");
-    static_assert(BREED_THRESHOLD_MIN >= 0 && BREED_THRESHOLD_MIN <= BREED_THRESHOLD_MAX && BREED_THRESHOLD_MAX <= 100,
-        "breed threshold is a percentage: 0..100 and ordered (I10)");
-    static_assert(BREED_INTERVAL_MIN >= 1 && BREED_INTERVAL_MIN <= BREED_INTERVAL_MAX && BREED_INTERVAL_MAX <= 65535,
-        "breed interval must be ordered, at least 1 and fit in a uint16_t (I10)");
+    static_assert(LAY_THRESHOLD_MIN >= 0 && LAY_THRESHOLD_MIN <= LAY_THRESHOLD_MAX && LAY_THRESHOLD_MAX <= 100,
+        "lay threshold is a percentage: 0..100 and ordered (I10)");
+    static_assert(LAY_INTERVAL_MIN >= 1 && LAY_INTERVAL_MIN <= LAY_INTERVAL_MAX && LAY_INTERVAL_MAX <= 65535,
+        "lay interval must be ordered, at least 1 and fit in a uint16_t (I10)");
     static_assert(EGG_ENERGY_MIN >= 1 && EGG_ENERGY_MIN <= EGG_ENERGY_MAX && EGG_ENERGY_MAX <= CAPACITY[T_HEAD],
         "egg energy must be ordered, at least 1, and fit in a newborn head's capacity");
     static_assert(NEWBORN_ENERGY <= CAPACITY[T_HEAD], "a newborn is one head cell and its energy must fit in the capacity");
@@ -166,6 +171,7 @@ namespace Tune {
     static_assert(AGILITY_LIMIT >= AGILITY_MAX, "AGILITY_LIMIT must contain the starting range");
     static_assert(MOVE_WEIGHT_LIMIT >= MOVE_WEIGHT_MAX + MOVE_WEIGHT_BONUS, "MOVE_WEIGHT_LIMIT must contain the starting range, bonus included");
     static_assert(BITE_LIMIT >= BITE_MAX && BITE_LIMIT <= 65535, "BITE_LIMIT must contain the starting range and fit a uint16_t");
-    static_assert(BREED_INTERVAL_LIMIT >= BREED_INTERVAL_MAX && BREED_INTERVAL_LIMIT <= 65535, "BREED_INTERVAL_LIMIT must contain the starting range and fit a uint16_t");
+    static_assert(LAY_INTERVAL_LIMIT >= LAY_INTERVAL_MAX && LAY_INTERVAL_LIMIT <= 65535, "LAY_INTERVAL_LIMIT must contain the starting range and fit a uint16_t");
     static_assert(EGG_ENERGY_LIMIT >= EGG_ENERGY_MAX, "EGG_ENERGY_LIMIT must contain the starting range");
+    static_assert(LAY_COST >= 0, "laying cost cannot be negative");
 }

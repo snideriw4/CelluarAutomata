@@ -14,7 +14,7 @@ void World::clear() {
     contests = deaths = 0; starvations = 0;
     energyIn = energyOut = 0; 
     foodAccum = 0; energyEaten = 0; 
-    segmentsGrown = 0; 
+    segmentsGrown = 0; births = 0;
 }
 
 bool World::spawn(int cellIdx, const Genome& g) {
@@ -27,7 +27,7 @@ bool World::spawn(int cellIdx, const Genome& g) {
     o.parentId = 0;                         // spawned, not laid: no parent, generation 0 (I16)
     o.generation = 0;
     o.birthTick = tick;
-    o.lastBredTick = tick;                  // the breeding cooldown counts from birth
+    o.lastLaidTick = tick;                  // the laying cooldown counts from birth
     o.lastGrowTick = tick;                  // growth timing is per worm and also counts from birth
     o.energy = Tune::NEWBORN_ENERGY;
     energyIn += Tune::NEWBORN_ENERGY;       // created from nothing; counted in the ledger
@@ -228,6 +228,57 @@ void World::metabolismPhase() {
     }
 }
 
+// ------------------------ Laying --------------------------
+
+void World::layPhase() {
+    const size_t parents = orgs.size();          // eggs laid this tick are not parents this tick
+    for (size_t k = 0; k < parents; ++k) {
+        if (!orgs[k].alive) continue;
+        const Organism& p = orgs[k];             // only used BEFORE layEgg appends to orgs (I2)
+        const Genome& g = p.genome;
+        const int egg = std::min(int(g.eggEnergy), Tune::CAPACITY[g.headType]);   // must fit in the newborn's head
+        if (egg < 1) continue;
+        if (int(p.body.size()) < int(g.matureLength)) continue;                  // not mature yet
+        if (tick - p.lastLaidTick < g.layInterval) continue;                      // cooldown
+        if (p.energy * 100 < int(g.layThreshold) * energyCapacity(p)) continue;  // not full enough
+        if (p.energy - egg - Tune::LAY_COST < 1) continue;                        // cannot afford it
+
+        int freeTiles[6];
+        int nFree = 0;
+        for (int d = 0; d < 6; ++d) {
+            const int c = grid.neighbor(p.body.back(), d);
+            if (c >= 0 && grid.type[size_t(c)] == T_EMPTY) freeTiles[nFree++] = c;
+        }
+        if (nFree == 0) continue;                // no room next to the tail
+        const int cell = freeTiles[rng() % uint32_t(nFree)];   // draw 1: the tile
+        layEgg(k, cell, egg);                    // p and g are not used after this point
+    }
+}
+
+void World::layEgg(size_t parentIndex, int cell, int egg) {
+    Organism child;
+    child.genome = orgs[parentIndex].genome;     // copied before anything is appended
+    child.facing = int(rng() % 6);               // draw 2: facing
+    child.genome.mutate(rng);                    // draws 3..: mutation
+    child.body.push_back(cell);
+    child.hp.assign(1, Tune::SEGMENT_HP);
+    child.parentId = uint32_t(parentIndex + 1);
+    child.generation = orgs[parentIndex].generation + 1;
+    child.birthTick = tick;
+    child.lastLaidTick = tick;                   // the laying cooldown counts from birth
+    child.lastGrowTick = tick;
+    child.energy = egg;
+
+    Organism& parent = orgs[parentIndex];        // fresh reference; not used after push_back
+    parent.energy -= egg + Tune::LAY_COST;       // the egg's energy MOVES to the child ...
+    energyOut += Tune::LAY_COST;                 // ... and only the laying cost is destroyed
+    parent.lastLaidTick = tick;
+    ++births;
+
+    orgs.push_back(child);                       // may reallocate orgs (I2)
+    retype(orgs.back(), uint32_t(orgs.size()));
+}
+
 bool World::decide(const Organism& o, uint32_t id, Intent& out) {
     const Genome& g = o.genome;
     int head = o.body.front();
@@ -341,8 +392,12 @@ void World::step() {
     // 5. METABOLISM: every living worm pays upkeep; worms with no energy left starve.
     metabolismPhase();
 
-    // 6. ENVIRONMENT: new food appears on the ground.
+    // 6. LAY: worms that qualify lay one egg next to their tail.
+    layPhase();
+
+    // 7. ENVIRONMENT: new food appears on the ground.
     environmentPhase();
+
     ++tick;
 }
 
@@ -383,9 +438,9 @@ std::string World::validate() const {
         else if (o.generation != 0) {
             return who + " has no parent but generation " + std::to_string(o.generation) + " (I16)";
         }
-        if (o.birthTick > o.lastBredTick || o.lastBredTick > tick)
-            return who + ": birthTick " + std::to_string(o.birthTick) + " / lastBredTick " + std::to_string(o.lastBredTick) +
-            " are not in order birth <= lastBred <= tick " + std::to_string(tick) + " (I16)";
+        if (o.birthTick > o.lastLaidTick || o.lastLaidTick > tick)
+            return who + ": birthTick " + std::to_string(o.birthTick) + " / lastLaidTick " + std::to_string(o.lastLaidTick) +
+            " are not in order birth <= lastLaid <= tick " + std::to_string(tick) + " (I16)";
         if (o.birthTick > o.lastGrowTick || o.lastGrowTick > tick)
             return who + ": lastGrowTick " + std::to_string(o.lastGrowTick) + " is outside birthTick " +
             std::to_string(o.birthTick) + "..tick " + std::to_string(tick) + " (I16)";
@@ -411,10 +466,10 @@ std::string World::validate() const {
         if (g.matureLength < 1 || g.matureLength > g.targetLength)
             return who + ": genome.matureLength " + std::to_string(int(g.matureLength)) +
             " is outside 1..targetLength " + std::to_string(int(g.targetLength)) + " (I10)";
-        if (g.breedThreshold > 100)
-            return who + ": genome.breedThreshold " + std::to_string(int(g.breedThreshold)) + " is above 100 (I10)";
-        if (g.breedInterval < 1)
-            return who + ": genome.breedInterval is 0 (I10)";
+        if (g.layThreshold > 100)
+            return who + ": genome.layThreshold " + std::to_string(int(g.layThreshold)) + " is above 100 (I10)";
+        if (g.layInterval < 1)
+            return who + ": genome.layInterval is 0 (I10)";
         if (g.eggEnergy < 1)
             return who + ": genome.eggEnergy is 0 (I10)";
         if (o.facing < 0 || o.facing > 5)
@@ -507,6 +562,11 @@ std::string World::validate() const {
         " but the number of dead organisms is " + std::to_string(deadCount);
     if (starvations > deaths)
         return "starvations counter " + std::to_string(starvations) + " exceeds deaths " + std::to_string(deaths);
+    uint64_t withParent = 0;
+    for (const Organism& o : orgs) if (o.parentId != 0) ++withParent;
+    if (births != withParent)
+        return "births counter " + std::to_string(births) + " but " + std::to_string(withParent) +
+        " organisms have a parent";
 
     // ---- E. energy ledger (I15) ----
     if (energyIn < 0 || energyOut < 0)

@@ -89,8 +89,8 @@ namespace th {
             matureOk = matureOk && g.matureLength >= matureMin && g.matureLength <= g.targetLength;
             if (g.matureLength == matureMin) ++matureAtMin;
             if (g.matureLength == g.targetLength) ++matureAtTarget;
-            brThrLo = std::min(brThrLo, int(g.breedThreshold));  brThrHi = std::max(brThrHi, int(g.breedThreshold));
-            brIvLo = std::min(brIvLo, int(g.breedInterval));     brIvHi = std::max(brIvHi, int(g.breedInterval));
+            brThrLo = std::min(brThrLo, int(g.layThreshold));  brThrHi = std::max(brThrHi, int(g.layThreshold));
+            brIvLo = std::min(brIvLo, int(g.layInterval));     brIvHi = std::max(brIvHi, int(g.layInterval));
             eggLo = std::min(eggLo, int(g.eggEnergy));           eggHi = std::max(eggHi, int(g.eggEnergy));
         }
         check(s, inRange, "period, pattern, agility and every move weight stay within their ranges");
@@ -112,10 +112,10 @@ namespace th {
             "stay is the dominant behavior in about 1 of 6 random genomes",
             std::to_string(stayDominant) + " of 3000");
         check(s, matureOk, "matureLength stays within MATURE_LENGTH_MIN..targetLength");
-        check(s, matureAtMin > 0 && matureAtTarget > 0, "matureLength reaches both ends (breed small, breed fully grown)");
-        check(s, brThrLo == Tune::BREED_THRESHOLD_MIN && brThrHi == Tune::BREED_THRESHOLD_MAX, "breedThreshold covers exactly its range",
+        check(s, matureAtMin > 0 && matureAtTarget > 0, "matureLength reaches both ends (lay small, lay fully grown)");
+        check(s, brThrLo == Tune::LAY_THRESHOLD_MIN && brThrHi == Tune::LAY_THRESHOLD_MAX, "layThreshold covers exactly its range",
             "saw " + std::to_string(brThrLo) + ".." + std::to_string(brThrHi));
-        check(s, brIvLo == Tune::BREED_INTERVAL_MIN && brIvHi == Tune::BREED_INTERVAL_MAX, "breedInterval covers exactly its range",
+        check(s, brIvLo == Tune::LAY_INTERVAL_MIN && brIvHi == Tune::LAY_INTERVAL_MAX, "layInterval covers exactly its range",
             "saw " + std::to_string(brIvLo) + ".." + std::to_string(brIvHi));
         check(s, eggLo == Tune::EGG_ENERGY_MIN && eggHi == Tune::EGG_ENERGY_MAX, "eggEnergy covers exactly its range",
             "saw " + std::to_string(eggLo) + ".." + std::to_string(eggHi));
@@ -209,7 +209,7 @@ namespace th {
         check(s, w.totalEnergy() == w.energyIn - w.energyOut && w.validate().empty(), "the ledger balances and the world is valid", w.validate());
     }
 
-    /** Spawned worms (any source) are generation 0 with no parent, born, and last bred, on the current tick. */
+    /** Spawned worms (any source) are generation 0 with no parent, born, and last laid, on the current tick. */
     static void testSpawnedLineage(Stats& s) {
         World w(10, 10);
         for (int t = 0; t < 3; ++t) w.step();               // spawn on a tick other than 0
@@ -217,7 +217,7 @@ namespace th {
         w.spawnRandom(3);
         bool ok = true;
         for (const Organism& o : w.orgs)
-            ok = ok && o.parentId == 0 && o.generation == 0 && o.birthTick == 3 && o.lastBredTick == 3;
+            ok = ok && o.parentId == 0 && o.generation == 0 && o.birthTick == 3 && o.lastLaidTick == 3;
         check(s, w.orgs.size() == 4 && ok, "spawned worms are generation 0, have no parent, and are born on the current tick");
         check(s, w.validate().empty(), "a world of spawned worms satisfies I16", w.validate());
     }
@@ -234,8 +234,8 @@ namespace th {
         if (!(g.agility >= 0.0f && g.agility <= Tune::AGILITY_LIMIT)) return "agility " + std::to_string(g.agility);
         if (g.biteSize > Tune::BITE_LIMIT) return "biteSize " + std::to_string(int(g.biteSize));
         if (g.matureLength < 1 || g.matureLength > g.targetLength) return "matureLength " + std::to_string(int(g.matureLength));
-        if (g.breedThreshold > 100) return "breedThreshold " + std::to_string(int(g.breedThreshold));
-        if (g.breedInterval < 1 || g.breedInterval > Tune::BREED_INTERVAL_LIMIT) return "breedInterval " + std::to_string(int(g.breedInterval));
+        if (g.layThreshold > 100) return "layThreshold " + std::to_string(int(g.layThreshold));
+        if (g.layInterval < 1 || g.layInterval > Tune::LAY_INTERVAL_LIMIT) return "layInterval " + std::to_string(int(g.layInterval));
         if (g.eggEnergy < 1 || g.eggEnergy > Tune::EGG_ENERGY_LIMIT) return "eggEnergy " + std::to_string(int(g.eggEnergy));
         for (int i = 0; i < Genome::MOVE_OPTIONS; ++i)
             if (!(g.moveWeight[i] >= 0.0f && g.moveWeight[i] <= Tune::MOVE_WEIGHT_LIMIT)) return "moveWeight " + std::to_string(i);
@@ -254,8 +254,8 @@ namespace th {
 
         Genome edge;                                       // every gene at a bound, so clamping is exercised
         edge.period = 1; edge.targetLength = 1; edge.matureLength = 1; edge.growInterval = 1;
-        edge.growThreshold = 100; edge.breedThreshold = 0; edge.biteSize = 0;
-        edge.agility = Tune::AGILITY_LIMIT; edge.breedInterval = uint16_t(Tune::BREED_INTERVAL_LIMIT);
+        edge.growThreshold = 100; edge.layThreshold = 0; edge.biteSize = 0;
+        edge.agility = Tune::AGILITY_LIMIT; edge.layInterval = uint16_t(Tune::LAY_INTERVAL_LIMIT);
         edge.eggEnergy = uint16_t(Tune::EGG_ENERGY_LIMIT);
         for (float& w : edge.moveWeight) w = Tune::MOVE_WEIGHT_LIMIT;
         problem = genomeProblem(edge);
@@ -292,8 +292,8 @@ namespace th {
         for (int n = 0; n < 50; ++n) { ga.mutate(a); gb.mutate(b); }
         bool same = ga.period == gb.period && ga.targetLength == gb.targetLength && ga.growInterval == gb.growInterval
             && ga.growThreshold == gb.growThreshold && ga.agility == gb.agility && ga.biteSize == gb.biteSize
-            && ga.matureLength == gb.matureLength && ga.breedThreshold == gb.breedThreshold
-            && ga.breedInterval == gb.breedInterval && ga.eggEnergy == gb.eggEnergy;
+            && ga.matureLength == gb.matureLength && ga.layThreshold == gb.layThreshold
+            && ga.layInterval == gb.layInterval && ga.eggEnergy == gb.eggEnergy;
         for (int i = 0; i < Genome::PATTERN_SLOTS; ++i) same = same && ga.pattern[i] == gb.pattern[i];
         for (int i = 0; i < Genome::MOVE_OPTIONS; ++i) same = same && ga.moveWeight[i] == gb.moveWeight[i];
         check(s, same, "two runs from the same seed mutate identically");

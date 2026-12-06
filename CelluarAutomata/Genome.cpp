@@ -40,8 +40,8 @@ Genome Genome::random(std::mt19937& rng) {
 	// Reproduction genes (R1). matureLength depends on targetLength, so it is drawn after it.
 	const int matureMin = std::min(Tune::MATURE_LENGTH_MIN, int(g.targetLength));
 	g.matureLength = uint8_t(matureMin + rng() % uint32_t(g.targetLength - matureMin + 1));
-	g.breedThreshold = uint8_t(Tune::BREED_THRESHOLD_MIN + rng() % uint32_t(Tune::BREED_THRESHOLD_MAX - Tune::BREED_THRESHOLD_MIN + 1));
-	g.breedInterval = uint16_t(Tune::BREED_INTERVAL_MIN + rng() % uint32_t(Tune::BREED_INTERVAL_MAX - Tune::BREED_INTERVAL_MIN + 1));
+	g.layThreshold = uint8_t(Tune::LAY_THRESHOLD_MIN + rng() % uint32_t(Tune::LAY_THRESHOLD_MAX - Tune::LAY_THRESHOLD_MIN + 1));
+	g.layInterval = uint16_t(Tune::LAY_INTERVAL_MIN + rng() % uint32_t(Tune::LAY_INTERVAL_MAX - Tune::LAY_INTERVAL_MIN + 1));
 	g.eggEnergy = uint16_t(Tune::EGG_ENERGY_MIN + rng() % uint32_t(Tune::EGG_ENERGY_MAX - Tune::EGG_ENERGY_MIN + 1));
 	return g;
 }
@@ -73,8 +73,8 @@ void Genome::mutate(std::mt19937& rng) {
 	stepFloat(agility, Tune::AGILITY_MAX, Tune::AGILITY_LIMIT);
 	stepInt(biteSize, 0, Tune::BITE_LIMIT);
 	stepInt(matureLength, 1, int(targetLength));
-	stepInt(breedThreshold, 0, 100);
-	stepInt(breedInterval, 1, Tune::BREED_INTERVAL_LIMIT);
+	stepInt(layThreshold, 0, 100);
+	stepInt(layInterval, 1, Tune::LAY_INTERVAL_LIMIT);
 	stepInt(eggEnergy, 1, Tune::EGG_ENERGY_LIMIT);
 	for (float& w : moveWeight) stepFloat(w, Tune::MOVE_WEIGHT_MAX + Tune::MOVE_WEIGHT_BONUS, Tune::MOVE_WEIGHT_LIMIT);
 
