@@ -207,6 +207,19 @@ namespace th {
         check(s, w.totalEnergy() == w.energyIn - w.energyOut && w.validate().empty(), "the ledger balances and the world is valid", w.validate());
     }
 
+    /** Spawned worms (any source) are generation 0 with no parent, born, and last bred, on the current tick. */
+    static void testSpawnedLineage(Stats& s) {
+        World w(10, 10);
+        for (int t = 0; t < 3; ++t) w.step();               // spawn on a tick other than 0
+        w.spawn(55, Genome());
+        w.spawnRandom(3);
+        bool ok = true;
+        for (const Organism& o : w.orgs)
+            ok = ok && o.parentId == 0 && o.generation == 0 && o.birthTick == 3 && o.lastBredTick == 3;
+        check(s, w.orgs.size() == 4 && ok, "spawned worms are generation 0, have no parent, and are born on the current tick");
+        check(s, w.validate().empty(), "a world of spawned worms satisfies I16", w.validate());
+    }
+
     void runCoreTests(Stats& s) {
         std::printf("[core]\n");
         testNeighborSymmetry(s);
@@ -216,6 +229,7 @@ namespace th {
         testClearResetsEverything(s);
         testContestResolution(s);
         testCombatDeathReturnsEnergy(s);
+        testSpawnedLineage(s);
     }
 
 } // namespace th

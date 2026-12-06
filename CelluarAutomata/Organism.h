@@ -15,8 +15,9 @@
 /**
  * @brief One worm: its genome plus its live body state.
  *
- * @note See I1-I6 and I13 (World.h). Dead organisms keep their slot in World::orgs
- *       (so ids never change) but have an empty body and hp and 0 energy.
+ * @note See I1-I6, I13 and I16 (World.h). Dead organisms keep their slot in World::orgs
+ *       (so ids never change) but have an empty body and hp and 0 energy. Their lineage
+ *       fields are kept, so ancestry can still be traced through them.
  */
 struct Organism {
     Genome genome;
@@ -28,6 +29,10 @@ struct Organism {
                               // 0 when dead (I13); see the energy ledger (I15)
     int agilityCarry = 0;     // unpaid FRACTION of agility upkeep, in milli-energy: 0..999 while alive,
                               // 0 when dead (I13). Not energy and not part of the ledger.
+    uint32_t parentId = 0;    // id of the worm that laid this one (I1); 0 = no parent (spawned)
+    uint32_t generation = 0;  // 0 for spawned worms; a child is its parent's generation + 1 (I16)
+    uint64_t birthTick = 0;   // World::tick when this worm was created
+    uint64_t lastBredTick = 0;// tick of its last egg; starts at birthTick, so the breeding cooldown counts from birth
 };
 
 /**

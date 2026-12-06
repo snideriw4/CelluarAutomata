@@ -24,6 +24,10 @@ bool World::spawn(int cellIdx, const Genome& g) {
     o.facing = int(rng() % 6);
     o.body.push_back(cellIdx);
     o.hp.assign(1, Tune::SEGMENT_HP);
+    o.parentId = 0;                         // spawned, not laid: no parent, generation 0 (I16)
+    o.generation = 0;
+    o.birthTick = tick;
+    o.lastBredTick = tick;                  // the breeding cooldown counts from birth
     o.energy = Tune::NEWBORN_ENERGY;
     energyIn += Tune::NEWBORN_ENERGY;       // created from nothing; counted in the ledger
     orgs.push_back(o);
@@ -341,6 +345,22 @@ std::string World::validate() const {
         const Organism& o = orgs[k];
         const uint32_t id = uint32_t(k + 1);
         const std::string who = "organism " + std::to_string(id);
+
+        // Lineage (I16), checked for dead worms too: their history stays in orgs.
+        if (o.parentId != 0) {
+            if (o.parentId >= id)
+                return who + ": parentId " + std::to_string(o.parentId) + " is not an earlier organism (I16)";
+            const uint32_t expectedGen = orgs[size_t(o.parentId - 1)].generation + 1;
+            if (o.generation != expectedGen)
+                return who + ": generation " + std::to_string(o.generation) + " but parent " + std::to_string(o.parentId) +
+                " has generation " + std::to_string(expectedGen - 1) + " (I16)";
+        }
+        else if (o.generation != 0) {
+            return who + " has no parent but generation " + std::to_string(o.generation) + " (I16)";
+        }
+        if (o.birthTick > o.lastBredTick || o.lastBredTick > tick)
+            return who + ": birthTick " + std::to_string(o.birthTick) + " / lastBredTick " + std::to_string(o.lastBredTick) +
+            " are not in order birth <= lastBred <= tick " + std::to_string(tick) + " (I16)";
 
         if (!o.alive) {
             ++deadCount;

@@ -67,7 +67,7 @@
   *                  identical across standard libraries, so a seed replays
   *                  identically only for the same compiler + library build.
   *  I12 Validation. World::validate() is the executable form of this list. It checks
-  *                  I1, I3-I6, I8 (no shared cells), I9 (facing), I10 and I13-I15,
+  *                  I1, I3-I6, I8 (no shared cells), I9 (facing), I10 and I13-I16,
   *                  plus the `deaths`/`starvations` bookkeeping. Whenever you add or change an
   *                  invariant here, change validate() in the same commit.
   *  I13 Energy pool. A living worm has 1 <= energy <= energyCapacity() (the sum of
@@ -83,6 +83,10 @@
   *                  == energyIn - energyOut, always. Energy may only be created by
   *                  adding to energyIn, destroyed by adding to energyOut, or moved
   *                  between a worm and tiles. Any other change is a bug.
+  *  I16 Lineage.    For every organism, dead or alive: parentId == 0 (spawned) or
+  *                  parentId < its own id (a parent always exists before its child),
+  *                  and generation == 0 when parentId == 0, otherwise the parent's
+  *                  generation + 1. birthTick <= lastBredTick <= tick.
   * =============================================================================
   */
 
@@ -154,7 +158,8 @@ struct World {
      * @return true if spawned; false if the cell was occupied.
      * @post The new organism is orgs.back() with id = orgs.size(), one segment
      *       (hp = Tune::SEGMENT_HP), energy = Tune::NEWBORN_ENERGY (counted in
-     *       energyIn), and a random facing.
+     *       energyIn), a random facing, generation 0 with no parent, and
+     *       birthTick = lastBredTick = the current tick.
      * Called by: main (click), spawnRandom.
      * @warning May reallocate `orgs`, invalidating Organism references (I2).
      *          Never call during step().
@@ -426,8 +431,9 @@ struct World {
      *
      * Checks, in order:
      *   A. grid arrays (type, orgId, hp, food) all hold exactly w*h elements
-     *   B. per organism: dead worms hold no body/hp; living worms have a valid
-     *      genome (I10), facing 0..5, body.size() == hp.size() >= 1 and at most
+     *   B. per organism: lineage first, for every organism (I16); then dead worms 
+     *      hold no body/hp; living worms have a valid genome (I10), 
+     *      facing 0..5, body.size() == hp.size() >= 1 and at most
      *      genome.targetLength (I3); and for every segment: the cell is on the
      *      grid, no other segment owns it (I3/I8), it is adjacent to the
      *      previous segment (I3), and the grid agrees with the organism: type ==
