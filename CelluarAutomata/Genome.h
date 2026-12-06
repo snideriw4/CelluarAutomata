@@ -53,7 +53,7 @@ struct Genome {
     uint8_t  period = 1;                        // how many pattern[] slots repeat (1..PATTERN_SLOTS)
     uint8_t  pattern[PATTERN_SLOTS] = { T_MOVER, T_MOVER, T_MOVER, T_MOVER };   // middle-segment types
     uint8_t  targetLength = 10;                 // the worm stops growing at this many segments
-    uint8_t  growInterval = 2;                  // a segment can be added at most on every growInterval-th tick
+    uint8_t  growInterval = 2;                  // at least this many ticks between segments, counted per worm from birth or its last growth
     uint8_t  growThreshold = 50;                // growth needs energy >= this percent of capacity (and GROW_COST affordable)
     float    agility = 0.0f;                    // contest strength when two heads want the same cell
     uint16_t biteSize = 20;                     // most energy the head can eat from its tile in one tick (0 = cannot eat)

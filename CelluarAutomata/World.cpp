@@ -28,6 +28,7 @@ bool World::spawn(int cellIdx, const Genome& g) {
     o.generation = 0;
     o.birthTick = tick;
     o.lastBredTick = tick;                  // the breeding cooldown counts from birth
+    o.lastGrowTick = tick;                  // growth timing is per worm and also counts from birth
     o.energy = Tune::NEWBORN_ENERGY;
     energyIn += Tune::NEWBORN_ENERGY;       // created from nothing; counted in the ledger
     orgs.push_back(o);
@@ -239,7 +240,7 @@ bool World::decide(const Organism& o, uint32_t id, Intent& out) {
 void World::applyMove(Organism& o, uint32_t id, const Intent& in) {
     // Growing is allowed by length and timing, and must be paid for out of the worm's own energy.
     const bool wantsToGrow = int(o.body.size()) < o.genome.targetLength
-        && (tick % o.genome.growInterval == 0);
+        && (tick - o.lastGrowTick >= o.genome.growInterval);
     const bool grow = wantsToGrow
         && o.energy - Tune::GROW_COST >= 1
         && o.energy * 100 >= int(o.genome.growThreshold) * energyCapacity(o);
@@ -251,6 +252,7 @@ void World::applyMove(Organism& o, uint32_t id, const Intent& in) {
         o.energy -= Tune::GROW_COST;            // the worm pays for the new segment ...
         energyOut += Tune::GROW_COST;           // ... and that energy is destroyed (ledger)
         ++segmentsGrown;
+        o.lastGrowTick = tick;                  // restart this worm's growth clock
     }
     else {
         grid.clearCell(o.body.back());
@@ -361,6 +363,9 @@ std::string World::validate() const {
         if (o.birthTick > o.lastBredTick || o.lastBredTick > tick)
             return who + ": birthTick " + std::to_string(o.birthTick) + " / lastBredTick " + std::to_string(o.lastBredTick) +
             " are not in order birth <= lastBred <= tick " + std::to_string(tick) + " (I16)";
+        if (o.birthTick > o.lastGrowTick || o.lastGrowTick > tick)
+            return who + ": lastGrowTick " + std::to_string(o.lastGrowTick) + " is outside birthTick " +
+            std::to_string(o.birthTick) + "..tick " + std::to_string(tick) + " (I16)";
 
         if (!o.alive) {
             ++deadCount;

@@ -261,6 +261,7 @@ namespace th {
         g.growInterval = 1;
         g.growThreshold = uint8_t(thresholdPercent);
         w.spawn(w.grid.idx(10, 10), g);
+        w.tick = 1;                                        // one tick old: due to grow with growInterval 1 (per-worm timer, E5g)
         setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0]));
         return w;
     }
@@ -331,6 +332,35 @@ namespace th {
         World done = makeGrower(1, 0);
         stepStraight(done);
         check(s, done.orgs[0].body.size() == 1 && done.segmentsGrown == 0, "a worm at its target length never grows");
+    }
+
+    /**
+     * The growth timer belongs to the worm: a worm that is due but cannot afford to grow tries
+     * again on the very next tick (no wait for a global multiple), and growing restarts its clock.
+     */
+    static void testGrowthTimerIsPerWorm(Stats& s) {
+        World w = makeGrower(5, 0);
+        Organism& o = w.orgs[0];
+        o.genome.growInterval = 3;
+        w.tick = 3;                                        // due: 3 ticks since birth
+        setEnergy(w, o, Tune::GROW_COST);                  // ...but cannot afford it (would drop to 0)
+        stepStraight(w);
+        check(s, o.body.size() == 1 && o.lastGrowTick == 0, "a due worm that cannot pay does not grow and keeps its clock");
+
+        w.tick = 4;                                        // not a multiple of 3: the old global timer would refuse here
+        setEnergy(w, o, w.energyCapacity(o));
+        stepStraight(w);
+        check(s, o.body.size() == 2 && o.lastGrowTick == 4, "it grows on the very next tick it can pay, and its clock restarts");
+
+        setEnergy(w, o, w.energyCapacity(o));
+        w.tick = 6;
+        stepStraight(w);
+        check(s, o.body.size() == 2, "two ticks after growing (interval 3) it does not grow");
+        setEnergy(w, o, w.energyCapacity(o));
+        w.tick = 7;
+        stepStraight(w);
+        check(s, o.body.size() == 3, "three ticks after growing it grows again");
+        check(s, w.validate().empty(), "the world is valid", w.validate());
     }
 
     /** @brief A worm that never moves (every direction weighted 0), standing on tile 55 of a 10x10 world. */
@@ -611,6 +641,7 @@ namespace th {
         testCannotGrowWithoutEnoughEnergy(s);
         testGrowthThreshold(s);
         testGrowthTimerAndTargetLength(s);
+        testGrowthTimerIsPerWorm(s);
         testUpkeepIsPaidAndDestroyed(s);
         testUpkeepSumsOverTheBody(s);
         testStarvationKillsAndReturnsNothing(s);
@@ -628,4 +659,4 @@ namespace th {
         testAgilityCanStarveAWorm(s);
     }
 
-} // namespace th
+} // namespace th

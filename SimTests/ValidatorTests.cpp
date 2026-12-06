@@ -134,6 +134,7 @@ namespace th {
             { "no parent but generation 3",         "has no parent",            [&](World& w) { Organism& o = w.orgs.back(); o.parentId = 0; o.generation = 3; } },
             { "lastBredTick in the future",         "lastBredTick",             [&](World& w) { w.orgs[K].lastBredTick = w.tick + 1; } },
             { "birthTick after lastBredTick",       "lastBredTick",             [&](World& w) { w.orgs[K].birthTick = w.orgs[K].lastBredTick + 1; } },
+            { "lastGrowTick in the future",         "lastGrowTick",             [&](World& w) { w.orgs[K].lastGrowTick = w.tick + 1; } },
             { "genome.moveWeight not a number",  "moveWeight",               [&](World& w) { w.orgs[K].genome.moveWeight[4] = std::numeric_limits<float>::quiet_NaN(); }},
             { "genome.moveWeight negative",      "moveWeight",               [&](World& w) { w.orgs[K].genome.moveWeight[2] = -0.5f; } },
             { "genome.moveWeight[6] (stay) negative", "moveWeight",           [&](World& w) { w.orgs[K].genome.moveWeight[Genome::STAY] = -1.0f; } },

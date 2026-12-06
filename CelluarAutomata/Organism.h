@@ -33,6 +33,7 @@ struct Organism {
     uint32_t generation = 0;  // 0 for spawned worms; a child is its parent's generation + 1 (I16)
     uint64_t birthTick = 0;   // World::tick when this worm was created
     uint64_t lastBredTick = 0;// tick of its last egg; starts at birthTick, so the breeding cooldown counts from birth
+    uint64_t lastGrowTick = 0;// tick of its last growth; starts at birthTick, so growth timing is per worm (I16)
 };
 
 /**

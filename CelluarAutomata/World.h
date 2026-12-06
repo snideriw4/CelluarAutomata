@@ -86,7 +86,8 @@
   *  I16 Lineage.    For every organism, dead or alive: parentId == 0 (spawned) or
   *                  parentId < its own id (a parent always exists before its child),
   *                  and generation == 0 when parentId == 0, otherwise the parent's
-  *                  generation + 1. birthTick <= lastBredTick <= tick.
+  *                  generation + 1. birthTick <= lastBredTick <= tick and
+  *                  birthTick <= lastGrowTick <= tick.
   * =============================================================================
   */
 
@@ -379,7 +380,7 @@ struct World {
      * @param in Its winning intent (target must be empty and adjacent to head).
      *
      * Pushes the target as the new head and updates facing. The worm GROWS if all of
-     * these hold: it is below its target length; tick % growInterval == 0; it would
+     * these hold: it is below its target length; tick - lastGrowTick >= growInterval; it would
      * still have at least 1 energy after paying Tune::GROW_COST; and its energy is at
      * least growThreshold percent of its capacity. Growing keeps the tail cell, adds a
      * segment to hp at the BACK, takes GROW_COST from the worm's pool and counts it in
@@ -389,7 +390,7 @@ struct World {
      * @note The asymmetry (body grows at the front, hp at the back) is
      *       deliberate: body holds positions, hp is indexed by segment (I3).
      * Reads: tick, o.genome, o.energy. Writes: o.body, o.hp, o.energy, o.facing, grid,
-     * segmentsGrown, energyOut.
+     * segmentsGrown, energyOut, o.lastGrowTick.
      * Called by: step (APPLY). Calls: HexGrid::clearCell, retype, energyCapacity.
      * @warning Only valid for intents that won RESOLVE (see I8).
      */
