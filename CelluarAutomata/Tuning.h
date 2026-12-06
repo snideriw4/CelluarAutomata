@@ -101,6 +101,24 @@ namespace Tune {
     // the carry is a decimal holder, never a bank. The energy is destroyed (energyOut).
     inline constexpr int AGILITY_UPKEEP_MILLI = 300;   // 0.3 energy per tick per unit of agility
 
+    // ---- mutation (Genome::mutate, applied to each egg's copy of its parent's genome) ----
+    // Each gene (and each pattern slot and move weight separately) mutates independently with
+    // probability MUTATION_RATE. An integer gene moves by a nonzero step of up to
+    // max(1, MUTATION_STEP * value); a float gene by up to MUTATION_STEP * (the top of its random
+    // range); a pattern slot switches to one of the other middle types. Head and tail never mutate.
+    // The *_LIMIT values are hard bounds for evolution. The random-genome ranges above only shape the
+    // starting population, so lineages can evolve beyond them, up to these limits.
+    // PLACEHOLDER values, untuned.
+    inline constexpr float MUTATION_RATE = 0.05f;
+    inline constexpr float MUTATION_STEP = 0.10f;
+    inline constexpr int   LENGTH_LIMIT = 40;                       // targetLength 1..LENGTH_LIMIT
+    inline constexpr int   GROW_INTERVAL_LIMIT = 50;                // growInterval 1..GROW_INTERVAL_LIMIT
+    inline constexpr float AGILITY_LIMIT = 10.0f;                   // agility 0..AGILITY_LIMIT
+    inline constexpr float MOVE_WEIGHT_LIMIT = 10.0f;               // every moveWeight 0..MOVE_WEIGHT_LIMIT
+    inline constexpr int   BITE_LIMIT = 255;                        // biteSize 0..BITE_LIMIT
+    inline constexpr int   BREED_INTERVAL_LIMIT = 2000;             // breedInterval 1..BREED_INTERVAL_LIMIT
+    inline constexpr int   EGG_ENERGY_LIMIT = CAPACITY[T_HEAD];     // a newborn head cannot hold more
+
     /** @brief True if no entry of a per-CellType table is negative (for static_asserts). */
     constexpr bool noNegatives(const int(&table)[T_COUNT]) {
         for (int v : table) if (v < 0) return false;
@@ -115,8 +133,8 @@ namespace Tune {
     static_assert(GROW_INTERVAL_MIN >= 1 && GROW_INTERVAL_MIN <= GROW_INTERVAL_MAX && GROW_INTERVAL_MAX <= 255,
         "growInterval range must be ordered, at least 1 and fit in a uint8_t (I10)");
     static_assert(AGILITY_MAX >= 0.0f, "agility cannot be negative");
-    static_assert(AGILITY_UPKEEP_MILLI >= 0 && AGILITY_MAX * float(AGILITY_UPKEEP_MILLI) < 1.0e6f,
-        "agility upkeep must be non-negative and small enough to stay far from int overflow");
+    static_assert(AGILITY_UPKEEP_MILLI >= 0 && AGILITY_LIMIT * float(AGILITY_UPKEEP_MILLI) < 1.0e6f,
+        "agility upkeep must be non-negative and small enough to stay far from int overflow at AGILITY_LIMIT");
     static_assert(MOVE_WEIGHT_MIN >= 0.0f && MOVE_WEIGHT_MIN <= MOVE_WEIGHT_MAX && MOVE_WEIGHT_BONUS >= 0.0f,
         "move weights must be non-negative and ordered (I10)");
     static_assert(BITE_MIN >= 1 && BITE_MIN <= BITE_MAX && BITE_MAX <= 65535, "bite range must be ordered and fit in a uint16_t");
@@ -141,4 +159,13 @@ namespace Tune {
     static_assert(NEWBORN_ENERGY > UPKEEP[T_HEAD], "a newborn must survive its first tick");
     static_assert(MOVE_COST_BASE >= 0 && MOVE_DRAG_SEGMENTS >= 1 && MOVER_REDUCTION >= 0 && MOVE_COST_MIN >= 0,
         "move cost parameters must be non-negative and the drag divisor at least 1");
+    static_assert(MUTATION_RATE >= 0.0f && MUTATION_RATE <= 1.0f, "mutation rate is a probability");
+    static_assert(MUTATION_STEP > 0.0f, "mutation step must be positive");
+    static_assert(LENGTH_LIMIT >= LENGTH_MAX && LENGTH_LIMIT <= 255, "LENGTH_LIMIT must contain the starting range and fit a uint8_t");
+    static_assert(GROW_INTERVAL_LIMIT >= GROW_INTERVAL_MAX && GROW_INTERVAL_LIMIT <= 255, "GROW_INTERVAL_LIMIT must contain the starting range and fit a uint8_t");
+    static_assert(AGILITY_LIMIT >= AGILITY_MAX, "AGILITY_LIMIT must contain the starting range");
+    static_assert(MOVE_WEIGHT_LIMIT >= MOVE_WEIGHT_MAX + MOVE_WEIGHT_BONUS, "MOVE_WEIGHT_LIMIT must contain the starting range, bonus included");
+    static_assert(BITE_LIMIT >= BITE_MAX && BITE_LIMIT <= 65535, "BITE_LIMIT must contain the starting range and fit a uint16_t");
+    static_assert(BREED_INTERVAL_LIMIT >= BREED_INTERVAL_MAX && BREED_INTERVAL_LIMIT <= 65535, "BREED_INTERVAL_LIMIT must contain the starting range and fit a uint16_t");
+    static_assert(EGG_ENERGY_LIMIT >= EGG_ENERGY_MAX, "EGG_ENERGY_LIMIT must contain the starting range");
 }

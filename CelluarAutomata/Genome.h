@@ -104,4 +104,25 @@ struct Genome {
      * Called by: main (click spawn), World::spawnRandom, tests.
      */
     static Genome random(std::mt19937& rng);
+
+    /**
+     * @brief Mutate this genome in place (used on each egg's copy of its parent's genome).
+     * @param rng The world's RNG (advanced by this call; see I11).
+     *
+     * Every gene, and every pattern slot and move weight separately, mutates with
+     * probability Tune::MUTATION_RATE. Integer genes move by a nonzero step of up to
+     * max(1, Tune::MUTATION_STEP * value); float genes by up to MUTATION_STEP times the
+     * top of their random range; a pattern slot switches to one of the other middle types
+     * (T_MOVER..T_OFFENSE). Results are clamped to the Tune::*_LIMIT bounds, and
+     * matureLength is finally clamped to targetLength.
+     * headType and tailType never mutate.
+     *
+     * @pre  The genome satisfies I10.
+     * @post It still satisfies I10 and every gene is within its Tune::*_LIMIT bound.
+     * @note The draw order is fixed (gene by gene, in declaration order) and part of the
+     *       simulation's behavior: one "does it mutate?" draw per gene, plus step draws
+     *       only for genes that do. Add new genes at the END of mutate().
+     * Called by: World's reproduction phase (from R4), tests.
+     */
+    void mutate(std::mt19937& rng);
 };

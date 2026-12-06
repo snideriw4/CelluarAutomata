@@ -12,6 +12,8 @@
 #include <random>
 #include <set>
 #include <vector>
+#include <cmath>
+#include <string>
 
 namespace th {
 
@@ -220,6 +222,83 @@ namespace th {
         check(s, w.validate().empty(), "a world of spawned worms satisfies I16", w.validate());
     }
 
+    /** @brief Why a genome breaks I10, the mutation limits, or the fixed head/tail, or "" if it is fine. Independent of World::validate. */
+    static std::string genomeProblem(const Genome& g) {
+        if (g.headType != T_HEAD || g.tailType != T_TAIL) return "head or tail type changed";
+        if (g.period < 1 || g.period > Genome::PATTERN_SLOTS) return "period " + std::to_string(int(g.period));
+        for (int i = 0; i < Genome::PATTERN_SLOTS; ++i)
+            if (g.pattern[i] < T_MOVER || g.pattern[i] > T_OFFENSE) return "pattern slot " + std::to_string(i);
+        if (g.targetLength < 1 || g.targetLength > Tune::LENGTH_LIMIT) return "targetLength " + std::to_string(int(g.targetLength));
+        if (g.growInterval < 1 || g.growInterval > Tune::GROW_INTERVAL_LIMIT) return "growInterval " + std::to_string(int(g.growInterval));
+        if (g.growThreshold > 100) return "growThreshold " + std::to_string(int(g.growThreshold));
+        if (!(g.agility >= 0.0f && g.agility <= Tune::AGILITY_LIMIT)) return "agility " + std::to_string(g.agility);
+        if (g.biteSize > Tune::BITE_LIMIT) return "biteSize " + std::to_string(int(g.biteSize));
+        if (g.matureLength < 1 || g.matureLength > g.targetLength) return "matureLength " + std::to_string(int(g.matureLength));
+        if (g.breedThreshold > 100) return "breedThreshold " + std::to_string(int(g.breedThreshold));
+        if (g.breedInterval < 1 || g.breedInterval > Tune::BREED_INTERVAL_LIMIT) return "breedInterval " + std::to_string(int(g.breedInterval));
+        if (g.eggEnergy < 1 || g.eggEnergy > Tune::EGG_ENERGY_LIMIT) return "eggEnergy " + std::to_string(int(g.eggEnergy));
+        for (int i = 0; i < Genome::MOVE_OPTIONS; ++i)
+            if (!(g.moveWeight[i] >= 0.0f && g.moveWeight[i] <= Tune::MOVE_WEIGHT_LIMIT)) return "moveWeight " + std::to_string(i);
+        return "";
+    }
+
+    /** Mutation never breaks I10 or the limits: long lineages from random starts, and a genome pinned at every bound. */
+    static void testMutationKeepsGenomesValid(Stats& s) {
+        std::mt19937 rng(77);
+        std::string problem;
+        for (int lineage = 0; lineage < 300 && problem.empty(); ++lineage) {
+            Genome g = Genome::random(rng);
+            for (int gen = 0; gen < 20 && problem.empty(); ++gen) { g.mutate(rng); problem = genomeProblem(g); }
+        }
+        check(s, problem.empty(), "300 lineages x 20 generations of mutation stay valid and within the limits", problem);
+
+        Genome edge;                                       // every gene at a bound, so clamping is exercised
+        edge.period = 1; edge.targetLength = 1; edge.matureLength = 1; edge.growInterval = 1;
+        edge.growThreshold = 100; edge.breedThreshold = 0; edge.biteSize = 0;
+        edge.agility = Tune::AGILITY_LIMIT; edge.breedInterval = uint16_t(Tune::BREED_INTERVAL_LIMIT);
+        edge.eggEnergy = uint16_t(Tune::EGG_ENERGY_LIMIT);
+        for (float& w : edge.moveWeight) w = Tune::MOVE_WEIGHT_LIMIT;
+        problem = genomeProblem(edge);
+        for (int n = 0; n < 2000 && problem.empty(); ++n) { edge.mutate(rng); problem = genomeProblem(edge); }
+        check(s, problem.empty(), "a genome starting at every bound stays within them through 2000 mutations", problem);
+    }
+
+    /** Each gene mutates with probability MUTATION_RATE; a mutated slot always changes; head and tail never do. */
+    static void testMutationRate(Stats& s) {
+        std::mt19937 rng(5);
+        const int N = 4000;
+        Genome base;                                       // targetLength 10, all pattern slots T_MOVER: far from every clamp
+        int lengthChanged = 0, slotChanged = 0, headOrTail = 0;
+        for (int n = 0; n < N; ++n) {
+            Genome g = base;
+            g.mutate(rng);
+            if (g.targetLength != base.targetLength) ++lengthChanged;
+            if (g.pattern[0] != base.pattern[0]) ++slotChanged;
+            if (g.headType != base.headType || g.tailType != base.tailType) ++headOrTail;
+        }
+        const double expected = N * double(Tune::MUTATION_RATE);
+        const double allowed = 5.0 * std::sqrt(N * double(Tune::MUTATION_RATE) * (1.0 - double(Tune::MUTATION_RATE))) + 1.0;
+        check(s, std::abs(lengthChanged - expected) <= allowed, "targetLength mutates at about MUTATION_RATE",
+            std::to_string(lengthChanged) + " of " + std::to_string(N) + ", expected about " + std::to_string(int(expected)));
+        check(s, std::abs(slotChanged - expected) <= allowed, "a pattern slot mutates at about MUTATION_RATE, and always to a different type",
+            std::to_string(slotChanged) + " of " + std::to_string(N));
+        check(s, headOrTail == 0, "head and tail types never mutate");
+    }
+
+    /** The same seed gives the same mutation (I11). */
+    static void testMutationIsDeterministic(Stats& s) {
+        std::mt19937 a(2026), b(2026);
+        Genome ga = Genome::random(a), gb = Genome::random(b);
+        for (int n = 0; n < 50; ++n) { ga.mutate(a); gb.mutate(b); }
+        bool same = ga.period == gb.period && ga.targetLength == gb.targetLength && ga.growInterval == gb.growInterval
+            && ga.growThreshold == gb.growThreshold && ga.agility == gb.agility && ga.biteSize == gb.biteSize
+            && ga.matureLength == gb.matureLength && ga.breedThreshold == gb.breedThreshold
+            && ga.breedInterval == gb.breedInterval && ga.eggEnergy == gb.eggEnergy;
+        for (int i = 0; i < Genome::PATTERN_SLOTS; ++i) same = same && ga.pattern[i] == gb.pattern[i];
+        for (int i = 0; i < Genome::MOVE_OPTIONS; ++i) same = same && ga.moveWeight[i] == gb.moveWeight[i];
+        check(s, same, "two runs from the same seed mutate identically");
+    }
+
     void runCoreTests(Stats& s) {
         std::printf("[core]\n");
         testNeighborSymmetry(s);
@@ -230,6 +309,9 @@ namespace th {
         testContestResolution(s);
         testCombatDeathReturnsEnergy(s);
         testSpawnedLineage(s);
+        testMutationKeepsGenomesValid(s);
+        testMutationRate(s);
+        testMutationIsDeterministic(s);
     }
 
 } // namespace th
