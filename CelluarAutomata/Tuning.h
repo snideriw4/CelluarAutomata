@@ -124,6 +124,11 @@ namespace Tune {
     // destroys LAY_COST more from the parent (energyOut). A worm lays only if it keeps at least 1 energy.
     inline constexpr int LAY_COST = 5;                       // PLACEHOLDER, untuned: flat cost per egg
 
+    // ---- lineage color (display only: never read by the simulation's rules) ----
+    // A founder's hue is the golden angle of its id; each egg's hue is its parent's plus a
+    // drift in [-LINEAGE_DRIFT_DEGREES, +LINEAGE_DRIFT_DEGREES], picked by hashing the egg's id.
+    inline constexpr float LINEAGE_DRIFT_DEGREES = 6.0f;
+
     /** @brief True if no entry of a per-CellType table is negative (for static_asserts). */
     constexpr bool noNegatives(const int(&table)[T_COUNT]) {
         for (int v : table) if (v < 0) return false;
@@ -174,4 +179,5 @@ namespace Tune {
     static_assert(LAY_INTERVAL_LIMIT >= LAY_INTERVAL_MAX && LAY_INTERVAL_LIMIT <= 65535, "LAY_INTERVAL_LIMIT must contain the starting range and fit a uint16_t");
     static_assert(EGG_ENERGY_LIMIT >= EGG_ENERGY_MAX, "EGG_ENERGY_LIMIT must contain the starting range");
     static_assert(LAY_COST >= 0, "laying cost cannot be negative");
+    static_assert(LINEAGE_DRIFT_DEGREES >= 0.0f && LINEAGE_DRIFT_DEGREES <= 180.0f, "lineage drift is 0..180 degrees");
 }

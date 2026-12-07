@@ -88,7 +88,8 @@
   *                  parentId < its own id (a parent always exists before its child),
   *                  and generation == 0 when parentId == 0, otherwise the parent's
   *                  generation + 1. birthTick <= lastLaidTick <= tick and
-  *                  birthTick <= lastGrowTick <= tick.
+  *                  birthTick <= lastGrowTick <= tick. lineageHue is in [0, 360) 
+  *                  (display only; set once at birth from the parent's hue, see World::childHue).
   * =============================================================================
   */
 
@@ -291,6 +292,17 @@ struct World {
      * Called by: main (only while the energy view is shown), tests.
      */
     std::vector<uint8_t> energyFillById() const;
+
+    /**
+     * @brief Each organism's stored lineage hue (Organism::lineageHue), for the lineage view:
+     *        index = organism id (I1); index 0 (no organism) is 0.
+     * @return A vector of size orgs.size() + 1. O(orgs), a plain copy. Pure: changes nothing.
+     * Called by: main (only while the lineage view is shown), tests.
+     */
+    std::vector<float> lineageHueById() const;
+
+    /** @brief Highest generation among living worms; 0 if none are alive. O(orgs). Called by: the HUD, tests. */
+    uint32_t maxLivingGeneration() const;
 
     /** @brief Sum of all food on all tiles. O(w*h). Called by: totalEnergy, the HUD, tests. */
     int64_t foodEnergy() const;

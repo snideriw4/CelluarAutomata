@@ -57,37 +57,42 @@ struct HexLayout {
     }
 };
 
+enum ViewMode { VIEW_TYPE = 0, VIEW_ORGANISM, VIEW_HEALTH, VIEW_ENERGY, VIEW_LINEAGE, VIEW_COUNT };
+
 /**
- * @brief Which cell attribute cellColor() visualizes (cycled with TAB).
- * @warning VIEW_COUNT must stay last: the driver uses it to wrap the cycle and to
- *          size its VIEW_NAMES[] table. When adding a view, add its case in
- *          cellColor() (Render.cpp) and its name in VIEW_NAMES[] in main.
+ * @brief Per-organism data some views need, indexed by organism id (I1; index 0 = no organism).
+ *        The driver builds it from World each frame. Only the vector for the current view has
+ *        to be filled; the others may stay empty (cellColor then falls back to a default).
  */
-enum ViewMode { VIEW_TYPE = 0, VIEW_ORGANISM, VIEW_HEALTH, VIEW_ENERGY, VIEW_COUNT };
+struct ViewData {
+    std::vector<uint8_t> energyFill;   // VIEW_ENERGY:  fullness 0..255 (World::energyFillById)
+    std::vector<float>   lineageHue;   // VIEW_LINEAGE: hue in degrees  (World::lineageHueById)
+};
 
 /**
  * @brief Color for one cell under the current view mode.
- * @param g          Grid to read (read-only).
- * @param i          Flat cell index.
- * @param view       VIEW_TYPE, VIEW_ORGANISM, VIEW_HEALTH or VIEW_ENERGY.
- * @param energyFill Per-organism fullness, index = orgId (from World::energyFillById).
- *                   Only read in VIEW_ENERGY; may be empty in the other views.
+ * @param g    Grid to read (read-only).
+ * @param i    Flat cell index.
+ * @param view A ViewMode.
+ * @param data Per-organism data; VIEW_ENERGY reads data.energyFill and VIEW_LINEAGE reads
+ *             data.lineageHue. Other views read neither, and either vector may be empty.
  * Empty cells show their food in every view: black for none up to a fully
  * saturated green at Tune::FOOD_MAX. Organism view hashes orgId to a hue
  * (golden-angle spread); health view maps hp / SEGMENT_HP to red..green;
- * energy view colors the whole worm one gold whose brightness is its fullness.
+ * energy view colors the whole worm one gold whose brightness is its fullness;
+ * lineage view colors the worm by its family's drifting hue (heads paler, as in organism view).
  * @note Reads grid.hp, which is only a mirror (I6). It is correct as of the
  *       last retype() and is for display only.
  * Called by: drawGrid.
  */
-Color cellColor(const HexGrid& g, int i, int view, const std::vector<uint8_t>& energyFill);
+Color cellColor(const HexGrid& g, int i, int view, const ViewData& data);
 
 /**
  * @brief Draw every cell as a filled hex (one DrawPoly per cell per frame).
  * @param outlines Draw cell outlines too (main passes zoom > 0.6).
- * @param energyFill Per-organism fullness for VIEW_ENERGY (see cellColor); may be empty otherwise.
+ * @param data     Per-organism data for the current view (see cellColor).
  * @note O(w*h) draw calls. Fine at this size; this is the first thing to
  *       replace with a single mesh/texture if the grid gets large.
  * Must be called between BeginMode2D and EndMode2D.
  */
-void drawGrid(const HexGrid& g, const HexLayout& L, bool outlines, int view, const std::vector<uint8_t>& energyFill);
+void drawGrid(const HexGrid& g, const HexLayout& L, bool outlines, int view, const ViewData& data);

@@ -34,6 +34,8 @@ struct Organism {
     uint64_t birthTick = 0;   // World::tick when this worm was created
     uint64_t lastLaidTick = 0;// tick of its last egg; starts at birthTick, so the laying cooldown counts from birth
     uint64_t lastGrowTick = 0;// tick of its last growth; starts at birthTick, so growth timing is per worm (I16)
+    float lineageHue = 0.0f;  // display only: lineage view hue in degrees, 0 <= hue < 360. Set once
+                              // at birth (World::spawn, World::layEgg) and never changed afterwards.
 };
 
 /**

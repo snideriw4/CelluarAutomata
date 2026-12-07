@@ -17,6 +17,40 @@ void World::clear() {
     segmentsGrown = 0; births = 0;
 }
 
+/** Integer hash (lowbias32) for the lineage drift: well mixed, draws no rng (I11). */
+static uint32_t hashId(uint32_t x) {
+    x ^= x >> 16; x *= 0x7feb352dU;
+    x ^= x >> 15; x *= 0x846ca68bU;
+    x ^= x >> 16;
+    return x;
+}
+
+/** Hue of a founder with this id: the golden angle 137.5 = 275/2 degrees, in integers so it is exact for any id. */
+static float founderHue(uint32_t id) {
+    return float((uint64_t(id) * 275u) % 720u) / 2.0f;
+}
+
+/** Hue of a child with this id: its parent's hue plus a hashed drift of at most LINEAGE_DRIFT_DEGREES, wrapped to [0, 360). */
+static float childHue(float parentHue, uint32_t id) {
+    const float u = float(hashId(id) >> 8) / 16777216.0f;          // 0 <= u < 1, from the top 24 bits
+    float h = std::fmod(parentHue + (2.0f * u - 1.0f) * Tune::LINEAGE_DRIFT_DEGREES, 360.0f);
+    if (h < 0.0f) h += 360.0f;
+    return h >= 360.0f ? 0.0f : h;                                 // guard float rounding at the top edge
+}
+
+std::vector<float> World::lineageHueById() const {
+    std::vector<float> hue(orgs.size() + 1, 0.0f);
+    for (size_t k = 0; k < orgs.size(); ++k) hue[k + 1] = orgs[k].lineageHue;
+    return hue;
+}
+
+uint32_t World::maxLivingGeneration() const {
+    uint32_t best = 0;
+    for (const Organism& o : orgs)
+        if (o.alive) best = std::max(best, o.generation);
+    return best;
+}
+
 bool World::spawn(int cellIdx, const Genome& g) {
     if (grid.type[cellIdx] != T_EMPTY) return false;
     Organism o;
@@ -29,6 +63,7 @@ bool World::spawn(int cellIdx, const Genome& g) {
     o.birthTick = tick;
     o.lastLaidTick = tick;                  // the laying cooldown counts from birth
     o.lastGrowTick = tick;                  // growth timing is per worm and also counts from birth
+    o.lineageHue = founderHue(uint32_t(orgs.size() + 1));   // its id once pushed (I1)
     o.energy = Tune::NEWBORN_ENERGY;
     energyIn += Tune::NEWBORN_ENERGY;       // created from nothing; counted in the ledger
     orgs.push_back(o);
@@ -268,6 +303,7 @@ void World::layEgg(size_t parentIndex, int cell, int egg) {
     child.lastLaidTick = tick;                   // the laying cooldown counts from birth
     child.lastGrowTick = tick;
     child.energy = egg;
+    child.lineageHue = childHue(orgs[parentIndex].lineageHue, uint32_t(orgs.size() + 1));   // its id once pushed (I1)
 
     Organism& parent = orgs[parentIndex];        // fresh reference; not used after push_back
     parent.energy -= egg + Tune::LAY_COST;       // the egg's energy MOVES to the child ...
@@ -444,6 +480,8 @@ std::string World::validate() const {
         if (o.birthTick > o.lastGrowTick || o.lastGrowTick > tick)
             return who + ": lastGrowTick " + std::to_string(o.lastGrowTick) + " is outside birthTick " +
             std::to_string(o.birthTick) + "..tick " + std::to_string(tick) + " (I16)";
+        if (!(o.lineageHue >= 0.0f && o.lineageHue < 360.0f))      // also rejects NaN
+            return who + ": lineage hue " + std::to_string(o.lineageHue) + " is outside [0, 360) (I16)";
 
         if (!o.alive) {
             ++deadCount;

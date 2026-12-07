@@ -13,6 +13,7 @@
 #include "Tuning.h"
 #include <functional>
 #include <random>
+#include <cmath>
 
 namespace th {
 
@@ -139,6 +140,50 @@ namespace th {
         check(s, sameGenome(w.orgs[0].genome, parentBefore), "laying does not change the parent's genome");
     }
 
+    /** Signed shortest difference b - a between two hues, in -180..180 degrees. */
+    static float hueDiff(float a, float b) {
+        return std::fmod(b - a + 540.0f, 360.0f) - 180.0f;
+    }
+
+    /** A founder (id 1) on tile 55, its child (id 2) on 56, its grandchild (id 3) on 57, laid with layEgg. */
+    static World makeFamily() {
+        World w(10, 10);
+        w.spawn(55, eagerLayer());
+        setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0]));
+        w.layEgg(0, 56, 5);
+        setEnergy(w, w.orgs[1], w.energyCapacity(w.orgs[1]));
+        w.layEgg(1, 57, 5);
+        return w;
+    }
+
+    /** Founders get the golden-angle hue, each generation drifts by at most the limit, and a hue never changes. */
+    static void testLineageHues(Stats& s) {
+        World w = makeFamily();
+        check(s, w.orgs.size() == 3 && w.orgs[2].generation == 2, "setup: a three-generation family");
+        if (w.orgs.size() != 3) return;
+        const float D = Tune::LINEAGE_DRIFT_DEGREES;
+        const std::vector<float> hue = w.lineageHueById();
+        check(s, hue.size() == 4 && hue[0] == 0.0f, "one hue per organism id, 0 for id 0");
+        check(s, hue[1] == 137.5f, "a founder gets the golden-angle hue of its id (id 1 -> 137.5)");
+        check(s, std::fabs(hueDiff(hue[1], hue[2])) <= D && std::fabs(hueDiff(hue[2], hue[3])) <= D,
+            "each generation drifts at most LINEAGE_DRIFT_DEGREES from its parent");
+        check(s, w.validate().empty(), "the family is valid (including the hue range)", w.validate());
+
+        for (int t = 0; t < 20; ++t) w.step();
+        check(s, w.lineageHueById() == hue, "a stored hue never changes over a worm's life (or after death)");
+    }
+
+    /** maxLivingGeneration counts only living worms. */
+    static void testMaxLivingGeneration(Stats& s) {
+        World w = makeFamily();
+        if (w.orgs.size() != 3) return;          // testLineageHues reports the setup failure
+        check(s, w.maxLivingGeneration() == 2, "the highest living generation is reported");
+        w.kill(w.orgs[2]);
+        check(s, w.maxLivingGeneration() == 1, "a dead worm's generation no longer counts");
+        w.kill(w.orgs[0]); w.kill(w.orgs[1]);
+        check(s, w.maxLivingGeneration() == 0, "0 when nobody is alive");
+    }
+
     void runReproductionTests(Stats& s) {
         std::printf("[reproduction]\n");
         testLayingAnEgg(s);
@@ -146,6 +191,8 @@ namespace th {
         testEggGoesNextToTheTail(s);
         testParentsCannotShareATile(s);
         testChildGenomeIsAMutatedCopy(s);
+        testLineageHues(s);
+        testMaxLivingGeneration(s);
     }
 
 } // namespace th

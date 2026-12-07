@@ -59,12 +59,12 @@ int main() {
     InitWindow(1280, 800, "Cuppa Dirt Prototype");
     SetTargetFPS(60);
 
-    World world(80, 60);
+    World world(100, 100);
     HexLayout layout;
 
     Camera2D cam{};
-    cam.zoom = 0.9f;
-    cam.offset = { 40, 40 };
+    cam.zoom = 0.3f;
+    cam.offset = { 100, 100 };
 
     world.seedFood(Tune::FOOD_SEED_PERCENT);
 
@@ -72,8 +72,7 @@ int main() {
     int view = VIEW_TYPE;
     float ticksPerSec = 10.0f;
     float accum = 0.0f;
-    static const char* VIEW_NAMES[VIEW_COUNT] = { "type", "organism", "health", "energy" };
-
+    static const char* VIEW_NAMES[VIEW_COUNT] = { "type", "organism", "health", "energy", "lineage" };
 
     // Debug-only self-check: validates the world after every change to it. On
     // the first violation it pauses the sim, remembers the message for the HUD
@@ -140,16 +139,17 @@ int main() {
         BeginDrawing();
         ClearBackground(BLACK);
         BeginMode2D(cam);
-        const std::vector<uint8_t> energyFill =
-            (view == VIEW_ENERGY) ? world.energyFillById() : std::vector<uint8_t>();
-        drawGrid(world.grid, layout, cam.zoom > 0.6f, view, energyFill);
+        ViewData viewData;
+        if (view == VIEW_ENERGY)  viewData.energyFill = world.energyFillById();
+        if (view == VIEW_LINEAGE) viewData.lineageHue = world.lineageHueById();
+        drawGrid(world.grid, layout, cam.zoom > 0.6f, view, viewData);
         if (hoverOk)
             DrawPolyLinesEx(layout.center(hc, hr), 6, layout.R, 30.0f, 2.0f / cam.zoom, WHITE);
         EndMode2D();
 
-        const std::string hud = std::format("Tick {}  Alive {}/{}  Births {}  Contests {}  Deaths {} (starved {})  Food {}  Worms {}  {:.1f} t/s {}  View: {}",
-            world.tick, world.aliveCount(), world.orgs.size(), world.births, world.contests, world.deaths, world.starvations, world.foodEnergy(), 
-            world.wormEnergy(), ticksPerSec, paused ? "[PAUSED]" : "", VIEW_NAMES[view]);
+        const std::string hud = std::format("Tick {}  Alive {}/{}  Births {}  Gen {}  Contests {}  Deaths {} (starved {})  Food {}  Worms {}  {:.1f} t/s {}  View: {}",
+            world.tick, world.aliveCount(), world.orgs.size(), world.births, world.maxLivingGeneration(), world.contests, world.deaths,
+            world.starvations, world.foodEnergy(), world.wormEnergy(), ticksPerSec, paused ? "[PAUSED]" : "", VIEW_NAMES[view]);
         DrawText(hud.c_str(), 10, 10, 20, RAYWHITE);
         DrawText("Click: spawn | S: spawn 20 | Space: pause | Up/Down: speed | Tab: view | R: clear",
             10, 36, 16, GRAY);
