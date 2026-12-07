@@ -33,17 +33,17 @@ namespace Tune {
 
     // ---- random genome ranges (Genome::random) ----
     inline constexpr int   LENGTH_MIN         = 3;      // targetLength range
-    inline constexpr int   LENGTH_MAX         = 10;
+    inline constexpr int   LENGTH_MAX         = 14;
     inline constexpr int   GROW_INTERVAL_MIN  = 1;      // growInterval range, in ticks
-    inline constexpr int   GROW_INTERVAL_MAX  = 4;
+    inline constexpr int   GROW_INTERVAL_MAX  = 5;
     inline constexpr float AGILITY_MAX        = 3.0f;   // agility is drawn from 0..AGILITY_MAX
     inline constexpr float MOVE_WEIGHT_MIN    = 0.0f;   // every moveWeight (stay included) is drawn from MIN..MAX,
     inline constexpr float MOVE_WEIGHT_MAX    = 1.0f;
-    inline constexpr int   BITE_MIN           = 10;     // biteSize range: most energy the head eats per tick
-    inline constexpr int   BITE_MAX           = 50;
+    inline constexpr int   BITE_MIN           = 5;     // biteSize range: most energy the head eats per tick
+    inline constexpr int   BITE_MAX           = 20;
     inline constexpr int   GROW_THRESHOLD_MIN = 30;     // growThreshold range: percent of capacity needed to grow
     inline constexpr int   GROW_THRESHOLD_MAX = 90;
-    inline constexpr int   MATURE_LENGTH_MIN = 2;      // matureLength is drawn from MATURE_LENGTH_MIN..targetLength
+    inline constexpr int   MATURE_LENGTH_MIN = 3;      // matureLength is drawn from MATURE_LENGTH_MIN..targetLength
     inline constexpr int   LAY_THRESHOLD_MIN = 50;    // layThreshold range: percent of capacity needed to lay an egg
     inline constexpr int   LAY_THRESHOLD_MAX = 95;
     inline constexpr int   LAY_INTERVAL_MIN = 20;     // layInterval range: minimum ticks between eggs
@@ -58,15 +58,25 @@ namespace Tune {
     inline constexpr int NEWBORN_ENERGY = 20;    // energy a freshly spawned worm starts with (counted in energyIn)
     // Energy capacity contributed by each segment, indexed by CellType.
     //                                EMPTY HEAD MOVER STOR DEF OFF TAIL
-    inline constexpr int CAPACITY[] = {   0,  20,   10,  50,  0,  0,  10 };
+    inline constexpr int CAPACITY[] = {   0,  20,   0,  50,  0,  0,  10 };
 
     // ---- food production (World::environmentPhase, World::seedFood) ----
     // FOOD_RATE is in milli-energy per tile per tick: 30 means 0.03 energy per tile per tick.
     // Every tick the world adds FOOD_RATE * (number of tiles) to an accumulator and turns each
     // whole FOOD_DROP * 1000 of it into one drop of FOOD_DROP energy on a random tile.
-    inline constexpr int FOOD_RATE         = 20;
-    inline constexpr int FOOD_DROP         = 5;
+    inline constexpr int FOOD_RATE         = 45;
+    inline constexpr int FOOD_DROP         = 6;
     inline constexpr int FOOD_SEED_PERCENT = 15;   // startup seedFood: each tile gets a random 0..FOOD_SEED_PERCENT % of FOOD_MAX
+
+    // ---- food diffusion (World::diffuseFood): the heat equation du/dt = D * Laplacian(u) ----
+    // Between every pair of neighboring tiles, floor(difference * NUM / DEN) food flows from the
+    // fuller to the emptier tile; a tile's net change is the sum over its six neighbors (the
+    // discrete Laplacian). NUM/DEN must be <= 1/6 or the scheme overshoots. Differences below
+    // DEN/NUM do not move (rounding dead zone), so slow diffusion down with the INTERVAL rather
+    // than a smaller rate. Diffusion runs on ticks where tick % INTERVAL == 0; 0 turns it off.
+    inline constexpr int DIFFUSION_NUM = 1;    // PLACEHOLDER, untuned
+    inline constexpr int DIFFUSION_DEN = 6;
+    inline constexpr int DIFFUSION_INTERVAL = 5;    // PLACEHOLDER, untuned
 
     // ---- growth (World::applyMove, World::growCost) ----
     // Adding a segment costs GROW_COST[type] from the worm's own pool, where type is the segment the
@@ -82,7 +92,7 @@ namespace Tune {
     // Every tick each living worm pays the sum of UPKEEP over its segments; the energy is
     // destroyed (energyOut). A worm whose energy reaches 0 starves in that same tick.
     //                                EMPTY HEAD MOVER STOR DEF OFF TAIL
-    inline constexpr int UPKEEP[]   = {   0,   1,    0,   0,  0,  1,   0 };
+    inline constexpr int UPKEEP[]   = {   0,   1,   2,   0,  0,  1,   0 };
 
     // ---- movement (World::moveCost, paid in World::metabolismPhase) ----
     // A worm that moves this tick also pays
@@ -122,7 +132,7 @@ namespace Tune {
     // ---- laying (World::layPhase) ----
     // Laying an egg moves the egg's energy (the eggEnergy gene) from the parent to the child, and
     // destroys LAY_COST more from the parent (energyOut). A worm lays only if it keeps at least 1 energy.
-    inline constexpr int LAY_COST = 5;                       // PLACEHOLDER, untuned: flat cost per egg
+    inline constexpr int LAY_COST = 6;                       // PLACEHOLDER, untuned: flat cost per egg
 
     // ---- lineage color (display only: never read by the simulation's rules) ----
     // A founder's hue is the golden angle of its id; each egg's hue is its parent's plus a
@@ -180,4 +190,8 @@ namespace Tune {
     static_assert(EGG_ENERGY_LIMIT >= EGG_ENERGY_MAX, "EGG_ENERGY_LIMIT must contain the starting range");
     static_assert(LAY_COST >= 0, "laying cost cannot be negative");
     static_assert(LINEAGE_DRIFT_DEGREES >= 0.0f && LINEAGE_DRIFT_DEGREES <= 180.0f, "lineage drift is 0..180 degrees");
+    static_assert(DIFFUSION_NUM >= 0 && DIFFUSION_DEN >= 1 && 6 * DIFFUSION_NUM <= DIFFUSION_DEN,
+        "diffusion rate must be 0..1/6 per neighbor pair, or the scheme overshoots (and could go negative)");
+    static_assert(int64_t(FOOD_MAX)* DIFFUSION_NUM < 2147483647, "flow computation must fit in an int");
+    static_assert(DIFFUSION_INTERVAL >= 0, "diffusion interval cannot be negative (0 = off)");
 }

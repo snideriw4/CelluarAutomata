@@ -168,6 +168,8 @@ std::vector<uint8_t> World::energyFillById() const {
     return fill;
 }
 
+// -------------- Eating --------------
+
 int64_t World::foodEnergy() const {
     int64_t sum = 0;
     for (uint16_t f : grid.food) sum += f;
@@ -176,50 +178,6 @@ int64_t World::foodEnergy() const {
 
 int64_t World::totalEnergy() const {
     return wormEnergy() + foodEnergy();
-}
-
-// ------------------------ Step Pipeline --------------------------
-
-// -------------- Environment --------------
-
-void World::environmentPhase() {
-    const int cells = grid.w * grid.h;
-    const int64_t dropUnit = int64_t(Tune::FOOD_DROP) * 1000;      // milli-energy per drop
-    foodAccum += int64_t(Tune::FOOD_RATE) * cells;
-    const int64_t drops = foodAccum / dropUnit;
-    foodAccum -= drops * dropUnit;
-    for (int64_t d = 0; d < drops; ++d) {
-        const size_t tile = size_t(rng() % uint32_t(cells));
-        const int room = std::max(0, Tune::FOOD_MAX - int(grid.food[tile]));
-        const int added = std::min(Tune::FOOD_DROP, room);
-        grid.food[tile] = uint16_t(grid.food[tile] + added);
-        energyIn += added;                       // only what actually lands is created
-    }
-}
-
-void World::seedFood(int percentOfMax) {
-    const int top = Tune::FOOD_MAX * std::clamp(percentOfMax, 0, 100) / 100;
-    for (uint16_t& f : grid.food) {
-        const int want = int(rng() % uint32_t(top + 1));
-        const int added = std::min(want, std::max(0, Tune::FOOD_MAX - int(f)));
-        f = uint16_t(f + added);
-        energyIn += added;
-    }
-}
-
-// -------------- Eating --------------
-
-void World::eatPhase() {
-    for (Organism& o : orgs) {
-        if (!o.alive) continue;
-        uint16_t& tile = grid.food[size_t(o.body.front())];
-        const int room = energyCapacity(o) - o.energy;
-        const int bite = std::min({ int(o.genome.biteSize), int(tile), room });
-        if (bite <= 0) continue;                 // full, hungry-but-nothing-here, or bite 0
-        o.energy += bite;
-        tile = uint16_t(tile - bite);
-        energyEaten += bite;
-    }
 }
 
 // ------------------------ Metabolism --------------------------
@@ -244,51 +202,7 @@ int World::agilityCostMilli(const Organism& o) const {
     return int(std::lround(o.genome.agility * float(Tune::AGILITY_UPKEEP_MILLI)));
 }
 
-void World::metabolismPhase() {
-    for (size_t k = 0; k < orgs.size(); ++k) {
-        Organism& o = orgs[k];
-        if (!o.alive) continue;
-        const bool didMove = (k + 1 < moved.size()) && moved[k + 1] != 0;
-        // Agility upkeep: whole units are paid now; only the fraction (< 1000 milli) is carried.
-        const int agilityMilli = o.agilityCarry + agilityCostMilli(o);
-        o.agilityCarry = agilityMilli % 1000;
-        const int cost = upkeepCost(o) + (didMove ? moveCost(o) : 0) + agilityMilli / 1000;   // moving costs extra
-        const int paid = std::min(cost, o.energy);                     // cannot pay more than it has
-        o.energy -= paid;
-        energyOut += paid;                                             // upkeep and movement are destroyed (heat)
-        if (o.energy <= 0) {                                           // nothing left: starvation
-            kill(o);                                                   // returns 0 energy to the tiles
-            ++starvations;
-        }
-    }
-}
-
 // ------------------------ Laying --------------------------
-
-void World::layPhase() {
-    const size_t parents = orgs.size();          // eggs laid this tick are not parents this tick
-    for (size_t k = 0; k < parents; ++k) {
-        if (!orgs[k].alive) continue;
-        const Organism& p = orgs[k];             // only used BEFORE layEgg appends to orgs (I2)
-        const Genome& g = p.genome;
-        const int egg = std::min(int(g.eggEnergy), Tune::CAPACITY[g.headType]);   // must fit in the newborn's head
-        if (egg < 1) continue;
-        if (int(p.body.size()) < int(g.matureLength)) continue;                  // not mature yet
-        if (tick - p.lastLaidTick < g.layInterval) continue;                      // cooldown
-        if (p.energy * 100 < int(g.layThreshold) * energyCapacity(p)) continue;  // not full enough
-        if (p.energy - egg - Tune::LAY_COST < 1) continue;                        // cannot afford it
-
-        int freeTiles[6];
-        int nFree = 0;
-        for (int d = 0; d < 6; ++d) {
-            const int c = grid.neighbor(p.body.back(), d);
-            if (c >= 0 && grid.type[size_t(c)] == T_EMPTY) freeTiles[nFree++] = c;
-        }
-        if (nFree == 0) continue;                // no room next to the tail
-        const int cell = freeTiles[rng() % uint32_t(nFree)];   // draw 1: the tile
-        layEgg(k, cell, egg);                    // p and g are not used after this point
-    }
-}
 
 void World::layEgg(size_t parentIndex, int cell, int egg) {
     Organism child;
@@ -314,6 +228,42 @@ void World::layEgg(size_t parentIndex, int cell, int egg) {
     orgs.push_back(child);                       // may reallocate orgs (I2)
     retype(orgs.back(), uint32_t(orgs.size()));
 }
+
+// -------------- Environment --------------
+
+void World::diffuseFood() {
+    foodSnapshot = grid.food;                    // every flow is computed from the values before this call
+    const int cells = grid.w * grid.h;
+    for (int i = 0; i < cells; ++i) {
+        for (int d = 0; d < 3; ++d) {            // E, NE, NW: the other three directions are the same pairs from the other side
+            const int j = grid.neighbor(i, d);
+            if (j < 0) continue;                 // edge: no neighbor, no flux
+            const int a = foodSnapshot[size_t(i)];
+            const int b = foodSnapshot[size_t(j)];
+            const int flow = std::abs(a - b) * Tune::DIFFUSION_NUM / Tune::DIFFUSION_DEN;   // floor: both sides >= 0
+            if (flow == 0) continue;
+            const size_t from = size_t(a > b ? i : j);
+            const size_t to = size_t(a > b ? j : i);
+            // In-place is safe: with NUM/DEN <= 1/6, a tile's total outflow <= its snapshot value and its total
+            // inflow <= FOOD_MAX - its snapshot value, so every intermediate value stays in 0..FOOD_MAX.
+            grid.food[from] = uint16_t(grid.food[from] - flow);
+            grid.food[to] = uint16_t(grid.food[to] + flow);
+        }
+    }
+}
+
+void World::seedFood(int percentOfMax) {
+    const int top = Tune::FOOD_MAX * std::clamp(percentOfMax, 0, 100) / 100;
+    for (uint16_t& f : grid.food) {
+        const int want = int(rng() % uint32_t(top + 1));
+        const int added = std::min(want, std::max(0, Tune::FOOD_MAX - int(f)));
+        f = uint16_t(f + added);
+        energyIn += added;
+    }
+}
+
+// ------------------------ Step Pipeline --------------------------
+// DECIDE -> RESOLVE -> APPLY -> EAT -> METABOLISM -> LAY -> ENVIRONMENT 
 
 bool World::decide(const Organism& o, uint32_t id, Intent& out) {
     const Genome& g = o.genome;
@@ -369,6 +319,81 @@ void World::applyMove(Organism& o, uint32_t id, const Intent& in) {
         o.body.pop_back();
     }
     retype(o, id);
+}
+
+void World::eatPhase() {
+    for (Organism& o : orgs) {
+        if (!o.alive) continue;
+        uint16_t& tile = grid.food[size_t(o.body.front())];
+        const int room = energyCapacity(o) - o.energy;
+        const int bite = std::min({ int(o.genome.biteSize), int(tile), room });
+        if (bite <= 0) continue;                 // full, hungry-but-nothing-here, or bite 0
+        o.energy += bite;
+        tile = uint16_t(tile - bite);
+        energyEaten += bite;
+    }
+}
+
+void World::metabolismPhase() {
+    for (size_t k = 0; k < orgs.size(); ++k) {
+        Organism& o = orgs[k];
+        if (!o.alive) continue;
+        const bool didMove = (k + 1 < moved.size()) && moved[k + 1] != 0;
+        // Agility upkeep: whole units are paid now; only the fraction (< 1000 milli) is carried.
+        const int agilityMilli = o.agilityCarry + agilityCostMilli(o);
+        o.agilityCarry = agilityMilli % 1000;
+        const int cost = upkeepCost(o) + (didMove ? moveCost(o) : 0) + agilityMilli / 1000;   // moving costs extra
+        const int paid = std::min(cost, o.energy);                     // cannot pay more than it has
+        o.energy -= paid;
+        energyOut += paid;                                             // upkeep and movement are destroyed (heat)
+        if (o.energy <= 0) {                                           // nothing left: starvation
+            kill(o);                                                   // returns 0 energy to the tiles
+            ++starvations;
+        }
+    }
+}
+
+void World::layPhase() {
+    const size_t parents = orgs.size();          // eggs laid this tick are not parents this tick
+    for (size_t k = 0; k < parents; ++k) {
+        if (!orgs[k].alive) continue;
+        const Organism& p = orgs[k];             // only used BEFORE layEgg appends to orgs (I2)
+        const Genome& g = p.genome;
+        const int egg = std::min(int(g.eggEnergy), Tune::CAPACITY[g.headType]);   // must fit in the newborn's head
+        if (egg < 1) continue;
+        if (int(p.body.size()) < int(g.matureLength)) continue;                  // not mature yet
+        if (tick - p.lastLaidTick < g.layInterval) continue;                      // cooldown
+        if (p.energy * 100 < int(g.layThreshold) * energyCapacity(p)) continue;  // not full enough
+        if (p.energy - egg - Tune::LAY_COST < 1) continue;                        // cannot afford it
+
+        int freeTiles[6];
+        int nFree = 0;
+        for (int d = 0; d < 6; ++d) {
+            const int c = grid.neighbor(p.body.back(), d);
+            if (c >= 0 && grid.type[size_t(c)] == T_EMPTY) freeTiles[nFree++] = c;
+        }
+        if (nFree == 0) continue;                // no room next to the tail
+        const int cell = freeTiles[rng() % uint32_t(nFree)];   // draw 1: the tile
+        layEgg(k, cell, egg);                    // p and g are not used after this point
+    }
+}
+
+void World::environmentPhase() {
+    if (Tune::DIFFUSION_INTERVAL > 0 && tick % uint64_t(Tune::DIFFUSION_INTERVAL) == 0)
+        diffuseFood();
+
+    const int cells = grid.w * grid.h;
+    const int64_t dropUnit = int64_t(Tune::FOOD_DROP) * 1000;      // milli-energy per drop
+    foodAccum += int64_t(Tune::FOOD_RATE) * cells;
+    const int64_t drops = foodAccum / dropUnit;
+    foodAccum -= drops * dropUnit;
+    for (int64_t d = 0; d < drops; ++d) {
+        const size_t tile = size_t(rng() % uint32_t(cells));
+        const int room = std::max(0, Tune::FOOD_MAX - int(grid.food[tile]));
+        const int added = std::min(Tune::FOOD_DROP, room);
+        grid.food[tile] = uint16_t(grid.food[tile] + added);
+        energyIn += added;                       // only what actually lands is created
+    }
 }
 
 void World::step() {
@@ -438,6 +463,7 @@ void World::step() {
 }
 
 // ------------------------ Diagnostics --------------------------
+
 std::string World::validate() const {
     const int cells = grid.w * grid.h;
 

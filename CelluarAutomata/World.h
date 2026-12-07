@@ -2,7 +2,7 @@
 /**
  * @file World.h
  * @brief Simulation state, the project invariants, and the tick pipeline
- *        (DECIDE -> RESOLVE -> APPLY -> EAT -> METABOLISM -> ENVIRONMENT).
+ *        (DECIDE -> RESOLVE -> APPLY -> EAT -> METABOLISM -> LAY -> ENVIRONMENT)..
  * Dependencies: HexGrid.h, Genome.h, Organism.h (World.cpp also uses Tuning.h).
  * No raylib, by design: the simulation must stay buildable and testable without
  * any graphics code.
@@ -77,12 +77,14 @@
   *                  while alive, 0 when dead.
   *  I14 Food.       Every tile holds 0..Tune::FOOD_MAX food. Food belongs to the
   *                  tile: HexGrid::clearCell never touches it, and a tile with food
-  *                  is still T_EMPTY for movement. The production carry-over
+  *                  is still T_EMPTY for movement. Food diffuses between neighboring
+  *                  tiles (diffuseFood), under worms too. The production carry-over
   *                  `foodAccum` stays in 0 .. Tune::FOOD_DROP*1000 - 1.
   *  I15 Ledger.     Energy is conserved: totalEnergy() (all living pools + all food)
   *                  == energyIn - energyOut, always. Energy may only be created by
   *                  adding to energyIn, destroyed by adding to energyOut, or moved
-  *                  between a worm and tiles, or from a parent to its egg. 
+  *                  between a worm and tiles, between neighboring tiles (diffusion),
+  *                  or from a parent to its egg. 
   *                  Any other change is a bug.
   *  I16 Lineage.    For every organism, dead or alive: parentId == 0 (spawned) or
   *                  parentId < its own id (a parent always exists before its child),
@@ -136,6 +138,7 @@ struct World {
     std::vector<Intent> intents, winners;
     std::vector<int> damage;
     std::vector<uint8_t> moved;   // per organism id: 1 if that worm moved in the current tick (set by step)
+    std::vector<uint16_t> foodSnapshot;   // grid.food as it was when diffuseFood began (read-only during it)
 
     World(int w, int h) : grid(w, h) {}
 
@@ -308,47 +311,6 @@ struct World {
     int64_t foodEnergy() const;
 
     /**
-     * @brief ENVIRONMENT phase: put new food on the ground.
-     *
-     * Every tick FOOD_RATE * (w*h) milli-energy is added to `foodAccum`; each whole
-     * FOOD_DROP*1000 of it becomes one drop of FOOD_DROP energy on a uniformly random
-     * tile, topped up only to Tune::FOOD_MAX. Only the energy that actually lands is
-     * counted in energyIn, so production slows down by itself as tiles fill, and the
-     * ledger stays exact. The tile is drawn from `rng`, so this phase consumes random
-     * numbers (see I11).
-     * Mutates: grid.food, foodAccum, energyIn, rng.
-     * Called by: step (last phase of a tick). Calls nothing else.
-     * @note Food lands on any tile, occupied or not (I14: food belongs to the tile).
-     *       Uniform placement is a placeholder: patches or gradients would go here.
-     */
-    void environmentPhase();
-
-    /**
-     * @brief Add a random amount of food to every tile, for a lived-in starting world.
-     * @param percentOfMax Each tile receives a random 0..percentOfMax % of Tune::FOOD_MAX
-     *                     (clamped to 0..100), topped up only to FOOD_MAX.
-     * Mutates: grid.food, energyIn, rng. The energy created is counted in energyIn.
-     * Called by: main (startup and after clear). Not called by step.
-     */
-    void seedFood(int percentOfMax);
-
-    /**
-     * @brief EAT phase: every living worm's head eats from the tile it stands on.
-     *
-     * For each living worm the amount taken is the smallest of: its genome's biteSize,
-     * the food on the head's tile, and its free room (energyCapacity - energy). The
-     * energy moves from the tile to the worm, so totalEnergy() does not change and
-     * nothing is added to the ledger. Only the head eats. Because of follow-the-leader
-     * movement the body segments stand on tiles the head just ate.
-     * Two heads never share a tile (I8), so there are no eating conflicts and the
-     * order of worms does not matter. Draws no random numbers.
-     * Mutates: o.energy for living worms, grid.food, energyEaten.
-     * Called by: step (after APPLY, before METABOLISM). Calls: energyCapacity.
-     * @note Dead worms do not eat (including worms killed earlier in the same tick).
-     */
-    void eatPhase();
-
-    /**
      * @brief Energy a worm pays every tick: the sum of Tune::UPKEEP over its segments' types.
      * Pure; O(length). Called by: metabolismPhase, tests.
      */
@@ -373,39 +335,6 @@ struct World {
     int agilityCostMilli(const Organism& o) const;
 
     /**
-     * @brief METABOLISM phase: every living worm pays its upkeep; worms left with no energy starve.
-     *
-     * Each living worm owes upkeepCost + (moved this tick ? moveCost : 0) + its agility
-     * units, and pays min(that, energy). Agility units: agilityCarry + agilityCostMilli
-     * milli-energy is split into whole units, all paid this tick, and a remainder below
-     * 1000 that stays in agilityCarry, so nothing is ever deferred by more than a fraction.
-     * The payment is destroyed (added to energyOut), so the ledger stays exact. A worm* whose energy is then 0 is killed and counted in `starvations`; a starved worm
-     * returns nothing to the tiles (it has nothing left).
-     * Runs AFTER eatPhase on purpose: a worm that lands on food can eat before it pays.
-     * Draws no random numbers.
-     * Mutates: o.energy, o.agilityCarry, energyOut, starvations, and (via kill) the grid and organism.
-     * Reads: moved. Called by: step (after EAT, before ENVIRONMENT).
-     * Calls: upkeepCost, moveCost, agilityCostMilli, kill.
-     */
-    void metabolismPhase();
-
-    /**
-     * @brief LAY phase: every living worm that qualifies lays one egg next to its tail.
-     *
-     * A worm qualifies when: body length >= matureLength; tick - lastLaidTick >= layInterval;
-     * energy >= layThreshold percent of capacity; energy - egg - Tune::LAY_COST >= 1; and its
-     * tail has an empty neighboring tile. The egg's energy is min(eggEnergy, the newborn head's
-     * capacity). Only worms that existed when the phase began can lay, so a newborn never lays in
-     * the tick it was born; parents are visited in id order, so earlier ids get first pick of a tile.
-     * Random draws per egg, in order: the tile (among the tail's empty neighbors), then those made
-     * by layEgg (facing, then mutation). Worms that do not lay draw nothing.
-     * Mutates: orgs (appends), the grid, parents' energy and lastLaidTick, energyOut, births, rng.
-     * Called by: step (after METABOLISM, before ENVIRONMENT). Calls: energyCapacity, layEgg.
-     * @warning Appends to orgs, which may reallocate it (I2). Never hold an Organism& across it.
-     */
-    void layPhase();
-
-    /**
      * @brief Create one egg for orgs[parentIndex] on `cell`, carrying `egg` energy.
      * @pre   The parent is alive and qualifies (see layPhase); `cell` is empty; 1 <= egg <= the
      *        newborn head's capacity; parent energy - egg - Tune::LAY_COST >= 1.
@@ -417,6 +346,32 @@ struct World {
      * Called by: layPhase, tests.
      */
     void layEgg(size_t parentIndex, int cell, int egg);
+
+    /**
+     * @brief One step of food diffusion, the explicit heat equation on the hex grid.
+     *
+     * For every pair of neighboring tiles (each pair once), with a and b their food at the start
+     * of the call: floor(|a - b| * DIFFUSION_NUM / DIFFUSION_DEN) moves from the fuller to the
+     * emptier. A tile's net change is the sum over its neighbors, the discrete Laplacian.
+     * Edge tiles have fewer neighbors and nothing flows off the map (insulated boundary).
+     * Food under worms diffuses like any other (I14).
+     * @post  Total food is unchanged (I15: moved, never created or destroyed). Every tile stays
+     *        within [old minimum, old maximum], so within 0..FOOD_MAX (guaranteed by
+     *        NUM/DEN <= 1/6, see Tuning.h). The result does not depend on visiting order.
+     * Mutates: grid.food, foodSnapshot. Draws no random numbers.
+     * Called by: environmentPhase, tests.
+     */
+    void diffuseFood();
+
+    /**
+     * @brief Add a random amount of food to every tile, for a lived-in starting world.
+     * @param percentOfMax Each tile receives a random 0..percentOfMax % of Tune::FOOD_MAX
+     *                     (clamped to 0..100), topped up only to FOOD_MAX.
+     * Mutates: grid.food, energyIn, rng. The energy created is counted in energyIn.
+     * Called by: main (startup and after clear). Not called by step.
+     */
+    void seedFood(int percentOfMax);
+
 
     // ---- phase 1: DECIDE (reads the grid, mutates nothing but the RNG) ----
     /**
@@ -465,6 +420,72 @@ struct World {
      * @warning Only valid for intents that won RESOLVE (see I8).
      */
     void applyMove(Organism& o, uint32_t id, const Intent& in);
+
+    /**
+     * @brief EAT phase: every living worm's head eats from the tile it stands on.
+     *
+     * For each living worm the amount taken is the smallest of: its genome's biteSize,
+     * the food on the head's tile, and its free room (energyCapacity - energy). The
+     * energy moves from the tile to the worm, so totalEnergy() does not change and
+     * nothing is added to the ledger. Only the head eats. Because of follow-the-leader
+     * movement the body segments stand on tiles the head just ate.
+     * Two heads never share a tile (I8), so there are no eating conflicts and the
+     * order of worms does not matter. Draws no random numbers.
+     * Mutates: o.energy for living worms, grid.food, energyEaten.
+     * Called by: step (after APPLY, before METABOLISM). Calls: energyCapacity.
+     * @note Dead worms do not eat (including worms killed earlier in the same tick).
+     */
+    void eatPhase();
+
+    /**
+     * @brief METABOLISM phase: every living worm pays its upkeep; worms left with no energy starve.
+     *
+     * Each living worm owes upkeepCost + (moved this tick ? moveCost : 0) + its agility
+     * units, and pays min(that, energy). Agility units: agilityCarry + agilityCostMilli
+     * milli-energy is split into whole units, all paid this tick, and a remainder below
+     * 1000 that stays in agilityCarry, so nothing is ever deferred by more than a fraction.
+     * The payment is destroyed (added to energyOut), so the ledger stays exact. A worm* whose energy is then 0 is killed and counted in `starvations`; a starved worm
+     * returns nothing to the tiles (it has nothing left).
+     * Runs AFTER eatPhase on purpose: a worm that lands on food can eat before it pays.
+     * Draws no random numbers.
+     * Mutates: o.energy, o.agilityCarry, energyOut, starvations, and (via kill) the grid and organism.
+     * Reads: moved. Called by: step (after EAT, before ENVIRONMENT).
+     * Calls: upkeepCost, moveCost, agilityCostMilli, kill.
+     */
+    void metabolismPhase();
+
+    /**
+     * @brief LAY phase: every living worm that qualifies lays one egg next to its tail.
+     *
+     * A worm qualifies when: body length >= matureLength; tick - lastLaidTick >= layInterval;
+     * energy >= layThreshold percent of capacity; energy - egg - Tune::LAY_COST >= 1; and its
+     * tail has an empty neighboring tile. The egg's energy is min(eggEnergy, the newborn head's
+     * capacity). Only worms that existed when the phase began can lay, so a newborn never lays in
+     * the tick it was born; parents are visited in id order, so earlier ids get first pick of a tile.
+     * Random draws per egg, in order: the tile (among the tail's empty neighbors), then those made
+     * by layEgg (facing, then mutation). Worms that do not lay draw nothing.
+     * Mutates: orgs (appends), the grid, parents' energy and lastLaidTick, energyOut, births, rng.
+     * Called by: step (after METABOLISM, before ENVIRONMENT). Calls: energyCapacity, layEgg.
+     * @warning Appends to orgs, which may reallocate it (I2). Never hold an Organism& across it.
+     */
+    void layPhase();
+
+    /**
+     * @brief ENVIRONMENT phase: food diffuses, then new food is put on the ground.
+     *
+     * 1. Diffusion: on ticks where Tune::DIFFUSION_INTERVAL > 0 and tick % DIFFUSION_INTERVAL
+     *    == 0, calls diffuseFood (conserves food, draws no random numbers).
+     * 2. Production: every tick FOOD_RATE * (w*h) milli-energy is added to `foodAccum`; each
+     *    whole FOOD_DROP*1000 of it becomes one drop of FOOD_DROP energy on a uniformly random
+     *    tile, topped up only to Tune::FOOD_MAX. Only the energy that actually lands is
+     *    counted in energyIn, so production slows down by itself as tiles fill, and the
+     *    ledger stays exact. The tile is drawn from `rng` (see I11).
+     * Mutates: grid.food, foodSnapshot, foodAccum, energyIn, rng.
+     * Called by: step (last phase of a tick), tests. Calls: diffuseFood.
+     * @note Food lands on any tile, occupied or not (I14: food belongs to the tile).
+     *       Uniform placement is a placeholder: the fertility map (L2) goes here.
+     */
+    void environmentPhase();
       
     /**
      * @brief Advance the world by one tick.

@@ -23,6 +23,7 @@
     <ClCompile Include="..\CelluarAutomata\World.cpp" />
     <ClCompile Include="CoreTests.cpp" />
     <ClCompile Include="EnergyTests.cpp" />
+    <ClCompile Include="LandTests.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="RegressionTests.cpp" />
     <ClCompile Include="ReproductionTests.cpp" />

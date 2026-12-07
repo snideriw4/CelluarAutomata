@@ -464,13 +464,17 @@ namespace th {
             "energy is " + std::to_string(w.orgs[0].energy));
     }
 
-    /** A worm that cannot move cannot find food, so it eventually starves: the trapped-worm fate. */
+    /** A worm no food can reach eventually starves: the trapped-worm fate. In a single-tile world
+     *  diffusion has no neighbor to bring food from, and production is far too slow to save it. */
     static void testTrappedWormStarves(Stats& s) {
-        World w = makeFrozenWorm(10);
-        setFood(w, 55, 0);
+        World w(1, 1);
+        Genome g;
+        for (float& x : g.moveWeight) x = 0.0f;
+        g.biteSize = 10;
+        w.spawn(0, g);
         int ticks = 0;
         while (w.orgs[0].alive && ticks < 400) { w.step(); ++ticks; }
-        check(s, !w.orgs[0].alive, "a worm that cannot move starves", "still alive after 400 ticks");
+        check(s, !w.orgs[0].alive, "a worm no food can reach starves", "still alive after 400 ticks");
         check(s, w.starvations == 1 && w.deaths == 1, "and it is counted as a starvation");
         check(s, w.validate().empty(), "the world is valid afterwards", w.validate());
     }
