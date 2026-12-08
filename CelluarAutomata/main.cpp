@@ -9,9 +9,10 @@
  *     HexGrid.h         flat structure-of-arrays grid + neighbor table
  *     Genome.h/.cpp     heritable body plan and behavior parameters
  *     Organism.h        per-worm state, Intent (a proposed move)
- *     World.h/.cpp      invariants I1-I15 and the tick pipeline (DECIDE -> RESOLVE
- *                       -> APPLY -> EAT -> METABOLISM -> ENVIRONMENT)
- *   Presentation (the only code allowed to include raylib.h)
+ *     World.h/.cpp      invariants I1-I17 and the tick pipeline (DECIDE -> RESOLVE
+ *                       -> APPLY -> EAT -> METABOLISM -> LAY -> ENVIRONMENT)
+ *     Fertility.h/.cpp  fertility maps (shaped regions) and the preset list
+ *     Presentation (the only code allowed to include raylib.h)
  *     Render.h/.cpp     hex geometry, colors, view modes, drawing
  *     main.cpp          this file
  *
@@ -19,28 +20,46 @@
  *   - Simulation files never include raylib.h or Render.h.
  *   - The render layer reads the grid; it never mutates the World.
  *   - World state changes only through World::step(), spawn(), spawnRandom(),
- *     seedFood() and clear(), called from the driver and never while drawing.
+ *     seedFood(), setFertility() and clear(), called from the driver and never while drawing.
  */
 
-/*
-*   Controls
-*        Left click   : spawn a single-cell baby (random genome) on an empty cell
-*        S            : spawn 20 random babies (good for stress-testing contests)
-*        Right drag   : pan          Mouse wheel : zoom
-*        SPACE        : pause/resume Up/Down     : sim speed
-*        TAB          : cycle view: cell type -> organism -> head/segment health
-*        R            : clear world
-*/
+ /*
+ *   Controls
+ *        Left click   : spawn a single-cell baby (random genome) on an empty cell
+ *        S            : spawn 20 random babies
+ *        Right drag   : pan          Mouse wheel : zoom
+ *        SPACE        : pause/resume Up/Down     : sim speed
+ *        TAB          : cycle view: type -> organism -> health -> energy -> lineage -> fertility
+ *        M            : cycle fertility map (Fert::presets); food on the ground stays
+ *        R            : clear world (keeps the fertility map)
+ *        H            : hide/show the HUD      F1-F5 : toggle HUD groups (see HudSettings)
+ */
 
 #include "raylib.h"
 #include <algorithm>
 #include <string>
 #include <format>
+#include <vector>
 
 #include "Genome.h"     // Genome::random (click-to-spawn)
 #include "Render.h"     // HexLayout, ViewMode, drawGrid
 #include "Tuning.h"     // Tune::FOOD_SEED_PERCENT
+#include "Fertility.h"   // Fert::presets, Fert::rasterize (map selection)
 #include "World.h"      // World
+
+/**
+ * @brief Which HUD groups are shown. The defaults here are the starting settings; keys flip
+ *        them at runtime (H for the whole panel, F1-F5 per group). Validator errors are always
+ *        shown, whatever these say.
+ */
+struct HudSettings {
+    bool visible    = true;    // H : the whole panel
+    bool sim        = true;    // F1: tick, speed, paused, view, map
+    bool population = true;    // F2: alive / total, births, highest living generation
+    bool combat     = true;    // F3: contests, deaths (starved)
+    bool energy     = true;    // F4: food on the ground, energy in worms
+    bool controls   = true;    // F5: key help
+};
 
 /**
  * @brief Program entry: creates the window and world, then runs the main loop.
@@ -59,7 +78,7 @@ int main() {
     InitWindow(1280, 800, "Cuppa Dirt Prototype");
     SetTargetFPS(60);
 
-    World world(150, 100);
+    World world(225, 150);
     HexLayout layout;
 
     Camera2D cam{};
@@ -72,7 +91,10 @@ int main() {
     int view = VIEW_TYPE;
     float ticksPerSec = 10.0f;
     float accum = 0.0f;
-    static const char* VIEW_NAMES[VIEW_COUNT] = { "type", "organism", "health", "energy", "lineage" };
+    static const char* VIEW_NAMES[VIEW_COUNT] = { "type", "energy", "lineage", "fertility" }; // "organism", "health"
+    const std::vector<Fert::Map>& maps = Fert::presets();
+    size_t mapIndex = 0;                          // presets()[0] is Uniform, which every new World already is
+    HudSettings hudOn;
 
     // Debug-only self-check: validates the world after every change to it. On
     // the first violation it pauses the sim, remembers the message for the HUD
@@ -99,6 +121,17 @@ int main() {
         if (IsKeyPressed(KEY_S)) { world.spawnRandom(20); checkWorld("spawnRandom"); }
         if (IsKeyPressed(KEY_UP))    ticksPerSec = std::min(240.0f, ticksPerSec * 1.5f);
         if (IsKeyPressed(KEY_DOWN))  ticksPerSec = std::max(0.5f, ticksPerSec / 1.5f);
+        if (IsKeyPressed(KEY_M)) {
+            mapIndex = (mapIndex + 1) % maps.size();
+            world.setFertility(Fert::rasterize(maps[mapIndex], world.grid.w, world.grid.h));
+            checkWorld("map");
+        }
+        if (IsKeyPressed(KEY_H))  hudOn.visible = !hudOn.visible;
+        if (IsKeyPressed(KEY_F1)) hudOn.sim = !hudOn.sim;
+        if (IsKeyPressed(KEY_F2)) hudOn.population = !hudOn.population;
+        if (IsKeyPressed(KEY_F3)) hudOn.combat = !hudOn.combat;
+        if (IsKeyPressed(KEY_F4)) hudOn.energy = !hudOn.energy;
+        if (IsKeyPressed(KEY_F5)) hudOn.controls = !hudOn.controls;
 
         if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) {
             Vector2 d = GetMouseDelta();
@@ -147,14 +180,25 @@ int main() {
             DrawPolyLinesEx(layout.center(hc, hr), 6, layout.R, 30.0f, 2.0f / cam.zoom, WHITE);
         EndMode2D();
 
-        const std::string hud = std::format("Tick {}  Alive {}/{}  Births {}  Gen {}  Contests {}  Deaths {} (starved {})  Food {}  Worms {}  {:.1f} t/s {}  View: {}",
-            world.tick, world.aliveCount(), world.orgs.size(), world.births, world.maxLivingGeneration(), world.contests, world.deaths,
-            world.starvations, world.foodEnergy(), world.wormEnergy(), ticksPerSec, paused ? "[PAUSED]" : "", VIEW_NAMES[view]);
-        DrawText(hud.c_str(), 10, 10, 20, RAYWHITE);
-        DrawText("Click: spawn | S: spawn 20 | Space: pause | Up/Down: speed | Tab: view | R: clear",
-            10, 36, 16, GRAY);
-        if (!worldError.empty()) DrawText(worldError.c_str(), 10, 62, 16, RED);
-        EndDrawing();
+        std::vector<HudLine> hudLines;
+        if (hudOn.sim)
+            hudLines.push_back({ std::format("Tick {}   {:.1f} t/s{}   View: {}   Map: {}",
+                world.tick, ticksPerSec, paused ? "   [PAUSED]" : "", VIEW_NAMES[view], maps[mapIndex].name), RAYWHITE });
+        if (hudOn.population)
+            hudLines.push_back({ std::format("Alive {} / {}   Births {}   Gen {}",
+                world.aliveCount(), world.orgs.size(), world.births, world.maxLivingGeneration()), RAYWHITE });
+        if (hudOn.combat)
+            hudLines.push_back({ std::format("Contests {}   Deaths {} (starved {})",
+                world.contests, world.deaths, world.starvations), RAYWHITE });
+        if (hudOn.energy)
+            hudLines.push_back({ std::format("Food {}   Worms {}", world.foodEnergy(), world.wormEnergy()), RAYWHITE });
+        if (hudOn.controls) {
+            hudLines.push_back({ "Click: spawn | S: spawn 20 | Space: pause | Up/Down: speed | R: clear", GRAY });
+            hudLines.push_back({ "Tab: view | M: map | H: hide HUD | F1-F5: HUD groups", GRAY });
+        }
+        int panelBottom = 10;
+        if (hudOn.visible) panelBottom = drawTextPanel(hudLines, 10, 10, 18);
+        if (!worldError.empty()) drawTextPanel({ { worldError, RED } }, 10, panelBottom + 6, 16);        EndDrawing();
     }
     CloseWindow();
     return 0;

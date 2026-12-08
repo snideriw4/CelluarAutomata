@@ -36,9 +36,23 @@ static constexpr float ENERGY_HUE = 45.0f;    // gold: distinct from green food 
 static constexpr float ENERGY_SAT = 0.9f;
 static constexpr float ENERGY_DIM = 0.2f;     // an almost-empty worm stays visible against black tiles
 
+/** Fertility view: one blue hue; barren is black, brightness saturates at FERTILITY_FULL_SCALE x the mean. */
+static constexpr float FERTILITY_HUE = 200.0f;          // blue: distinct from green food and gold energy
+static constexpr float FERTILITY_SAT = 0.7f;
+static constexpr float FERTILITY_FULL_SCALE = 2.0f;     // tiles at 2x the mean or more are full brightness
+
+/** Color of a tile's fertility (I17). Uses FOOD_GAMMA so poor-but-not-barren land stays visible. */
+static Color fertilityColor(uint32_t fertility) {
+    const float frac = std::clamp(float(fertility) / (FERTILITY_FULL_SCALE * float(HexGrid::FERTILITY_MEAN)), 0.0f, 1.0f);
+    return ColorFromHSV(FERTILITY_HUE, FERTILITY_SAT, std::pow(frac, FOOD_GAMMA));
+}
+
 Color cellColor(const HexGrid& g, int i, int view, const ViewData& data) {
     uint8_t t = g.type[i];
-    if (t == T_EMPTY) return foodColor(int(g.food[size_t(i)]));
+    if (t == T_EMPTY) {
+        if (view == VIEW_FERTILITY) return fertilityColor(g.fertility[size_t(i)]);
+        return foodColor(int(g.food[size_t(i)]));
+    }
     switch (view) {
     case VIEW_ORGANISM: {
         float hue = std::fmod(float(g.orgId[i]) * 137.5f, 360.0f);
@@ -71,4 +85,20 @@ void drawGrid(const HexGrid& g, const HexLayout& L, bool outlines, int view, con
             if (outlines) DrawPolyLines(ctr, 6, L.R, 30.0f, Fade(BLACK, 0.5f));
         }
     }
+}
+
+int drawTextPanel(const std::vector<HudLine>& lines, int x, int y, int fontSize) {
+    if (lines.empty()) return y;
+    const int pad = 6;
+    const int lineH = fontSize + 4;
+    int widest = 0;
+    for (const HudLine& l : lines) widest = std::max(widest, MeasureText(l.text.c_str(), fontSize));
+    const int height = int(lines.size()) * lineH + 2 * pad - 4;
+    DrawRectangle(x, y, widest + 2 * pad, height, Fade(BLACK, 0.6f));
+    int ty = y + pad;
+    for (const HudLine& l : lines) {
+        DrawText(l.text.c_str(), x + pad, ty, fontSize, l.color);
+        ty += lineH;
+    }
+    return y + height;
 }

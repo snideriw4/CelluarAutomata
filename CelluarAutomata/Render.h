@@ -10,9 +10,10 @@
  * that may include raylib.h.
  */
 #include "raylib.h"
+#include "HexGrid.h"
 #include <cmath>       // std::round, std::fabs (HexLayout::pixelToCell)
 #include <vector>
-#include "HexGrid.h"
+#include <string>
 
 inline constexpr float SQRT3 = 1.7320508f;
 
@@ -57,7 +58,7 @@ struct HexLayout {
     }
 };
 
-enum ViewMode { VIEW_TYPE = 0, VIEW_ORGANISM, VIEW_HEALTH, VIEW_ENERGY, VIEW_LINEAGE, VIEW_COUNT };
+enum ViewMode { VIEW_TYPE = 0, VIEW_ORGANISM, VIEW_HEALTH, VIEW_ENERGY, VIEW_LINEAGE, VIEW_FERTILITY, VIEW_COUNT };
 
 /**
  * @brief Per-organism data some views need, indexed by organism id (I1; index 0 = no organism).
@@ -76,8 +77,10 @@ struct ViewData {
  * @param view A ViewMode.
  * @param data Per-organism data; VIEW_ENERGY reads data.energyFill and VIEW_LINEAGE reads
  *             data.lineageHue. Other views read neither, and either vector may be empty.
- * Empty cells show their food in every view: black for none up to a fully
- * saturated green at Tune::FOOD_MAX. Organism view hashes orgId to a hue
+ * Empty cells show their food in every view except VIEW_FERTILITY: black for none up to
+ * a fully saturated green at Tune::FOOD_MAX. In VIEW_FERTILITY empty cells show their
+ * fertility instead (black = barren, brightness saturating at 2x the mean, I17) and
+ * occupied cells show their cell type. Organism view hashes orgId to a hue
  * (golden-angle spread); health view maps hp / SEGMENT_HP to red..green;
  * energy view colors the whole worm one gold whose brightness is its fullness;
  * lineage view colors the worm by its family's drifting hue (heads paler, as in organism view).
@@ -96,3 +99,20 @@ Color cellColor(const HexGrid& g, int i, int view, const ViewData& data);
  * Must be called between BeginMode2D and EndMode2D.
  */
 void drawGrid(const HexGrid& g, const HexLayout& L, bool outlines, int view, const ViewData& data);
+
+/** @brief One line of a text panel: its text and color. */
+struct HudLine {
+    std::string text;
+    Color color;
+};
+
+/**
+ * @brief Draw lines of text top to bottom on a translucent black panel sized to the widest line.
+ * @param lines    The lines, in order. An empty list draws nothing.
+ * @param x, y     Top-left corner of the panel, in SCREEN pixels.
+ * @param fontSize raylib default-font size; each line takes fontSize + 4 pixels.
+ * @return The y coordinate just below the panel (y itself if nothing was drawn), so the
+ *         caller can stack another panel underneath.
+ * Must be called in screen space: after EndMode2D, before EndDrawing. Called by: main.
+ */
+int drawTextPanel(const std::vector<HudLine>& lines, int x, int y, int fontSize);

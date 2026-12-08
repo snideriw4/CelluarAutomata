@@ -14,10 +14,14 @@
  * changes (for example Tune::JITTER 0.5 -> 0.6) never flip a winner and leave its
  * fingerprint unchanged. The "crowded" one is dense with contests and reacts to
  * all the small changes tried (JITTER, SIZE_BONUS, DEFENSE).
+ * 
+ * The "oasis" scenario runs on a non-uniform fertility map, so weighted food drops (L2a/L2b)
+ * are covered; the other two run on Uniform, which must reproduce the pre-fertility behavior.
  *
  * Dependencies: TestHarness.h, World.h. Called by: main.cpp.
  */
 #include "TestHarness.h"
+#include "Fertility.h"
 
 namespace th {
 
@@ -27,6 +31,7 @@ namespace th {
         int         width, height;
         int         worms;      ///< passed to World::spawnRandom
         int         ticks;
+        const char* map;        ///< Fert::presets() name, installed before spawning ("Uniform" = no change)
         uint64_t    golden;     ///< recorded fingerprint; 0 = not recorded yet
     };
 
@@ -45,9 +50,10 @@ namespace th {
      *          they disagree (they should not; if they do, that is a finding).
      */
     static const Scenario SCENARIOS[] = {
-        // name        w   h  worms ticks  golden (0 = not recorded)
-        { "standard", 60, 40,   40,  600,  0xb514ad84abc1fae6 },
-        { "crowded",  30, 20,  120,  800,  0xcdb99e5b2c668114 },
+        // name        w   h  worms ticks  map        golden (0 = not recorded)
+        { "standard", 60, 40,   40,  600, "Uniform",  0x912c9294a1861de2 },
+        { "crowded",  30, 20,  120,  800, "Uniform",  0x7761c32768019d89 },
+        { "oasis",    60, 40,   60,  800, "Oasis",    0x816e5366e4aadc08ULL },
     };
 
     /**
@@ -60,6 +66,10 @@ namespace th {
     static uint64_t runScenario(Stats& s, const Scenario& sc, bool* clean) {
         World w(sc.width, sc.height);
         w.rng.seed(12345);
+        const Fert::Map* map = nullptr;
+        for (const Fert::Map& m : Fert::presets()) if (m.name == sc.map) map = &m;
+        check(s, map != nullptr, std::string(sc.name) + ": its map '" + sc.map + "' is a preset");
+        if (map) w.setFertility(Fert::rasterize(*map, sc.width, sc.height));
         w.spawnRandom(sc.worms);
         *clean = true;
         for (int t = 0; t < sc.ticks; ++t) {
