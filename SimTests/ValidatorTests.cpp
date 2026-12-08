@@ -157,6 +157,7 @@ namespace th {
             { "negative ledger counter",         "counters are negative",     [&](World& w) { w.energyOut = -1; } },
             { "starvations exceed deaths",         "starvations counter",      [&](World& w) { w.starvations = w.deaths + 1; } },
             { "births counter wrong",               "births counter",           [&](World& w) { ++w.births; } },
+            { "lineage hue out of range",           "lineage hue",              [&](World& w) { w.orgs[0].lineageHue = 360.0f; } },
             { "food accumulator negative",       "food accumulator",          [&](World& w) { w.foodAccum = -1; } },
             { "food accumulator too large",      "food accumulator",          [&](World& w) { w.foodAccum = int64_t(Tune::FOOD_DROP) * 1000; } },
             { "agility negative",                  "genome.agility",           [&](World& w) { w.orgs[K].genome.agility = -0.5f; } },

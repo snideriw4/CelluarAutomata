@@ -9,6 +9,7 @@
  */
 #include "TestHarness.h"
 #include "Tuning.h"
+#include "Fertility.h"
 #include <algorithm>
 #include <vector>
 
@@ -241,6 +242,82 @@ namespace th {
         check(s, w.grid.fertility == before && w.validate().empty(), "clear() keeps the fertility map", w.validate());
     }
 
+// ---------------------------- Fertility maps (L2b) ----------------------------
+
+    /** A disc covers about the right number of tiles, its center and not the corners: it is round and to scale. */
+    static void testDiscShape(Stats& s) {
+        const Fert::Map m{ "disc", 0, { Fert::disc(500, 500, 250, 1) } };
+        const int w = 40, h = 40;
+        const std::vector<uint32_t> raw = Fert::rasterize(m, w, h);
+        int inside = 0;
+        for (uint32_t v : raw) inside += int(v);
+        // Smaller side = rows: 39 * 0.866 + 1 = 34.77 hex widths; radius 0.25 of that = 8.69.
+        // Disc area pi * 8.69^2 = 237 square hex widths; one hex covers 0.866, so about 274 tiles.
+        check(s, inside > 247 && inside < 301, "a disc covers about pi r^2 worth of tiles (round and to scale)",
+              "covered " + std::to_string(inside) + ", expected about 274");
+        check(s, raw[size_t(20 * w + 20)] == 1 && raw[0] == 0 && raw[size_t(w * h - 1)] == 0,
+              "the center is inside and the corners are outside");
+    }
+
+    /** A rectangle over the left half covers exactly the left half of the columns. */
+    static void testRectShape(Stats& s) {
+        const Fert::Map m{ "rect", 0, { Fert::rect(0, 0, 500, 1000, 1) } };
+        const int w = 20, h = 10;
+        const std::vector<uint32_t> raw = Fert::rasterize(m, w, h);
+        bool exact = true;
+        for (int r = 0; r < h; ++r)
+            for (int c = 0; c < w; ++c)
+                exact = exact && raw[size_t(r * w + c)] == (c < w / 2 ? 1u : 0u);
+        check(s, exact, "a left-half rectangle covers columns 0..w/2-1 on every row (odd rows included)");
+    }
+
+    /** Overlapping regions add up, and a negative total is floored at 0. */
+    static void testRegionsStackAndClamp(Stats& s) {
+        const Fert::Map stack{ "stack", 10, { Fert::disc(500, 500, 300, 5), Fert::disc(500, 500, 150, 5) } };
+        const std::vector<uint32_t> a = Fert::rasterize(stack, 21, 21);
+        check(s, a[size_t(10 * 21 + 10)] == 20 && a[0] == 10, "overlapping regions add (center 10+5+5) and the base stays outside");
+        const Fert::Map drain{ "drain", 10, { Fert::rect(0, 0, 1000, 1000, -50) } };
+        const std::vector<uint32_t> b = Fert::rasterize(drain, 9, 9);
+        bool zero = true;
+        for (uint32_t v : b) zero = zero && v == 0;
+        check(s, zero, "a total below 0 is floored at 0 (barren), never negative");
+    }
+
+    /** Every preset rasterizes at any size into a valid normalized map; only Uniform is uniform. */
+    static void testPresets(Stats& s) {
+        const std::vector<Fert::Map>& p = Fert::presets();
+        check(s, !p.empty() && p[0].name == "Uniform", "the preset list starts with Uniform");
+        bool uniqueNames = true;
+        for (size_t i = 0; i < p.size(); ++i)
+            for (size_t j = i + 1; j < p.size(); ++j) uniqueNames = uniqueNames && !p[i].name.empty() && p[i].name != p[j].name;
+        check(s, uniqueNames, "preset names are non-empty and unique");
+
+        const int sizes[2][2] = { { 30, 20 }, { 60, 40 } };
+        for (const Fert::Map& m : p) {
+            for (const auto& sz : sizes) {
+                World w(sz[0], sz[1]);
+                const bool set = w.setFertility(Fert::rasterize(m, sz[0], sz[1]));
+                const bool uniform = w.buildFertilityPrefix();
+                check(s, set && w.validate().empty() && uniform == (m.name == "Uniform"),
+                      "preset " + m.name + " at " + std::to_string(sz[0]) + "x" + std::to_string(sz[1]) +
+                      " gives a valid map, uniform only for Uniform", w.validate());
+            }
+        }
+    }
+
+    /** Oasis: the center is richer than average and the corners poorer, at any world size. */
+    static void testOasisIsRichInTheMiddle(Stats& s) {
+        const Fert::Map* oasis = nullptr;
+        for (const Fert::Map& m : Fert::presets()) if (m.name == "Oasis") oasis = &m;
+        check(s, oasis != nullptr, "setup: the Oasis preset exists");
+        if (!oasis) return;
+        World w(60, 40);
+        w.setFertility(Fert::rasterize(*oasis, 60, 40));
+        check(s, w.grid.fertility[size_t(w.grid.idx(30, 20))] > HexGrid::FERTILITY_MEAN &&
+                 w.grid.fertility[0] < HexGrid::FERTILITY_MEAN,
+              "the oasis center is above the mean and the corner below it");
+    }
+
     void runLandTests(Stats& s) {
         std::printf("[land]\n");
         testPeakSpreadsEvenly(s);
@@ -257,6 +334,11 @@ namespace th {
         testDegenerateMaps(s);
         testDropsFollowFertility(s);
         testClearKeepsTheLandscape(s);
+        testDiscShape(s);
+        testRectShape(s);
+        testRegionsStackAndClamp(s);
+        testPresets(s);
+        testOasisIsRichInTheMiddle(s);
     }
 
 } // namespace th
