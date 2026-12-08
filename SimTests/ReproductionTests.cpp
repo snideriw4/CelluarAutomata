@@ -53,7 +53,7 @@ namespace th {
     static void testLayingAnEgg(Stats& s) {
         World w = makeLayer();
         const int before = w.orgs[0].energy;
-        const int64_t outBefore = w.energyOut;
+        const int64_t outBefore = w.energyOut();
         w.layPhase();
         check(s, w.orgs.size() == 2 && w.births == 1, "an eligible worm lays exactly one egg");
         if (w.orgs.size() != 2) return;
@@ -64,11 +64,11 @@ namespace th {
         check(s, besideTail && child.body.size() == 1, "the egg is a single cell next to the parent's tail");
         check(s, child.energy == 5 && parent.energy == before - 5 - Tune::LAY_COST,
             "the egg's energy comes out of the parent's pool, plus the laying cost");
-        check(s, w.energyOut - outBefore == Tune::LAY_COST, "only the laying cost is destroyed; the egg's energy is moved");
+        check(s, w.energyOut() - outBefore == Tune::LAY_COST, "only the laying cost is destroyed; the egg's energy is moved");
         check(s, child.parentId == 1 && child.generation == 1, "the child records its parent and is one generation later");
         check(s, child.birthTick == w.tick && child.lastLaidTick == w.tick && child.lastGrowTick == w.tick && parent.lastLaidTick == w.tick,
             "the child is born now and the parent's laying cooldown restarts");
-        check(s, w.totalEnergy() == w.energyIn - w.energyOut && w.validate().empty(), "the ledger balances and the world is valid", w.validate());
+        check(s, w.totalEnergy() == w.energyIn() - w.energyOut() && w.validate().empty(), "the ledger balances and the world is valid", w.validate());
     }
 
     /** Each requirement on its own stops a worm from laying, and then nothing changes. */

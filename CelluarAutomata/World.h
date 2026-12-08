@@ -81,8 +81,8 @@
   *                  tiles (diffuseFood), under worms too. The production carry-over
   *                  `foodAccum` stays in 0 .. Tune::FOOD_DROP*1000 - 1.
   *  I15 Ledger.     Energy is conserved: totalEnergy() (all living pools + all food)
-  *                  == energyIn - energyOut, always. Energy may only be created by
-  *                  adding to energyIn, destroyed by adding to energyOut, or moved
+  *                  == energyIn() - energyOut(), always. Energy may only be created or
+  *                  destroyed by booking it to a category of `flows` (EnergyFlows), or moved
   *                  between a worm and tiles, between neighboring tiles (diffusion),
   *                  or from a parent to its egg. 
   *                  Any other change is a bug.
@@ -100,17 +100,44 @@
   *                  writes it.* 
   * =============================================================================
   */
+/**
+ * @brief The energy ledger, broken down by cause (I15). World::energyIn() and energyOut() are
+ *        these categories summed; nothing else records created or destroyed energy.
+ *
+ * Every creation of energy is booked to exactly one in* category and every destruction to
+ * exactly one out* category. Energy that only MOVES (eating, an egg's energy, a death returning
+ * energy to tiles, diffusion) is not a flow. All categories only grow and are never negative.
+ */
 
-  /**
-   * @brief The whole simulation state plus the tick pipeline.
-   *
-   * Owns the grid, the organism list, the RNG, the statistics, the energy ledger
-   * and per-tick scratch buffers. Tick order: see step(). Rendering reads the grid
-   * only and must never mutate the world.
-   *
-   * @note The scratch vectors (intents, winners, damage, moved) are reused every tick
-   *       and carry no meaning between ticks.
-   */
+struct EnergyFlows {
+    // created
+    int64_t inSpawn = 0;        // newborn endowment (World::spawn)
+    int64_t inSeed = 0;         // starting food (World::seedFood)
+    int64_t inProduction = 0;   // food drops (World::environmentPhase)
+    int64_t inExternal = 0;     // hand edits that keep the ledger exact (tests, future tools)
+    // destroyed
+    int64_t outUpkeep = 0;      // segment upkeep (World::metabolismPhase)
+    int64_t outAgility = 0;     // agility upkeep, whole units paid (World::metabolismPhase)
+    int64_t outMove = 0;        // movement cost (World::metabolismPhase)
+    int64_t outGrow = 0;        // growing segments (World::applyMove)
+    int64_t outLay = 0;         // Tune::LAY_COST per egg (World::layEgg); the egg's own energy is moved
+    int64_t outSpill = 0;       // a dead worm's energy that fit nowhere: only when every tile is full
+    int64_t outExternal = 0;    // hand edits that keep the ledger exact (tests, future tools)
+
+    int64_t totalIn() const  { return inSpawn + inSeed + inProduction + inExternal; }
+    int64_t totalOut() const { return outUpkeep + outAgility + outMove + outGrow + outLay + outSpill + outExternal; }
+};
+
+/**
+ * @brief The whole simulation state plus the tick pipeline.
+ *
+ * Owns the grid, the organism list, the RNG, the statistics, the energy ledger
+ * and per-tick scratch buffers. Tick order: see step(). Rendering reads the grid
+ * only and must never mutate the world.
+ *
+ * @note The scratch vectors (intents, winners, damage, moved) are reused every tick
+ *       and carry no meaning between ticks.
+ */
 struct World {
     HexGrid grid;
     std::vector<Organism> orgs;
@@ -121,10 +148,14 @@ struct World {
     uint64_t contests = 0, deaths = 0;
     uint64_t starvations = 0;   // deaths caused by running out of energy (a subset of `deaths`)
 
-    // Energy ledger. Every unit of energy that enters or leaves the world must be counted here,
-    // so that  totalEnergy() == energyIn - energyOut  holds at all times.
-    int64_t energyIn = 0;    // created: newborn endowments, food production, seedFood
-    int64_t energyOut = 0;   // destroyed: upkeep, growth costs, food that did not fit on a tile, ...
+    // Energy ledger (I15), by cause. Every unit created or destroyed is booked to one category,
+    // so that  totalEnergy() == energyIn() - energyOut()  holds at all times.
+    EnergyFlows flows;
+
+    /** @brief All energy ever created: the sum of the in* categories of `flows`. */
+    int64_t energyIn() const { return flows.totalIn(); }
+    /** @brief All energy ever destroyed: the sum of the out* categories of `flows`. */
+    int64_t energyOut() const { return flows.totalOut(); }
 
     // Food production carry-over, in milli-energy (see environmentPhase). Not energy yet: it
     // becomes energy, and is counted in energyIn, only when a drop actually lands on a tile.

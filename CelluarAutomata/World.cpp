@@ -14,8 +14,8 @@
 void World::clear() { 
     grid.clear(); orgs.clear(); tick = 0; 
     contests = deaths = 0; starvations = 0;
-    energyIn = energyOut = 0; 
-    foodAccum = 0; energyEaten = 0; 
+    flows = EnergyFlows{};
+    foodAccum = 0; energyEaten = 0;
     segmentsGrown = 0; births = 0;
 }
 
@@ -67,7 +67,7 @@ bool World::spawn(int cellIdx, const Genome& g) {
     o.lastGrowTick = tick;                  // growth timing is per worm and also counts from birth
     o.lineageHue = founderHue(uint32_t(orgs.size() + 1));   // its id once pushed (I1)
     o.energy = Tune::NEWBORN_ENERGY;
-    energyIn += Tune::NEWBORN_ENERGY;       // created from nothing; counted in the ledger
+    flows.inSpawn += Tune::NEWBORN_ENERGY;
     orgs.push_back(o);
     retype(orgs.back(), uint32_t(orgs.size()));
     return true;
@@ -106,7 +106,7 @@ int World::defensePower(const Organism& o) const {
 void World::returnEnergyToTiles(Organism& o) {
     const int n = int(o.body.size());
     if (n == 0) {                                // should not happen; keep the ledger exact anyway
-        energyOut += std::max(0, o.energy);
+        flows.outSpill += std::max(0, o.energy);
         o.energy = 0;
         return;
     }
@@ -119,7 +119,7 @@ void World::returnEnergyToTiles(Organism& o) {
         const int room = std::max(0, Tune::FOOD_MAX - int(tile));
         const int put = std::min(amount, room);
         tile = uint16_t(tile + put);
-        energyOut += amount - put;               // what does not fit on the tile is dissipated
+        flows.outSpill += amount - put;               // what does not fit on the tile is dissipated
     }
     o.energy = 0;
 }
@@ -223,7 +223,7 @@ void World::layEgg(size_t parentIndex, int cell, int egg) {
 
     Organism& parent = orgs[parentIndex];        // fresh reference; not used after push_back
     parent.energy -= egg + Tune::LAY_COST;       // the egg's energy MOVES to the child ...
-    energyOut += Tune::LAY_COST;                 // ... and only the laying cost is destroyed
+    flows.outLay += Tune::LAY_COST;
     parent.lastLaidTick = tick;
     ++births;
 
@@ -260,7 +260,7 @@ void World::seedFood(int percentOfMax) {
         const int want = int(rng() % uint32_t(top + 1));
         const int added = std::min(want, std::max(0, Tune::FOOD_MAX - int(f)));
         f = uint16_t(f + added);
-        energyIn += added;
+        flows.inSeed += added;
     }
 }
 
@@ -365,7 +365,7 @@ void World::applyMove(Organism& o, uint32_t id, const Intent& in) {
     if (grow) {
         o.hp.push_back(Tune::SEGMENT_HP);       // new segment appended at the tail end
         o.energy -= cost;                      // the worm pays for the new segment ...
-        energyOut += cost;                     // ... and that energy is destroyed (ledger)
+        flows.outGrow += cost;
         ++segmentsGrown;
         o.lastGrowTick = tick;                  // restart this worm's growth clock
     }
@@ -397,10 +397,16 @@ void World::metabolismPhase() {
         // Agility upkeep: whole units are paid now; only the fraction (< 1000 milli) is carried.
         const int agilityMilli = o.agilityCarry + agilityCostMilli(o);
         o.agilityCarry = agilityMilli % 1000;
-        const int cost = upkeepCost(o) + (didMove ? moveCost(o) : 0) + agilityMilli / 1000;   // moving costs extra
-        const int paid = std::min(cost, o.energy);                     // cannot pay more than it has
-        o.energy -= paid;
-        energyOut += paid;                                             // upkeep and movement are destroyed (heat)
+        // Pay upkeep, then agility, then movement. A worm that cannot pay everything pays what it
+        // has, in that order: the total is min(cost, energy), exactly as before. All of it is heat.
+        int left = o.energy;
+        const int payUpkeep = std::min(upkeepCost(o), left);                  left -= payUpkeep;
+        const int payAgility = std::min(agilityMilli / 1000, left);            left -= payAgility;
+        const int payMove = std::min(didMove ? moveCost(o) : 0, left);      left -= payMove;
+        flows.outUpkeep += payUpkeep;
+        flows.outAgility += payAgility;
+        flows.outMove += payMove;
+        o.energy = left;
         if (o.energy <= 0) {                                           // nothing left: starvation
             kill(o);                                                   // returns 0 energy to the tiles
             ++starvations;
@@ -449,7 +455,7 @@ void World::environmentPhase() {
         const int room = std::max(0, Tune::FOOD_MAX - int(grid.food[tile]));
         const int added = std::min(Tune::FOOD_DROP, room);
         grid.food[tile] = uint16_t(grid.food[tile] + added);
-        energyIn += added;                       // only what actually lands is created
+        flows.inProduction += added;
     }
 }
 
@@ -690,13 +696,17 @@ std::string World::validate() const {
         " organisms have a parent";
 
     // ---- E. energy ledger (I15) ----
-    if (energyIn < 0 || energyOut < 0)
-        return "energy ledger counters are negative (in " + std::to_string(energyIn) +
-        ", out " + std::to_string(energyOut) + ") (I15)";
+    const int64_t categories[] = { flows.inSpawn, flows.inSeed, flows.inProduction, flows.inExternal,
+                                   flows.outUpkeep, flows.outAgility, flows.outMove, flows.outGrow,
+                                   flows.outLay, flows.outSpill, flows.outExternal };
+    for (int64_t c : categories)
+        if (c < 0)
+            return "energy flow counters are negative (in " + std::to_string(energyIn()) +
+            ", out " + std::to_string(energyOut()) + ") (I15)";
     const int64_t held = totalEnergy();
-    if (held != energyIn - energyOut)
+    if (held != energyIn() - energyOut())
         return "energy ledger broken: the world holds " + std::to_string(held) +
-        " but energyIn - energyOut is " + std::to_string(energyIn - energyOut) + " (I15)";
+        " but energyIn - energyOut is " + std::to_string(energyIn() - energyOut()) + " (I15)";
 
     // ---- F. food production carry-over (I14) ----
     const int64_t dropUnit = int64_t(Tune::FOOD_DROP) * 1000;

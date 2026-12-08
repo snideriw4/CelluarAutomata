@@ -29,7 +29,7 @@ namespace th {
         for (int d = 0; d < 6; ++d) even = even && w.grid.food[size_t(w.grid.neighbor(center, d))] == f;
         check(s, even, "each of the six neighbors receives floor(60 * NUM / DEN)");
         check(s, w.grid.food[size_t(center)] == 60 - 6 * f, "the peak loses six times that");
-        check(s, w.foodEnergy() == 60 && w.totalEnergy() == w.energyIn - w.energyOut, "no food is created or destroyed");
+        check(s, w.foodEnergy() == 60 && w.totalEnergy() == w.energyIn() - w.energyOut(), "no food is created or destroyed");
     }
 
     /** On a random field, many steps conserve food, stay in range, and never raise the max or lower the min. */

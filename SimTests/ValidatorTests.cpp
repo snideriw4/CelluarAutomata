@@ -152,9 +152,9 @@ namespace th {
             { "tile food changed, no ledger",    "energy ledger broken",      [&](World& w) { uint16_t& f = w.grid.food[size_t(emptyCell)]; 
                                                                                               f = uint16_t(f < Tune::FOOD_MAX ? f + 1 : f - 1); } },
             { "worm energy changed, no ledger",  "energy ledger broken",      [&](World& w) { w.orgs[K].energy = (w.orgs[K].energy == 1) ? 2 : 1; } },
-            { "energyIn tampered",               "energy ledger broken",      [&](World& w) { w.energyIn += 1; } },
-            { "energyOut tampered",              "energy ledger broken",      [&](World& w) { w.energyOut += 1; } },
-            { "negative ledger counter",         "counters are negative",     [&](World& w) { w.energyOut = -1; } },
+            { "energyIn tampered",               "energy ledger broken",      [&](World& w) { w.flows.inProduction += 1; } },
+            { "energyOut tampered",              "energy ledger broken",      [&](World& w) { w.flows.outUpkeep += 1; } },
+            { "negative ledger counter",         "counters are negative",     [&](World& w) { w.flows.outUpkeep = -1; } },
             { "starvations exceed deaths",         "starvations counter",      [&](World& w) { w.starvations = w.deaths + 1; } },
             { "births counter wrong",               "births counter",           [&](World& w) { ++w.births; } },
             { "lineage hue out of range",           "lineage hue",              [&](World& w) { w.orgs[0].lineageHue = 360.0f; } },

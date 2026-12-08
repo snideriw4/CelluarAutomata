@@ -31,12 +31,12 @@ namespace th {
         World w(10, 10);
         check(s, w.spawn(0, Genome()), "spawn on an empty tile succeeds");
         check(s, w.orgs[0].energy == Tune::NEWBORN_ENERGY, "newborn holds NEWBORN_ENERGY");
-        check(s, w.energyIn == Tune::NEWBORN_ENERGY && w.energyOut == 0, "endowment is counted as created energy");
+        check(s, w.energyIn() == Tune::NEWBORN_ENERGY && w.energyOut() == 0, "endowment is counted as created energy");
         check(s, w.totalEnergy() == Tune::NEWBORN_ENERGY, "total energy equals the endowment");
 
-        const int64_t inBefore = w.energyIn;
+        const int64_t inBefore = w.energyIn();
         check(s, !w.spawn(0, Genome()), "spawn on an occupied tile fails");
-        check(s, w.energyIn == inBefore && w.orgs.size() == 1, "a failed spawn creates no energy and no organism");
+        check(s, w.energyIn() == inBefore && w.orgs.size() == 1, "a failed spawn creates no energy and no organism");
     }
 
     /** A dying worm's energy is split evenly over its tiles; the remainder goes head-first. */
@@ -51,12 +51,11 @@ namespace th {
         const int n = int(cells.size());
 
         // Start from empty tiles, and keep the ledger honest about every manual edit.
-        for (int c : cells) { w.energyOut += w.grid.food[size_t(c)]; w.grid.food[size_t(c)] = 0; }
+        for (int c : cells) setFood(w, size_t(c), 0);
         const int pool = 3 * n + 2;                       // share 3 per tile, remainder 2
-        w.energyIn += pool - o.energy;
-        o.energy = pool;
+        setEnergy(w, o, pool);
         const int64_t totalBefore = w.totalEnergy();
-        const int64_t outBefore = w.energyOut;
+        const int64_t outBefore = w.energyOut();
 
         w.kill(o);
 
@@ -66,9 +65,9 @@ namespace th {
         for (int i = 2; i < n; ++i) rest = rest && (w.grid.food[size_t(cells[size_t(i)])] == 3);
         check(s, rest, "remaining tiles get the plain share");
         check(s, w.totalEnergy() == totalBefore, "a death with room on the tiles conserves total energy");
-        check(s, w.energyOut == outBefore, "nothing is dissipated when everything fits");
+        check(s, w.energyOut() == outBefore, "nothing is dissipated when everything fits");
         check(s, !w.orgs[K].alive && w.orgs[K].energy == 0, "the dead worm holds 0 energy");
-        check(s, w.totalEnergy() == w.energyIn - w.energyOut, "ledger exact after the death");
+        check(s, w.totalEnergy() == w.energyIn() - w.energyOut(), "ledger exact after the death");
     }
 
     /** Tiles accept at most FOOD_MAX; the excess is dissipated and counted, never lost silently. */
@@ -81,19 +80,18 @@ namespace th {
         Organism& o = w.orgs[K];
         const std::vector<int> cells(o.body.begin(), o.body.end());
         for (int c : cells) {                              // fill the tiles; account for the energy we add
-            w.energyIn += Tune::FOOD_MAX - w.grid.food[size_t(c)];
-            w.grid.food[size_t(c)] = uint16_t(Tune::FOOD_MAX);
+            setFood(w, size_t(c), Tune::FOOD_MAX);
         }
         const int held = o.energy;
-        const int64_t outBefore = w.energyOut;
+        const int64_t outBefore = w.energyOut();
 
         w.kill(o);
 
         bool allFull = true;
         for (int c : cells) allFull = allFull && (w.grid.food[size_t(c)] == Tune::FOOD_MAX);
         check(s, allFull, "full tiles stay at FOOD_MAX");
-        check(s, w.energyOut - outBefore == held, "the worm's whole energy (" + std::to_string(held) + ") is counted as dissipated");
-        check(s, w.totalEnergy() == w.energyIn - w.energyOut, "ledger exact after an overflowing death");
+        check(s, w.energyOut() - outBefore == held, "the worm's whole energy (" + std::to_string(held) + ") is counted as dissipated");
+        check(s, w.totalEnergy() == w.energyIn() - w.energyOut(), "ledger exact after an overflowing death");
     }
 
     /** Food belongs to the tile (I14): clearing a cell leaves its food in place. */
@@ -115,10 +113,10 @@ namespace th {
         const int64_t unit = int64_t(Tune::FOOD_DROP) * 1000;
         const int64_t milli = int64_t(Tune::FOOD_RATE) * cells * ticks;
         const int64_t expected = (milli / unit) * Tune::FOOD_DROP;
-        check(s, w.energyIn == expected, "production over " + std::to_string(ticks) + " ticks creates the configured amount",
-            "expected " + std::to_string(expected) + ", got " + std::to_string(w.energyIn));
+        check(s, w.energyIn() == expected, "production over " + std::to_string(ticks) + " ticks creates the configured amount",
+            "expected " + std::to_string(expected) + ", got " + std::to_string(w.energyIn()));
         check(s, w.foodAccum == milli % unit, "the remainder is carried in foodAccum");
-        check(s, w.totalEnergy() == w.energyIn && w.energyOut == 0, "all of it is on the ground and nothing was destroyed");
+        check(s, w.totalEnergy() == w.energyIn() && w.energyOut() == 0, "all of it is on the ground and nothing was destroyed");
     }
 
     /** Production never overfills a tile, and stops creating energy once everything is full. */
@@ -132,12 +130,12 @@ namespace th {
         bool capped = true;
         for (uint16_t f : w.grid.food) capped = capped && (f <= Tune::FOOD_MAX);
         check(s, capped, "no tile ever exceeds FOOD_MAX");
-        check(s, w.energyIn <= capacity && w.totalEnergy() == w.energyIn, "created energy never exceeds the ground's capacity");
-        check(s, w.energyIn * 100 >= capacity * 99, "after a long time the ground is (almost) completely full");
+        check(s, w.energyIn() <= capacity && w.totalEnergy() == w.energyIn(), "created energy never exceeds the ground's capacity");
+        check(s, w.energyIn() * 100 >= capacity * 99, "after a long time the ground is (almost) completely full");
 
-        const int64_t before = w.energyIn;
+        const int64_t before = w.energyIn();
         for (int t = 0; t < 500; ++t) w.step();
-        check(s, w.energyIn - before <= capacity - before, "once full, production stops creating energy");
+        check(s, w.energyIn() - before <= capacity - before, "once full, production stops creating energy");
     }
 
     /** seedFood adds a bounded random amount, never overfills, and keeps the ledger exact. */
@@ -148,18 +146,18 @@ namespace th {
         int64_t sum = 0;
         for (uint16_t f : w.grid.food) { bounded = bounded && (f <= Tune::FOOD_MAX * 30 / 100); sum += f; }
         check(s, bounded, "seedFood(30) puts at most 30% of FOOD_MAX on any tile");
-        check(s, sum > 0 && w.energyIn == sum && w.totalEnergy() == sum, "seeded food is counted as created energy");
+        check(s, sum > 0 && w.energyIn() == sum && w.totalEnergy() == sum, "seeded food is counted as created energy");
 
         World zero(30, 20);
         zero.seedFood(0);
-        check(s, zero.totalEnergy() == 0 && zero.energyIn == 0, "seedFood(0) adds nothing");
+        check(s, zero.totalEnergy() == 0 && zero.energyIn() == 0, "seedFood(0) adds nothing");
 
         World full(10, 10);
         full.seedFood(100);
         full.seedFood(100);
         bool capped = true;
         for (uint16_t f : full.grid.food) capped = capped && (f <= Tune::FOOD_MAX);
-        check(s, capped && full.totalEnergy() == full.energyIn, "seeding twice never overfills a tile and the ledger stays exact");
+        check(s, capped && full.totalEnergy() == full.energyIn(), "seeding twice never overfills a tile and the ledger stays exact");
     }
 
     /**
@@ -197,7 +195,7 @@ namespace th {
                 std::string("eating: ") + c.name,
                 "took " + std::to_string(w.orgs[0].energy - energyBefore) + ", expected " + std::to_string(c.taken));
             check(s, w.energyEaten == c.taken, std::string("energyEaten statistic: ") + c.name);
-            check(s, w.totalEnergy() == total && w.totalEnergy() == w.energyIn - w.energyOut,
+            check(s, w.totalEnergy() == total && w.totalEnergy() == w.energyIn() - w.energyOut(),
                 std::string("eating moves energy without creating or destroying any: ") + c.name);
         }
     }
@@ -248,9 +246,9 @@ namespace th {
         check(s, w.energyEaten > 0, "worms ate in a live world");
         check(s, w.segmentsGrown > 0, "worms grew in a live world");
         const int cheapest = *std::min_element(std::begin(Tune::GROW_COST) + 1, std::end(Tune::GROW_COST));   // skip T_EMPTY
-        check(s, w.energyOut >= int64_t(w.segmentsGrown) * cheapest, "every segment grown was paid for in the ledger");
+        check(s, w.energyOut() >= int64_t(w.segmentsGrown) * cheapest, "every segment grown was paid for in the ledger");
         check(s, w.wormEnergy() + w.foodEnergy() == w.totalEnergy(), "wormEnergy + foodEnergy == totalEnergy");
-        check(s, w.totalEnergy() == w.energyIn - w.energyOut, "the ledger balances after 1500 ticks");
+        check(s, w.totalEnergy() == w.energyIn() - w.energyOut(), "the ledger balances after 1500 ticks");
     }
 
     /**
@@ -284,8 +282,8 @@ namespace th {
         stepStraight(w);
         check(s, w.orgs[0].body.size() == 2, "a rich worm grows by one segment when it steps");
         check(s, w.orgs[0].energy == before - cost, "growing took exactly growCost from the pool");
-        check(s, w.energyOut == cost && w.segmentsGrown == 1, "the cost is counted as destroyed energy");
-        check(s, w.totalEnergy() == w.energyIn - w.energyOut, "the ledger balances after a growth step");
+        check(s, w.energyOut() == cost && w.segmentsGrown == 1, "the cost is counted as destroyed energy");
+        check(s, w.totalEnergy() == w.energyIn() - w.energyOut(), "the ledger balances after a growth step");
     }
 
     /** A worm must keep at least 1 energy: with exactly growCost it moves but does not grow. */
@@ -408,12 +406,12 @@ namespace th {
     static void testUpkeepIsPaidAndDestroyed(Stats& s) {
         World w = makeEater(10, 5, 0);                 // single head, energy = capacity - 5, no food
         const int before = w.orgs[0].energy;
-        const int64_t outBefore = w.energyOut;
+        const int64_t outBefore = w.energyOut();
         w.moved.assign(w.orgs.size() + 1, 0);              // nobody moved: isolates upkeep from move cost
         w.metabolismPhase();
         check(s, w.orgs[0].alive && w.orgs[0].energy == before - Tune::UPKEEP[T_HEAD], "a worm pays its upkeep out of its pool");
-        check(s, w.energyOut - outBefore == Tune::UPKEEP[T_HEAD], "the upkeep is counted as destroyed energy");
-        check(s, w.totalEnergy() == w.energyIn - w.energyOut, "the ledger balances after paying upkeep");
+        check(s, w.energyOut() - outBefore == Tune::UPKEEP[T_HEAD], "the upkeep is counted as destroyed energy");
+        check(s, w.totalEnergy() == w.energyIn() - w.energyOut(), "the ledger balances after paying upkeep");
     }
 
     /** Upkeep is the sum of Tune::UPKEEP over the body's segment types. */
@@ -442,13 +440,13 @@ namespace th {
         if (Tune::UPKEEP[T_HEAD] <= 0) { check(s, false, "test needs a positive head upkeep"); return; }
         World w = makeEater(10, 0, 0);
         setEnergy(w, w.orgs[0], Tune::UPKEEP[T_HEAD]);   // exactly one tick of upkeep left
-        const int64_t outBefore = w.energyOut;
+        const int64_t outBefore = w.energyOut();
         w.metabolismPhase();
         check(s, !w.orgs[0].alive && w.orgs[0].body.empty(), "a worm with no energy left starves");
         check(s, w.starvations == 1 && w.deaths == 1, "the death is counted as a starvation");
         check(s, w.grid.food[55] == 0 && w.grid.type[55] == T_EMPTY, "a starved worm leaves no food and frees its tile");
-        check(s, w.energyOut - outBefore == Tune::UPKEEP[T_HEAD], "it paid what it had before dying");
-        check(s, w.totalEnergy() == w.energyIn - w.energyOut, "the ledger balances after a starvation");
+        check(s, w.energyOut() - outBefore == Tune::UPKEEP[T_HEAD], "it paid what it had before dying");
+        check(s, w.totalEnergy() == w.energyIn() - w.energyOut(), "the ledger balances after a starvation");
         check(s, w.validate().empty(), "the world is valid after a starvation", w.validate());
     }
 
@@ -519,12 +517,12 @@ namespace th {
         w.moved.assign(w.orgs.size() + 1, 0);
         w.moved[2] = 1;                                           // only the second worm moved
         const int still0 = w.orgs[0].energy, mover1 = w.orgs[1].energy;
-        const int64_t outBefore = w.energyOut;
+        const int64_t outBefore = w.energyOut();
         w.metabolismPhase();
         check(s, w.orgs[0].energy == still0 - Tune::UPKEEP[T_HEAD], "a worm that did not move pays upkeep only");
         check(s, w.orgs[1].energy == mover1 - Tune::UPKEEP[T_HEAD] - w.moveCost(w.orgs[1]), "a worm that moved also pays its move cost");
-        check(s, w.energyOut - outBefore == 2 * Tune::UPKEEP[T_HEAD] + w.moveCost(w.orgs[1]), "both payments are counted as destroyed energy");
-        check(s, w.totalEnergy() == w.energyIn - w.energyOut, "the ledger balances after paying for movement");
+        check(s, w.energyOut() - outBefore == 2 * Tune::UPKEEP[T_HEAD] + w.moveCost(w.orgs[1]), "both payments are counted as destroyed energy");
+        check(s, w.totalEnergy() == w.energyIn() - w.energyOut(), "the ledger balances after paying for movement");
     }
 
     /** Moving with too little energy kills the worm; it pays only what it has. */
@@ -534,11 +532,11 @@ namespace th {
         check(s, Tune::UPKEEP[T_HEAD] + w.moveCost(w.orgs[0]) > 1, "setup: upkeep plus move cost exceeds 1 energy");
         w.moved.assign(w.orgs.size() + 1, 0);
         w.moved[1] = 1;
-        const int64_t outBefore = w.energyOut;
+        const int64_t outBefore = w.energyOut();
         w.metabolismPhase();
         check(s, !w.orgs[0].alive && w.starvations == 1, "a worm that cannot afford to move starves");
-        check(s, w.energyOut - outBefore == 1, "it paid only the 1 energy it had");
-        check(s, w.totalEnergy() == w.energyIn - w.energyOut, "the ledger balances");
+        check(s, w.energyOut() - outBefore == 1, "it paid only the 1 energy it had");
+        check(s, w.totalEnergy() == w.energyIn() - w.energyOut(), "the ledger balances");
     }
 
     /** step() records who moved: a free worm is flagged, a frozen worm is not. */
@@ -605,7 +603,7 @@ namespace th {
             const std::string tag = " (agility " + std::to_string(a) + ", " + std::to_string(milli) + " milli per tick)";
             check(s, exact, "each tick pays upkeep plus every whole unit of agility owed" + tag);
             check(s, fraction, "the carry never reaches a whole unit" + tag);
-            check(s, w.totalEnergy() == w.energyIn - w.energyOut, "the ledger balances under agility upkeep" + tag);
+            check(s, w.totalEnergy() == w.energyIn() - w.energyOut(), "the ledger balances under agility upkeep" + tag);
         }
     }
 
@@ -617,7 +615,7 @@ namespace th {
         w.metabolismPhase();
         check(s, !w.orgs[0].alive && w.starvations == 1, "a worm that cannot afford its agility starves");
         check(s, w.orgs[0].agilityCarry == 0, "a dead worm's agility carry is cleared");
-        check(s, w.totalEnergy() == w.energyIn - w.energyOut && w.validate().empty(), "the ledger balances and the world is valid", w.validate());
+        check(s, w.totalEnergy() == w.energyIn() - w.energyOut() && w.validate().empty(), "the ledger balances and the world is valid", w.validate());
     }
 
     /** energyFillById: one byte of fullness per organism id, 0 for dead worms and for id 0. */
@@ -679,6 +677,39 @@ namespace th {
         check(s, w.moved.size() == 2 && w.moved[1] == 0, "a worm that stays is not charged a move cost");
     }
 
+    /** Metabolism books upkeep, agility and movement separately; together they are exactly what was paid. */
+    static void testMetabolismFlowsSplit(Stats& s) {
+        World w = makeEater(10, 0, 0);                     // single head, full, no food
+        Organism& o = w.orgs[0];
+        o.genome.agility = 1.0f;                           // AGILITY_UPKEEP_MILLI per tick
+        o.agilityCarry = 1000 - Tune::AGILITY_UPKEEP_MILLI;   // carry + one tick's cost = exactly one whole unit
+        w.moved.assign(2, 0);
+        w.moved[1] = 1;                                    // it moved this tick
+        const EnergyFlows before = w.flows;
+        const int energyBefore = o.energy;
+        const int upkeep = w.upkeepCost(o), move = w.moveCost(o);
+        w.metabolismPhase();
+        check(s, w.flows.outUpkeep - before.outUpkeep == upkeep, "upkeep is booked as upkeep");
+        check(s, w.flows.outAgility - before.outAgility == 1, "a whole agility unit is booked as agility");
+        check(s, w.flows.outMove - before.outMove == move, "the move cost is booked as movement");
+        check(s, energyBefore - o.energy == upkeep + 1 + move, "and the three together are exactly what was paid");
+    }
+
+    /** A worm that cannot pay everything pays upkeep first; movement takes the shortfall. */
+    static void testShortfallFallsOnMovement(Stats& s) {
+        World w = makeEater(10, 0, 0);
+        Organism& o = w.orgs[0];
+        o.genome.agility = 0.0f;
+        setEnergy(w, o, w.upkeepCost(o));                  // exactly enough for upkeep, nothing for moving
+        w.moved.assign(2, 0);
+        w.moved[1] = 1;
+        const EnergyFlows before = w.flows;
+        w.metabolismPhase();
+        check(s, w.flows.outUpkeep - before.outUpkeep == Tune::UPKEEP[T_HEAD] && w.flows.outMove == before.outMove,
+            "with too little energy, upkeep is paid and movement gets nothing");
+        check(s, !o.alive && w.validate().empty(), "the worm starves and the ledger still balances", w.validate());
+    }
+
     void runEnergyTests(Stats& s) {
         std::printf("[energy]\n");
         testNewbornEndowment(s);
@@ -714,6 +745,8 @@ namespace th {
         testAgilityCarryHoldsOnlyAFraction(s);
         testAgilityCanStarveAWorm(s);
         testEnergyFillById(s);
+        testMetabolismFlowsSplit(s);
+        testShortfallFallsOnMovement(s);
     }
 
 } // namespace th

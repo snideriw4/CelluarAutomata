@@ -132,14 +132,14 @@ namespace th {
         check(s, w.orgs.size() == 3, "spawnRandom fills a 3-tile grid with exactly 3 worms and stops",
               std::to_string(w.orgs.size()) + " worms");
         check(s, w.validate().empty(), "the crowded world is valid (no shared tiles)", w.validate());
-        check(s, w.energyIn == 3 * Tune::NEWBORN_ENERGY, "each newborn's endowment is counted exactly once");
+        check(s, w.energyIn() == 3 * Tune::NEWBORN_ENERGY, "each newborn's endowment is counted exactly once");
     }
 
     /** clear() returns the world to its constructed state: no worms, no food, every counter at zero. */
     static void testClearResetsEverything(Stats& s) {
         World w = makeBase();
         for (int t = 0; t < 200; ++t) w.step();
-        check(s, w.energyEaten > 0 && w.segmentsGrown > 0 && w.energyOut > 0 && w.tick > 0,
+        check(s, w.energyEaten > 0 && w.segmentsGrown > 0 && w.energyOut() > 0 && w.tick > 0,
               "setup: the world has eaten, grown and spent energy");
         w.clear();
         bool gridEmpty = true;
@@ -147,7 +147,7 @@ namespace th {
             gridEmpty = gridEmpty && w.grid.type[i] == T_EMPTY && w.grid.orgId[i] == 0 && w.grid.hp[i] == 0 && w.grid.food[i] == 0;
         check(s, w.orgs.empty() && gridEmpty, "clear removes every worm, segment and unit of food");
         check(s, w.tick == 0 && w.contests == 0 && w.deaths == 0 && w.starvations == 0, "clear resets tick, contests, deaths and starvations");
-        check(s, w.energyIn == 0 && w.energyOut == 0 && w.foodAccum == 0, "clear resets the energy ledger and the food carry-over");
+        check(s, w.energyIn() == 0 && w.energyOut() == 0 && w.foodAccum == 0, "clear resets the energy ledger and the food carry-over");
         check(s, w.energyEaten == 0 && w.segmentsGrown == 0, "clear resets the eating and growth statistics");
         check(s, w.validate().empty(), "a cleared world is valid", w.validate());
     }
@@ -206,7 +206,7 @@ namespace th {
         check(s, !w.orgs[0].alive, "the winner dies when its head reaches 0 hp");
         check(s, w.deaths == 1 && w.starvations == 0, "it is counted as a death, not a starvation");
         check(s, w.foodEnergy() >= held, "its energy is returned to the ground (diffusion may already have spread it)");
-        check(s, w.totalEnergy() == w.energyIn - w.energyOut && w.validate().empty(), "the ledger balances and the world is valid", w.validate());
+        check(s, w.totalEnergy() == w.energyIn() - w.energyOut() && w.validate().empty(), "the ledger balances and the world is valid", w.validate());
     }
 
     /** Spawned worms (any source) are generation 0 with no parent, born, and last laid, on the current tick. */

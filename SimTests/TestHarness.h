@@ -68,8 +68,8 @@ namespace th {
         h = fnv1a(h, uint64_t(w.aliveCount()));
         for (uint16_t f : w.grid.food) h = fnv1a(h, f);                 // the food layer
         for (const Organism& o : w.orgs) h = fnv1a(h, uint64_t(int64_t(o.energy)));   // every worm's pool
-        h = fnv1a(h, uint64_t(w.energyIn));
-        h = fnv1a(h, uint64_t(w.energyOut));
+        h = fnv1a(h, uint64_t(w.energyIn()));
+        h = fnv1a(h, uint64_t(w.energyOut()));
         h = fnv1a(h, uint64_t(w.foodAccum));
         return h;
     }
@@ -97,16 +97,16 @@ namespace th {
         return w;
     }
 
-    /** @brief Set a tile's food by hand, keeping the energy ledger exact (I15). */
+    /** @brief Set a tile's food by hand, keeping the energy ledger exact (I15): booked as external. */
     inline void setFood(World& w, size_t tile, int amount) {
         const int before = w.grid.food[tile];
-        if (amount >= before) w.energyIn += amount - before; else w.energyOut += before - amount;
+        if (amount >= before) w.flows.inExternal += amount - before; else w.flows.outExternal += before - amount;
         w.grid.food[tile] = uint16_t(amount);
     }
 
-    /** @brief Set a worm's energy by hand, keeping the energy ledger exact (I15). */
+    /** @brief Set a worm's energy by hand, keeping the energy ledger exact (I15): booked as external. */
     inline void setEnergy(World& w, Organism& o, int amount) {
-        if (amount >= o.energy) w.energyIn += amount - o.energy; else w.energyOut += o.energy - amount;
+        if (amount >= o.energy) w.flows.inExternal += amount - o.energy; else w.flows.outExternal += o.energy - amount;
         o.energy = amount;
     }
 
