@@ -58,7 +58,7 @@ struct HexLayout {
     }
 };
 
-enum ViewMode { VIEW_TYPE = 0, VIEW_ORGANISM, VIEW_HEALTH, VIEW_ENERGY, VIEW_LINEAGE, VIEW_FERTILITY, VIEW_COUNT };
+enum ViewMode { VIEW_TYPE = 0, VIEW_ENERGY, VIEW_LINEAGE, VIEW_FERTILITY, VIEW_COUNT }; // VIEW_ORGANISM, VIEW_HEALTH,
 
 /**
  * @brief Per-organism data some views need, indexed by organism id (I1; index 0 = no organism).

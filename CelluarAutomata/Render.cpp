@@ -54,7 +54,7 @@ Color cellColor(const HexGrid& g, int i, int view, const ViewData& data) {
         return foodColor(int(g.food[size_t(i)]));
     }
     switch (view) {
-    case VIEW_ORGANISM: {
+/*  case VIEW_ORGANISM: {
         float hue = std::fmod(float(g.orgId[i]) * 137.5f, 360.0f);
         return ColorFromHSV(hue, t == T_HEAD ? 0.25f : 0.65f, 0.95f);
     }
@@ -62,6 +62,7 @@ Color cellColor(const HexGrid& g, int i, int view, const ViewData& data) {
         float frac = std::clamp(float(g.hp[i]) / float(Tune::SEGMENT_HP), 0.0f, 1.0f);
         return ColorFromHSV(120.0f * frac, 0.85f, 0.9f);      // red (hurt) -> green (healthy)
     }
+*/
     case VIEW_ENERGY: {
         const uint32_t id = g.orgId[i];
         const float frac = (id < data.energyFill.size()) ? float(data.energyFill[id]) / 255.0f : 0.0f;

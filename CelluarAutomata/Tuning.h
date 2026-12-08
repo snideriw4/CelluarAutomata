@@ -119,8 +119,8 @@ namespace Tune {
     // The *_LIMIT values are hard bounds for evolution. The random-genome ranges above only shape the
     // starting population, so lineages can evolve beyond them, up to these limits.
     // PLACEHOLDER values, untuned.
-    inline constexpr float MUTATION_RATE = 0.05f;
-    inline constexpr float MUTATION_STEP = 0.10f;
+    inline constexpr float MUTATION_RATE = 0.10f;
+    inline constexpr float MUTATION_STEP = 0.05f;
     inline constexpr int   LENGTH_LIMIT = 40;                       // targetLength 1..LENGTH_LIMIT
     inline constexpr int   GROW_INTERVAL_LIMIT = 50;                // growInterval 1..GROW_INTERVAL_LIMIT
     inline constexpr float AGILITY_LIMIT = 10.0f;                   // agility 0..AGILITY_LIMIT
