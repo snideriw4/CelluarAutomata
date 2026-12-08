@@ -35,7 +35,9 @@ inline constexpr int DIRS[2][6][2] = {
  * Edges are hard walls (no wrapping).
  *
  * Arrays: type (CellType), orgId (see I1), hp (render mirror only, see I6), and
- *         food (energy lying on each tile, 0..Tune::FOOD_MAX). 
+ *         food (energy lying on each tile, 0..Tune::FOOD_MAX), and fertility (each
+ *         tile's share of food production, normalized so the average tile is
+ *         FERTILITY_MEAN; see World I17). 
  *         Food belongs to the TILE: it is independent of what stands on the tile, 
  *         and a tile with food is still T_EMPTY for movement purposes.
  *
@@ -49,10 +51,16 @@ struct HexGrid {
     std::vector<uint32_t> orgId;   // 0 = none, else index+1 into World::orgs
     std::vector<uint8_t>  hp;      // mirror of segment hp, for rendering
     std::vector<uint16_t> food;    // energy on each tile (0..Tune::FOOD_MAX); NOT cleared by clearCell
+    std::vector<uint32_t> fertility;  // share of food production; average tile == FERTILITY_MEAN (I17); kept by clear()
+
+    /** Fertility of an average tile. A tile at 2 * FERTILITY_MEAN gets twice the average production. */
+    static constexpr uint32_t FERTILITY_MEAN = 1000;
 
     HexGrid(int w_, int h_)
         : w(w_), h(h_), type(size_t(w_)* h_, T_EMPTY),
-        orgId(size_t(w_)* h_, 0), hp(size_t(w_)* h_, 0), food(size_t(w_)* h_, 0) {}
+        orgId(size_t(w_)* h_, 0), hp(size_t(w_)* h_, 0), food(size_t(w_)* h_, 0),
+        fertility(size_t(w_)* h_, FERTILITY_MEAN) {
+    }
 
     /**
      * @brief Convert (column,row) to the flat array index.
@@ -93,7 +101,7 @@ struct HexGrid {
     void clearCell(int i) { type[i] = T_EMPTY; orgId[i] = 0; hp[i] = 0; }
 
     /**
-     * @brief Reset every cell to empty and remove all food.
+     * @brief Reset every cell to empty and remove all food. Fertility (the landscape) is kept.
      * @note Grid only. World::clear() pairs this with orgs.clear(); calling it
      *       alone would leave organisms pointing at empty cells (breaks I3/I6).
      */
@@ -103,4 +111,4 @@ struct HexGrid {
         std::fill(hp.begin(), hp.end(), uint8_t(0));
         std::fill(food.begin(), food.end(), uint16_t(0));
     }
-};
+};

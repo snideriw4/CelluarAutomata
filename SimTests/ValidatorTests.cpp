@@ -164,6 +164,7 @@ namespace th {
             { "agility carry negative",            "agilityCarry",             [&](World& w) { w.orgs[K].agilityCarry = -1; } },
             { "agility carry holds a whole unit",  "agilityCarry",             [&](World& w) { w.orgs[K].agilityCarry = 1000; } },
             { "dead worm keeps an agility carry",  "still has agilityCarry",   [&](World& w) { w.kill(w.orgs[K]); w.orgs[K].agilityCarry = 7; } },
+            { "fertility not normalized",           "fertility sums",           [&](World& w) { w.grid.fertility[0] += 1; } },
         };
 
         for (const Case& c : cases) {

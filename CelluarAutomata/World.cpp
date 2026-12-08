@@ -8,6 +8,8 @@
 
 #include <algorithm>   // std::sort, std::max, std::clamp
 #include "Tuning.h"    // Tune::SEGMENT_HP, SIZE_BONUS, JITTER, ATTACK, DEFENSE
+#include <numeric>     // std::iota (fertility normalization)
+#include <cstdint>     // UINT32_MAX
 
 void World::clear() { 
     grid.clear(); orgs.clear(); tick = 0; 
@@ -262,6 +264,59 @@ void World::seedFood(int percentOfMax) {
     }
 }
 
+// ------------------------ Fertility --------------------------
+
+bool World::setFertility(const std::vector<uint32_t>& raw) {
+    const size_t cells = grid.fertility.size();
+    if (raw.size() != cells) return false;
+    const uint64_t target = uint64_t(cells) * HexGrid::FERTILITY_MEAN;
+    if (target > UINT32_MAX) return false;       // one 32-bit draw must reach every tile (I17)
+
+    uint64_t sum = 0;
+    for (uint32_t r : raw) sum += r;
+    if (sum == 0) {                              // nothing to scale: fall back to uniform
+        std::fill(grid.fertility.begin(), grid.fertility.end(), HexGrid::FERTILITY_MEAN);
+        return true;
+    }
+
+    std::vector<uint64_t> remainder(cells);
+    uint64_t given = 0;
+    for (size_t i = 0; i < cells; ++i) {
+        const uint64_t scaled = uint64_t(raw[i]) * target;     // < 2^32 * 2^32: fits in 64 bits
+        grid.fertility[i] = uint32_t(scaled / sum);
+        remainder[i] = scaled % sum;
+        given += grid.fertility[i];
+    }
+    // Largest remainder: target - given (< cells) leftover units go one each to the tiles that lost
+    // the most to rounding. A tile with raw 0 has remainder 0 and never gets one.
+    std::vector<size_t> order(cells);
+    std::iota(order.begin(), order.end(), size_t(0));
+    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+        return remainder[a] != remainder[b] ? remainder[a] > remainder[b] : a < b;
+        });
+    for (uint64_t k = 0; k < target - given; ++k) ++grid.fertility[order[size_t(k)]];
+    return true;
+}
+
+bool World::buildFertilityPrefix() {
+    const size_t cells = grid.fertility.size();
+    fertilityPrefix.resize(cells);
+    uint64_t run = 0;
+    bool uniform = true;
+    for (size_t i = 0; i < cells; ++i) {
+        run += grid.fertility[i];
+        fertilityPrefix[i] = run;
+        uniform = uniform && grid.fertility[i] == grid.fertility[0];
+    }
+    return uniform;
+}
+
+size_t World::pickFertileTile() {
+    const uint64_t r = uint64_t(rng()) % fertilityPrefix.back();    // one draw; total <= 2^32 (I17)
+    // The first tile whose running total exceeds r. A barren tile adds nothing, so it is never first.
+    return size_t(std::upper_bound(fertilityPrefix.begin(), fertilityPrefix.end(), r) - fertilityPrefix.begin());
+}
+
 // ------------------------ Step Pipeline --------------------------
 // DECIDE -> RESOLVE -> APPLY -> EAT -> METABOLISM -> LAY -> ENVIRONMENT 
 
@@ -387,8 +442,10 @@ void World::environmentPhase() {
     foodAccum += int64_t(Tune::FOOD_RATE) * cells;
     const int64_t drops = foodAccum / dropUnit;
     foodAccum -= drops * dropUnit;
+    const bool uniform = (drops > 0) ? buildFertilityPrefix() : true;
     for (int64_t d = 0; d < drops; ++d) {
-        const size_t tile = size_t(rng() % uint32_t(cells));
+        const size_t tile = uniform ? size_t(rng() % uint32_t(cells))   // the original pick: old seeds replay
+            : pickFertileTile();                // weighted by fertility (I17)
         const int room = std::max(0, Tune::FOOD_MAX - int(grid.food[tile]));
         const int added = std::min(Tune::FOOD_DROP, room);
         grid.food[tile] = uint16_t(grid.food[tile] + added);
@@ -476,7 +533,7 @@ std::string World::validate() const {
     // ---- A. grid arrays ----
     if (cells <= 0 || grid.type.size() != size_t(cells) ||
         grid.orgId.size() != size_t(cells) || grid.hp.size() != size_t(cells) ||
-        grid.food.size() != size_t(cells))
+        grid.food.size() != size_t(cells) || grid.fertility.size() != size_t(cells))
         return "grid arrays do not all have exactly w*h elements";
 
     // ---- B. organisms (also records which organism owns each cell) ----
@@ -646,6 +703,16 @@ std::string World::validate() const {
     if (foodAccum < 0 || foodAccum >= dropUnit)
         return "food accumulator " + std::to_string(foodAccum) + " is outside 0.." +
         std::to_string(dropUnit - 1) + " (I14)";
+
+    // ---- G. fertility is normalized (I17) ----
+    uint64_t fertilitySum = 0;
+    for (uint32_t f : grid.fertility) fertilitySum += f;
+    const uint64_t fertilityTarget = uint64_t(cells) * HexGrid::FERTILITY_MEAN;
+    if (fertilityTarget > UINT32_MAX)
+        return "world too large: w*h * FERTILITY_MEAN does not fit in 32 bits (I17)";
+    if (fertilitySum != fertilityTarget)
+        return "fertility sums to " + std::to_string(fertilitySum) + " but must be exactly " +
+        std::to_string(fertilityTarget) + " (I17)";
 
     return std::string();
 }

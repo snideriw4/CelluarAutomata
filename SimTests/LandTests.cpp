@@ -10,6 +10,7 @@
 #include "TestHarness.h"
 #include "Tuning.h"
 #include <algorithm>
+#include <vector>
 
 namespace th {
 
@@ -128,6 +129,118 @@ namespace th {
         }
     }
 
+// ---------------------------- Fertility (L2a) ----------------------------
+
+    /** @brief Sum of all fertility values. */
+    static uint64_t fertilitySum(const World& w) {
+        uint64_t sum = 0;
+        for (uint32_t f : w.grid.fertility) sum += f;
+        return sum;
+    }
+
+    /** A new world is uniform: every tile is the mean, and production uses the old pick. */
+    static void testDefaultFertilityIsUniform(Stats& s) {
+        World w(9, 9);
+        bool mean = true;
+        for (uint32_t f : w.grid.fertility) mean = mean && f == HexGrid::FERTILITY_MEAN;
+        check(s, mean && w.validate().empty(), "a new world has every tile at FERTILITY_MEAN and is valid", w.validate());
+        check(s, w.buildFertilityPrefix(), "a uniform map is recognized as uniform");
+    }
+
+    /** Normalization hits the target exactly, stays within one unit of the exact share, and keeps 0 as 0. */
+    static void testNormalizationIsExact(Stats& s) {
+        World w(9, 9);
+        std::vector<uint32_t> raw(81);
+        for (size_t i = 0; i < raw.size(); ++i) raw[i] = uint32_t((i * 7) % 13);   // includes zeros
+        check(s, w.setFertility(raw), "setFertility accepts a correctly sized map");
+        const uint64_t target = 81ull * HexGrid::FERTILITY_MEAN;
+        uint64_t rawSum = 0;
+        for (uint32_t r : raw) rawSum += r;
+        bool close = true, barren = true;
+        for (size_t i = 0; i < raw.size(); ++i) {
+            const uint64_t exactTimesSum = uint64_t(raw[i]) * target;        // exact share * rawSum
+            const uint64_t got = uint64_t(w.grid.fertility[i]) * rawSum;
+            close = close && (got + rawSum > exactTimesSum) && (got < exactTimesSum + rawSum);   // |got - exact| < 1
+            if (raw[i] == 0) barren = barren && w.grid.fertility[i] == 0;
+        }
+        check(s, fertilitySum(w) == target && w.validate().empty(), "the map sums to exactly w*h * FERTILITY_MEAN (I17)", w.validate());
+        check(s, close, "every tile is within one unit of its exact share");
+        check(s, barren, "a raw weight of 0 stays exactly 0 (barren)");
+    }
+
+    /** Scaling every raw weight by the same factor changes nothing: only ratios matter. */
+    static void testScalingChangesNothing(Stats& s) {
+        World a(9, 9), b(9, 9);
+        std::vector<uint32_t> raw(81), triple(81);
+        for (size_t i = 0; i < raw.size(); ++i) { raw[i] = uint32_t(1 + (i * 5) % 11); triple[i] = 3 * raw[i]; }
+        a.setFertility(raw);
+        b.setFertility(triple);
+        check(s, a.grid.fertility == b.grid.fertility, "multiplying the whole map by 3 gives the identical normalized map");
+    }
+
+    /** Raising one region lowers every other tile, because the total is fixed. */
+    static void testRaisingOneRegionLowersTheRest(Stats& s) {
+        World w(9, 9);
+        std::vector<uint32_t> raw(81, 100);
+        for (int c = 0; c < 9; ++c) raw[size_t(c)] = 300;            // row 0 is three times as fertile
+        w.setFertility(raw);
+        bool rowHigh = true, restLow = true;
+        for (int i = 0; i < 81; ++i) {
+            if (i < 9) rowHigh = rowHigh && w.grid.fertility[size_t(i)] > HexGrid::FERTILITY_MEAN;
+            else       restLow = restLow && w.grid.fertility[size_t(i)] < HexGrid::FERTILITY_MEAN;
+        }
+        check(s, rowHigh && restLow, "the raised row is above the mean and every other tile is below it");
+        check(s, fertilitySum(w) == 81ull * HexGrid::FERTILITY_MEAN, "and the total production share is unchanged");
+    }
+
+    /** An all-zero map falls back to uniform; a wrongly sized map is rejected and changes nothing. */
+    static void testDegenerateMaps(Stats& s) {
+        World w(9, 9);
+        std::vector<uint32_t> raw(81, 1);
+        raw[0] = 50;
+        w.setFertility(raw);
+        const std::vector<uint32_t> before = w.grid.fertility;
+        check(s, !w.setFertility(std::vector<uint32_t>(80, 1)) && w.grid.fertility == before,
+              "a map of the wrong size is rejected and nothing changes");
+        check(s, w.setFertility(std::vector<uint32_t>(81, 0)) && w.buildFertilityPrefix() &&
+                 w.grid.fertility[0] == HexGrid::FERTILITY_MEAN,
+              "an all-zero map falls back to uniform");
+    }
+
+    /** Drops follow fertility: barren tiles are never picked, others in proportion to their share. */
+    static void testDropsFollowFertility(Stats& s) {
+        World w(10, 10);
+        std::vector<uint32_t> raw(100, 0);
+        raw[0] = 1; raw[1] = 2; raw[2] = 1;      // shares 25%, 50%, 25%; everything else barren
+        w.setFertility(raw);
+        check(s, !w.buildFertilityPrefix(), "a non-uniform map is not treated as uniform");
+        const int picks = 20000;
+        int count[3] = { 0, 0, 0 };
+        int elsewhere = 0;
+        for (int k = 0; k < picks; ++k) {
+            const size_t t = w.pickFertileTile();
+            if (t < 3) ++count[t]; else ++elsewhere;
+        }
+        check(s, elsewhere == 0, "a barren tile is never picked");
+        const double f0 = double(count[0]) / picks, f1 = double(count[1]) / picks, f2 = double(count[2]) / picks;
+        check(s, f0 > 0.23 && f0 < 0.27 && f1 > 0.48 && f1 < 0.52 && f2 > 0.23 && f2 < 0.27,
+              "tiles are picked in proportion to their fertility (25/50/25)",
+              "measured " + std::to_string(f0) + " / " + std::to_string(f1) + " / " + std::to_string(f2));
+    }
+
+    /** clear() removes worms and food but keeps the landscape. */
+    static void testClearKeepsTheLandscape(Stats& s) {
+        World w(9, 9);
+        std::vector<uint32_t> raw(81, 1);
+        raw[40] = 20;
+        w.setFertility(raw);
+        const std::vector<uint32_t> before = w.grid.fertility;
+        w.seedFood(50);
+        w.spawn(10, Genome());
+        w.clear();
+        check(s, w.grid.fertility == before && w.validate().empty(), "clear() keeps the fertility map", w.validate());
+    }
+
     void runLandTests(Stats& s) {
         std::printf("[land]\n");
         testPeakSpreadsEvenly(s);
@@ -137,6 +250,13 @@ namespace th {
         testEdgesAreInsulated(s);
         testFoodFlowsUnderWorms(s);
         testDiffusionInterval(s);
+        testDefaultFertilityIsUniform(s);
+        testNormalizationIsExact(s);
+        testScalingChangesNothing(s);
+        testRaisingOneRegionLowersTheRest(s);
+        testDegenerateMaps(s);
+        testDropsFollowFertility(s);
+        testClearKeepsTheLandscape(s);
     }
 
 } // namespace th

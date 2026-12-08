@@ -54,19 +54,19 @@ namespace Tune {
     inline constexpr float MOVE_WEIGHT_BONUS = 3.0f;   // one move choice - forward, sideways, or stay - gets this bonus
 
     // ---- energy storage ----
-    inline constexpr int FOOD_MAX       = 80;   // most food one tile can hold (also the full-scale for the food color)
+    inline constexpr int FOOD_MAX       = 100;   // most food one tile can hold (also the full-scale for the food color)
     inline constexpr int NEWBORN_ENERGY = 20;    // energy a freshly spawned worm starts with (counted in energyIn)
     // Energy capacity contributed by each segment, indexed by CellType.
     //                                EMPTY HEAD MOVER STOR DEF OFF TAIL
-    inline constexpr int CAPACITY[] = {   0,  20,   0,  50,  0,  0,  10 };
+    inline constexpr int CAPACITY[] = {   0,  20,   5,  50,  5,  5,  0 };
 
     // ---- food production (World::environmentPhase, World::seedFood) ----
     // FOOD_RATE is in milli-energy per tile per tick: 30 means 0.03 energy per tile per tick.
     // Every tick the world adds FOOD_RATE * (number of tiles) to an accumulator and turns each
     // whole FOOD_DROP * 1000 of it into one drop of FOOD_DROP energy on a random tile.
-    inline constexpr int FOOD_RATE         = 45;
+    inline constexpr int FOOD_RATE         = 40;
     inline constexpr int FOOD_DROP         = 6;
-    inline constexpr int FOOD_SEED_PERCENT = 15;   // startup seedFood: each tile gets a random 0..FOOD_SEED_PERCENT % of FOOD_MAX
+    inline constexpr int FOOD_SEED_PERCENT = 10;   // startup seedFood: each tile gets a random 0..FOOD_SEED_PERCENT % of FOOD_MAX
 
     // ---- food diffusion (World::diffuseFood): the heat equation du/dt = D * Laplacian(u) ----
     // Between every pair of neighboring tiles, floor(difference * NUM / DEN) food flows from the
@@ -86,13 +86,13 @@ namespace Tune {
     // its genome's growThreshold percent of its capacity.
     // Uniform placeholder (same as the old flat cost): differentiate during calibration.
     //                                EMPTY HEAD MOVER STOR DEF OFF TAIL
-    inline constexpr int GROW_COST[] = { 0,  10,   10,  10, 10, 10,  10 };
+    inline constexpr int GROW_COST[] = { 0,  0,   10,  20,  10,  15,  10 };
 
     // ---- metabolism (World::metabolismPhase) ----
     // Every tick each living worm pays the sum of UPKEEP over its segments; the energy is
     // destroyed (energyOut). A worm whose energy reaches 0 starves in that same tick.
     //                                EMPTY HEAD MOVER STOR DEF OFF TAIL
-    inline constexpr int UPKEEP[]   = {   0,   1,   2,   0,  0,  1,   0 };
+    inline constexpr int UPKEEP[]   = {   0,  1,   2,   0,  2,  1,   0 };
 
     // ---- movement (World::moveCost, paid in World::metabolismPhase) ----
     // A worm that moves this tick also pays
@@ -101,8 +101,8 @@ namespace Tune {
     // The energy is destroyed (energyOut). A worm that does not move pays no move cost.
     inline constexpr int MOVE_COST_BASE     = 1;
     inline constexpr int MOVE_DRAG_SEGMENTS = 2;   // every this-many segments add 1 to the cost
-    inline constexpr int MOVER_REDUCTION    = 1;   // each mover segment removes this much
-    inline constexpr int MOVE_COST_MIN      = 0;
+    inline constexpr int MOVER_REDUCTION    = 3;   // each mover segment removes this much
+    inline constexpr int MOVE_COST_MIN      = 1;
 
     // ---- agility upkeep (World::agilityCostMilli, paid in World::metabolismPhase) ----
     // Every tick, moving or not, a living worm pays AGILITY_UPKEEP_MILLI milli-energy per unit of
@@ -132,7 +132,7 @@ namespace Tune {
     // ---- laying (World::layPhase) ----
     // Laying an egg moves the egg's energy (the eggEnergy gene) from the parent to the child, and
     // destroys LAY_COST more from the parent (energyOut). A worm lays only if it keeps at least 1 energy.
-    inline constexpr int LAY_COST = 6;                       // PLACEHOLDER, untuned: flat cost per egg
+    inline constexpr int LAY_COST = 10;                       // PLACEHOLDER, untuned: flat cost per egg
 
     // ---- lineage color (display only: never read by the simulation's rules) ----
     // A founder's hue is the golden angle of its id; each egg's hue is its parent's plus a

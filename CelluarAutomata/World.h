@@ -67,8 +67,8 @@
   *                  identical across standard libraries, so a seed replays
   *                  identically only for the same compiler + library build.
   *  I12 Validation. World::validate() is the executable form of this list. It checks
-  *                  I1, I3-I6, I8 (no shared cells), I9 (facing), I10 and I13-I16,
-  *                  plus the deaths/starvations/births bookkeeping. Whenever you add 
+  *                  I1, I3-I6, I8 (no shared cells), I9 (facing), I10 and I13-I17,
+  *                  plus the deaths/starvations/births bookkeeping. Whenever you add
   *                  or change an invariant here, change validate() in the same commit.
   *  I13 Energy pool. A living worm has 1 <= energy <= energyCapacity() (the sum of
   *                  Tune::CAPACITY over its segments); a dead worm has energy == 0.
@@ -92,6 +92,12 @@
   *                  generation + 1. birthTick <= lastLaidTick <= tick and
   *                  birthTick <= lastGrowTick <= tick. lineageHue is in [0, 360) 
   *                  (display only; set once at birth from the parent's hue, see World::childHue).
+  *  I17 Fertility.  grid.fertility has w*h entries and sums to exactly
+  *                  w*h * HexGrid::FERTILITY_MEAN, so the average tile is FERTILITY_MEAN
+  *                  and fertility is a share of the fixed production, never a rate of
+  *                  its own. Raising some tiles therefore lowers the rest. The sum must
+  *                  fit in 32 bits (one random draw picks a tile). Only setFertility
+  *                  writes it.* 
   * =============================================================================
   */
 
@@ -139,6 +145,7 @@ struct World {
     std::vector<int> damage;
     std::vector<uint8_t> moved;   // per organism id: 1 if that worm moved in the current tick (set by step)
     std::vector<uint16_t> foodSnapshot;   // grid.food as it was when diffuseFood began (read-only during it)
+    std::vector<uint64_t> fertilityPrefix;   // running total of grid.fertility (built by buildFertilityPrefix)
 
     World(int w, int h) : grid(w, h) {}
 
@@ -372,6 +379,35 @@ struct World {
      */
     void seedFood(int percentOfMax);
 
+    /**
+     * @brief Install a fertility map from raw weights, normalized so it sums to exactly
+     *        w*h * HexGrid::FERTILITY_MEAN (I17).
+     * @param raw One non-negative weight per tile; only their ratios matter.
+     * @return false, changing nothing, if raw has the wrong size or w*h * FERTILITY_MEAN does
+     *         not fit in 32 bits. Otherwise true.
+     * Each tile gets floor(raw * target / sum); the leftover units (fewer than one per tile) go
+     * one each to the tiles with the largest rounding remainders, ties to the lower index.
+     * @post  I17 holds. A raw weight of 0 gives exactly 0 (barren). Multiplying every raw weight
+     *        by the same factor gives the identical result. All weights 0: uniform (every tile
+     *        FERTILITY_MEAN). Draws no random numbers; food and organisms are untouched.
+     * Called by: tests; later the fertility presets (L2b) and the driver (L2c).
+     */
+    bool setFertility(const std::vector<uint32_t>& raw);
+
+    /**
+     * @brief Fill fertilityPrefix with the running total of grid.fertility.
+     * @return true if every tile has the same fertility (the uniform map).
+     * O(w*h). Mutates: fertilityPrefix. Called by: environmentPhase, tests.
+     */
+    bool buildFertilityPrefix();
+
+    /**
+     * @brief Pick a tile with probability fertility / total, using one draw from rng.
+     * @pre   buildFertilityPrefix has run since fertility last changed, and the total is > 0 (I17).
+     * @return The flat tile index. A tile with fertility 0 is never picked. O(log(w*h)).
+     * Mutates: rng (one draw). Called by: environmentPhase, tests.
+     */
+    size_t pickFertileTile();
 
     // ---- phase 1: DECIDE (reads the grid, mutates nothing but the RNG) ----
     /**
@@ -444,7 +480,8 @@ struct World {
      * units, and pays min(that, energy). Agility units: agilityCarry + agilityCostMilli
      * milli-energy is split into whole units, all paid this tick, and a remainder below
      * 1000 that stays in agilityCarry, so nothing is ever deferred by more than a fraction.
-     * The payment is destroyed (added to energyOut), so the ledger stays exact. A worm* whose energy is then 0 is killed and counted in `starvations`; a starved worm
+     * The payment is destroyed (added to energyOut), so the ledger stays exact. A worm
+     * whose energy is then 0 is killed and counted in `starvations`; a starved worm
      * returns nothing to the tiles (it has nothing left).
      * Runs AFTER eatPhase on purpose: a worm that lands on food can eat before it pays.
      * Draws no random numbers.
@@ -476,14 +513,15 @@ struct World {
      * 1. Diffusion: on ticks where Tune::DIFFUSION_INTERVAL > 0 and tick % DIFFUSION_INTERVAL
      *    == 0, calls diffuseFood (conserves food, draws no random numbers).
      * 2. Production: every tick FOOD_RATE * (w*h) milli-energy is added to `foodAccum`; each
-     *    whole FOOD_DROP*1000 of it becomes one drop of FOOD_DROP energy on a uniformly random
-     *    tile, topped up only to Tune::FOOD_MAX. Only the energy that actually lands is
+     *    whole FOOD_DROP*1000 of it becomes one drop of FOOD_DROP energy on a tile picked in
+     *    proportion to its fertility (I17), topped up only to Tune::FOOD_MAX. When every tile
+     *    has the same fertility the pick is rng() % cells, exactly as before fertility existed,
+     *    so a uniform world replays old seeds. Only the energy that actually lands is
      *    counted in energyIn, so production slows down by itself as tiles fill, and the
      *    ledger stays exact. The tile is drawn from `rng` (see I11).
-     * Mutates: grid.food, foodSnapshot, foodAccum, energyIn, rng.
-     * Called by: step (last phase of a tick), tests. Calls: diffuseFood.
+     * Mutates: grid.food, foodSnapshot, fertilityPrefix, foodAccum, energyIn, rng.
+     * Called by: step (last phase of a tick), tests. Calls: diffuseFood, buildFertilityPrefix, pickFertileTile.
      * @note Food lands on any tile, occupied or not (I14: food belongs to the tile).
-     *       Uniform placement is a placeholder: the fertility map (L2) goes here.
      */
     void environmentPhase();
       
