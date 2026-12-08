@@ -257,13 +257,27 @@ struct World {
     int defensePower(const Organism& o) const;
 
     /**
+     * @brief Put `amount` food on the tiles nearest to `sources`, filling each up to Tune::FOOD_MAX.
+     *
+     * Breadth-first from the source tiles (in their given order), checking neighbors in direction
+     * order 0..5, so nearer rings fill first and the result is deterministic. The sources themselves
+     * receive nothing (the caller has already filled them). Tiles under worms take food like any
+     * other (I14).
+     * @return What could not be placed: 0 unless every reachable tile is full.
+     * Mutates: grid.food. Draws no random numbers. Allocates O(w*h) scratch only when called.
+     * Called by: returnEnergyToTiles, tests.
+     */
+    int spreadFood(const std::deque<int>& sources, int amount);
+
+    /**
      * @brief Hand a worm's remaining energy back to the tiles it occupies.
      * @param o The dying worm. Must still have its body (call BEFORE the body is cleared).
      * @post o.energy == 0. Energy is split evenly over the body's tiles, with any
      *       remainder going one unit at a time to the first segments (head first). A
-     *       tile only accepts up to Tune::FOOD_MAX; whatever does not fit is
-     *       dissipated and counted in energyOut, so the ledger stays exact.
-     * Mutates: grid.food, o.energy, energyOut.
+     *       tile only accepts up to Tune::FOOD_MAX; whatever does not fit overflows to
+     *       the nearest tiles with room (spreadFood). Only if every tile in the world is
+     *       full is the rest destroyed (flows.outSpill). Energy is otherwise conserved.
+     * Mutates: grid.food, o.energy, flows.outSpill (only when the world is full).
      * Called by: kill.
      * @note A worm that starved has 0 energy and returns nothing; one killed in a
      *       collision returns what it was holding.

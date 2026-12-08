@@ -103,25 +103,50 @@ int World::defensePower(const Organism& o) const {
     return sum;
 }
 
+int World::spreadFood(const std::deque<int>& sources, int amount) {
+    if (amount <= 0) return 0;
+    std::vector<uint8_t> seen(grid.food.size(), 0);
+    std::vector<int> queue;
+    queue.reserve(64);
+    for (int c : sources) {
+        if (!seen[size_t(c)]) { seen[size_t(c)] = 1; queue.push_back(c); }
+    }
+    for (size_t head = 0; head < queue.size() && amount > 0; ++head) {
+        for (int d = 0; d < 6 && amount > 0; ++d) {
+            const int nb = grid.neighbor(queue[head], d);
+            if (nb < 0 || seen[size_t(nb)]) continue;
+            seen[size_t(nb)] = 1;
+            queue.push_back(nb);
+            uint16_t& tile = grid.food[size_t(nb)];
+            const int put = std::min(amount, std::max(0, Tune::FOOD_MAX - int(tile)));
+            tile = uint16_t(tile + put);
+            amount -= put;
+        }
+    }
+    return amount;
+}
+
 void World::returnEnergyToTiles(Organism& o) {
+    const int pool = std::max(0, o.energy);
+    o.energy = 0;
+    if (pool == 0) return;
     const int n = int(o.body.size());
     if (n == 0) {                                // should not happen; keep the ledger exact anyway
-        flows.outSpill += std::max(0, o.energy);
-        o.energy = 0;
+        flows.outSpill += pool;
         return;
     }
-    const int pool = std::max(0, o.energy);
     const int share = pool / n;
     const int extra = pool % n;                  // the first `extra` segments get one more unit
+    int overflow = 0;
     for (int i = 0; i < n; ++i) {
         const int amount = share + (i < extra ? 1 : 0);
         uint16_t& tile = grid.food[size_t(o.body[size_t(i)])];
-        const int room = std::max(0, Tune::FOOD_MAX - int(tile));
-        const int put = std::min(amount, room);
+        const int put = std::min(amount, std::max(0, Tune::FOOD_MAX - int(tile)));
         tile = uint16_t(tile + put);
-        flows.outSpill += amount - put;               // what does not fit on the tile is dissipated
+        overflow += amount - put;
     }
-    o.energy = 0;
+    if (overflow > 0) overflow = spreadFood(o.body, overflow);   // nearest tiles with room
+    flows.outSpill += overflow;                  // nonzero only if every tile in the world is full
 }
 
 void World::kill(Organism& o) {

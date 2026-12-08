@@ -70,28 +70,61 @@ namespace th {
         check(s, w.totalEnergy() == w.energyIn() - w.energyOut(), "ledger exact after the death");
     }
 
+    /**
+     * @brief One single-cell worm (the given bite) on tile 55 of a 10x10 world, with `food` on
+     *        its tile and exactly `room` free energy room. The ledger stays exact.
+     * @note room must be 0 .. capacity-1 so the worm keeps at least 1 energy.
+     */
+    static World makeEater(int bite, int room, int food) {
+        World w(10, 10);
+        Genome g;
+        g.biteSize = uint16_t(bite);
+        w.spawn(55, g);
+        setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0]) - room);
+        setFood(w, 55, food);
+        return w;
+    }
+
     /** Tiles accept at most FOOD_MAX; the excess is dissipated and counted, never lost silently. */
-    static void testOverflowIsDissipatedAndCounted(Stats& s) {
-        World w = makeBase();
-        const size_t K = findWorm(w, 3);
-        check(s, K != w.orgs.size(), "setup: found a worm with >= 3 segments");
-        if (K == w.orgs.size()) return;
-
-        Organism& o = w.orgs[K];
-        const std::vector<int> cells(o.body.begin(), o.body.end());
-        for (int c : cells) {                              // fill the tiles; account for the energy we add
-            setFood(w, size_t(c), Tune::FOOD_MAX);
-        }
+    /** Energy that does not fit on a full tile overflows to the first neighbor (direction 0); nothing is destroyed. */
+    static void testOverflowGoesToTheNearestTile(Stats& s) {
+        World w = makeEater(10, 0, 0);                     // single head on tile 55, full, no food anywhere
+        Organism& o = w.orgs[0];
+        setFood(w, 55, Tune::FOOD_MAX);
         const int held = o.energy;
-        const int64_t outBefore = w.energyOut();
-
+        const int64_t totalBefore = w.totalEnergy(), outBefore = w.energyOut();
         w.kill(o);
+        const int first = w.grid.neighbor(55, 0);
+        check(s, w.grid.food[55] == Tune::FOOD_MAX && w.grid.food[size_t(first)] == held,
+            "the full tile stays full and the overflow lands on the first neighbor");
+        check(s, w.totalEnergy() == totalBefore && w.energyOut() == outBefore, "nothing is destroyed: total energy is unchanged");
+        check(s, w.validate().empty(), "the world is valid", w.validate());
+    }
 
-        bool allFull = true;
-        for (int c : cells) allFull = allFull && (w.grid.food[size_t(c)] == Tune::FOOD_MAX);
-        check(s, allFull, "full tiles stay at FOOD_MAX");
-        check(s, w.energyOut() - outBefore == held, "the worm's whole energy (" + std::to_string(held) + ") is counted as dissipated");
-        check(s, w.totalEnergy() == w.energyIn() - w.energyOut(), "ledger exact after an overflowing death");
+    /** When the whole first ring is full, the overflow moves on to the second ring. */
+    static void testOverflowSkipsFullRings(Stats& s) {
+        World w = makeEater(10, 0, 0);
+        Organism& o = w.orgs[0];
+        setFood(w, 55, Tune::FOOD_MAX);
+        for (int d = 0; d < 6; ++d) setFood(w, size_t(w.grid.neighbor(55, d)), Tune::FOOD_MAX);
+        const int held = o.energy;
+        w.kill(o);
+        // Breadth-first: the first ring-1 tile (direction 0) is expanded first, and its direction-0 neighbor is unvisited.
+        const int second = w.grid.neighbor(w.grid.neighbor(55, 0), 0);
+        check(s, w.grid.food[size_t(second)] == held, "with the first ring full, the overflow lands in the second ring");
+        check(s, w.flows.outSpill == 0 && w.validate().empty(), "and nothing is destroyed", w.validate());
+    }
+
+    /** Only when every tile in the world is full is energy destroyed, and it is booked as spill. */
+    static void testSpillOnlyWhenTheWorldIsFull(Stats& s) {
+        World w(1, 1);                                     // one tile: nowhere to overflow to
+        w.spawn(0, Genome());
+        Organism& o = w.orgs[0];
+        setFood(w, 0, Tune::FOOD_MAX);
+        const int held = o.energy;
+        w.kill(o);
+        check(s, w.flows.outSpill == held, "with every tile full, the leftover is destroyed and booked as spill");
+        check(s, w.validate().empty(), "the ledger still balances", w.validate());
     }
 
     /** Food belongs to the tile (I14): clearing a cell leaves its food in place. */
@@ -158,21 +191,6 @@ namespace th {
         bool capped = true;
         for (uint16_t f : full.grid.food) capped = capped && (f <= Tune::FOOD_MAX);
         check(s, capped && full.totalEnergy() == full.energyIn(), "seeding twice never overfills a tile and the ledger stays exact");
-    }
-
-    /**
-     * @brief One single-cell worm (the given bite) on tile 55 of a 10x10 world, with `food` on
-     *        its tile and exactly `room` free energy room. The ledger stays exact.
-     * @note room must be 0 .. capacity-1 so the worm keeps at least 1 energy.
-     */
-    static World makeEater(int bite, int room, int food) {
-        World w(10, 10);
-        Genome g;
-        g.biteSize = uint16_t(bite);
-        w.spawn(55, g);
-        setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0]) - room);
-        setFood(w, 55, food);
-        return w;
     }
 
     /** A bite is the smallest of: biteSize, the food on the tile, and the worm's free room. */
@@ -714,7 +732,9 @@ namespace th {
         std::printf("[energy]\n");
         testNewbornEndowment(s);
         testDeathReturnsEnergyEvenly(s);
-        testOverflowIsDissipatedAndCounted(s);
+        testOverflowGoesToTheNearestTile(s);
+        testOverflowSkipsFullRings(s);
+        testSpillOnlyWhenTheWorldIsFull(s);
         testFoodBelongsToTheTile(s);
         testFoodProductionRate(s);
         testFoodSaturates(s);
