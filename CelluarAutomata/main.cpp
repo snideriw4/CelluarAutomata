@@ -78,7 +78,7 @@ int main() {
     InitWindow(1280, 800, "Cuppa Dirt Prototype");
     SetTargetFPS(60);
 
-    World world(225, 150);
+    World world(450, 300);
     HexLayout layout;
 
     Camera2D cam{};
