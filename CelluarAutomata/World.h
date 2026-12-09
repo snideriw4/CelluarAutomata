@@ -90,7 +90,10 @@
   *                  parentId < its own id (a parent always exists before its child),
   *                  and generation == 0 when parentId == 0, otherwise the parent's
   *                  generation + 1. birthTick <= lastLaidTick <= tick and
-  *                  birthTick <= lastGrowTick <= tick. lineageHue is in [0, 360) 
+  *                  birthTick <= lastAteTick <= tick. A living worm has deathTick == 0
+  *                  and deathCause Alive; a dead one has a cause other than Alive and
+  *                  birthTick <= deathTick <= tick. The number of organisms with cause
+  *                  Starved equals `starvations`.lineageHue is in [0, 360) 
   *                  (display only; set once at birth from the parent's hue, see World::childHue).
   *  I17 Fertility.  grid.fertility has w*h entries and sums to exactly
   *                  w*h * HexGrid::FERTILITY_MEAN, so the average tile is FERTILITY_MEAN
@@ -286,10 +289,11 @@ struct World {
 
     /**
      * @brief Remove a worm from the world.
-     * @param o The organism to kill. Must be alive with a valid body.
+     * @param o     The organism to kill. Must be alive with a valid body.
+     * @param cause Why it died (never DeathCause::Alive). Defaults to External for tests and tools.
      * @post Its energy has been returned to its tiles (returnEnergyToTiles), all its
      *       cells are cleared on the grid, body and hp are emptied, alive = false,
-     *       and `deaths` is incremented.
+     *       deathTick = tick, deathCause = cause, and `deaths` is incremented.
      * Called by: step (head hp reached 0 in a contest), metabolismPhase (starvation).
      * @note Also sets agilityCarry to 0: an unpaid fraction is not energy, so dropping it
      *       does not affect the ledger.
@@ -297,7 +301,7 @@ struct World {
      *       organisms ever born. Dead organisms must be skipped by any code
      *       that touches body.front() (it is empty).
      */
-    void kill(Organism& o);
+    void kill(Organism& o, DeathCause cause = DeathCause::External);
 
     /**
      * @brief The type of segment a worm would add to its body plan by growing one segment.

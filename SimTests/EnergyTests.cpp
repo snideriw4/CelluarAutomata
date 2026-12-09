@@ -478,6 +478,7 @@ namespace th {
         check(s, w.orgs[0].alive, "a worm on food eats before it pays upkeep, so it survives");
         check(s, w.orgs[0].energy == 10, "it ate one bite (10) and paid its upkeep",
             "energy is " + std::to_string(w.orgs[0].energy));
+        check(s, w.orgs[0].lastAteTick == w.tick - 1, "eating records the tick of the meal");
     }
 
     /** A worm no food can reach eventually starves: the trapped-worm fate. In a single-tile world
@@ -492,6 +493,8 @@ namespace th {
         while (w.orgs[0].alive && ticks < 400) { w.step(); ++ticks; }
         check(s, !w.orgs[0].alive, "a worm no food can reach starves", "still alive after 400 ticks");
         check(s, w.starvations == 1 && w.deaths == 1, "and it is counted as a starvation");
+        check(s, w.orgs[0].deathCause == DeathCause::Starved && w.orgs[0].deathTick == w.tick - 1,
+            "its death record says it starved, on the tick it died");
         check(s, w.validate().empty(), "the world is valid afterwards", w.validate());
     }
 
@@ -588,10 +591,21 @@ namespace th {
         check(s, w.agilityCostMilli(w.orgs[0]) == int(std::lround(2.5f * float(Tune::AGILITY_UPKEEP_MILLI))),
             "agility 2.5 costs 2.5 * AGILITY_UPKEEP_MILLI milli-energy per tick");
 
+        // Keep both worms full every tick so neither can starve whatever the upkeep tuning, and run long
+        // enough for maximum agility to add up to at least one whole unit. Then compare what was booked.
         World slow = makeAgileWorm(0.0f), fast = makeAgileWorm(Tune::AGILITY_MAX);
-        for (int t = 0; t < 10; ++t) { slow.metabolismPhase(); fast.metabolismPhase(); }
-        check(s, Tune::AGILITY_UPKEEP_MILLI == 0 || fast.orgs[0].energy < slow.orgs[0].energy,
-            "a resting worm with maximum agility loses more energy than an identical worm with none");
+        const int perTick = int(std::lround(Tune::AGILITY_MAX * float(Tune::AGILITY_UPKEEP_MILLI)));
+        const int ticks = perTick > 0 ? (1000 + perTick - 1) / perTick + 1 : 1;
+        for (int t = 0; t < ticks; ++t) {
+            setEnergy(slow, slow.orgs[0], slow.energyCapacity(slow.orgs[0]));
+            setEnergy(fast, fast.orgs[0], fast.energyCapacity(fast.orgs[0]));
+            slow.metabolismPhase();
+            fast.metabolismPhase();
+        }
+        check(s, perTick == 0 || (fast.flows.outAgility > 0 && slow.flows.outAgility == 0 &&
+            fast.flows.outUpkeep == slow.flows.outUpkeep),
+            "a resting worm with maximum agility pays agility upkeep on top of the same segment upkeep; one with none pays none");
+
     }
 
     /**

@@ -19,9 +19,11 @@
     </ProjectConfiguration>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="..\CelluarAutomata\Census.cpp" />
     <ClCompile Include="..\CelluarAutomata\Fertility.cpp" />
     <ClCompile Include="..\CelluarAutomata\Genome.cpp" />
     <ClCompile Include="..\CelluarAutomata\World.cpp" />
+    <ClCompile Include="CensusTests.cpp" />
     <ClCompile Include="CoreTests.cpp" />
     <ClCompile Include="EnergyTests.cpp" />
     <ClCompile Include="LandTests.cpp" />

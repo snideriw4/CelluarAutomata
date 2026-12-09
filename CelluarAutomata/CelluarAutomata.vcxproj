@@ -139,6 +139,7 @@
     </Manifest>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="Census.cpp" />
     <ClCompile Include="Fertility.cpp" />
     <ClCompile Include="Genome.cpp" />
     <ClCompile Include="Render.cpp" />
@@ -150,6 +151,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="CellType.h" />
+    <ClInclude Include="Census.h" />
     <ClInclude Include="Fertility.h" />
     <ClInclude Include="Genome.h" />
     <ClInclude Include="HexGrid.h" />

@@ -205,6 +205,8 @@ namespace th {
         w.step();
         check(s, !w.orgs[0].alive, "the winner dies when its head reaches 0 hp");
         check(s, w.deaths == 1 && w.starvations == 0, "it is counted as a death, not a starvation");
+        check(s, w.orgs[0].deathCause == DeathCause::Combat && w.orgs[0].deathTick == w.tick - 1,
+            "its death record says it died in combat, on the tick it died");
         check(s, w.foodEnergy() >= held, "its energy is returned to the ground (diffusion may already have spread it)");
         check(s, w.totalEnergy() == w.energyIn() - w.energyOut() && w.validate().empty(), "the ledger balances and the world is valid", w.validate());
     }

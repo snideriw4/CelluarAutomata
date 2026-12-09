@@ -117,4 +117,5 @@ namespace th {
     void runRegressionTests(Stats& s);
     void runReproductionTests(Stats& s);
     void runLandTests(Stats& s);
+    void runCensusTests(Stats& s);
 } // namespace th

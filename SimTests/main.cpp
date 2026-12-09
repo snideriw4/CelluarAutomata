@@ -17,6 +17,7 @@ int main() {
     th::runReproductionTests(stats);
     th::runRegressionTests(stats);
     th::runLandTests(stats);
+    th::runCensusTests(stats);
 
     std::printf("\n%d checks, %d failed, %d pending\n", stats.checks, stats.failures, stats.pending);
     std::printf("%s\n", stats.failures ? "RESULT: FAILED"

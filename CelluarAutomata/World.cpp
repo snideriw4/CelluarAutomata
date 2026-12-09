@@ -65,6 +65,7 @@ bool World::spawn(int cellIdx, const Genome& g) {
     o.birthTick = tick;
     o.lastLaidTick = tick;                  // the laying cooldown counts from birth
     o.lastGrowTick = tick;                  // growth timing is per worm and also counts from birth
+    o.lastAteTick = tick;
     o.lineageHue = founderHue(uint32_t(orgs.size() + 1));   // its id once pushed (I1)
     o.energy = Tune::NEWBORN_ENERGY;
     flows.inSpawn += Tune::NEWBORN_ENERGY;
@@ -149,12 +150,14 @@ void World::returnEnergyToTiles(Organism& o) {
     flows.outSpill += overflow;                  // nonzero only if every tile in the world is full
 }
 
-void World::kill(Organism& o) {
+void World::kill(Organism& o, DeathCause cause) {
     returnEnergyToTiles(o);
     for (int c : o.body) grid.clearCell(c);
     o.body.clear();
     o.hp.clear();
     o.alive = false;
+    o.deathTick = tick;
+    o.deathCause = cause;
     o.agilityCarry = 0;                      // an unpaid fraction is not energy; nothing to account for
     ++deaths;
 }
@@ -243,6 +246,7 @@ void World::layEgg(size_t parentIndex, int cell, int egg) {
     child.birthTick = tick;
     child.lastLaidTick = tick;                   // the laying cooldown counts from birth
     child.lastGrowTick = tick;
+    child.lastAteTick = tick;
     child.energy = egg;
     child.lineageHue = childHue(orgs[parentIndex].lineageHue, uint32_t(orgs.size() + 1));   // its id once pushed (I1)
 
@@ -411,6 +415,7 @@ void World::eatPhase() {
         o.energy += bite;
         tile = uint16_t(tile - bite);
         energyEaten += bite;
+        o.lastAteTick = tick;
     }
 }
 
@@ -433,7 +438,7 @@ void World::metabolismPhase() {
         flows.outMove += payMove;
         o.energy = left;
         if (o.energy <= 0) {                                           // nothing left: starvation
-            kill(o);                                                   // returns 0 energy to the tiles
+            kill(o, DeathCause::Starved);                                                   // returns 0 energy to the tiles
             ++starvations;
         }
     }
@@ -531,7 +536,7 @@ void World::step() {
     for (size_t i = 0; i < orgs.size(); ++i) {
         if (!orgs[i].alive || damage[i + 1] <= 0) continue;
         orgs[i].hp[0] -= damage[i + 1];
-        if (orgs[i].hp[0] <= 0) kill(orgs[i]);      // head destroyed = organism dies (for now)
+        if (orgs[i].hp[0] <= 0) kill(orgs[i], DeathCause::Combat);      // head destroyed = organism dies (for now)
         else                    retype(orgs[i], uint32_t(i + 1));
     }
 
@@ -570,6 +575,7 @@ std::string World::validate() const {
     // ---- B. organisms (also records which organism owns each cell) ----
     std::vector<uint32_t> owner(size_t(cells), 0);
     int deadCount = 0;
+    uint64_t starvedCount = 0;                   // organisms whose deathCause is Starved (I16)
 
     for (size_t k = 0; k < orgs.size(); ++k) {
         const Organism& o = orgs[k];
@@ -594,6 +600,9 @@ std::string World::validate() const {
         if (o.birthTick > o.lastGrowTick || o.lastGrowTick > tick)
             return who + ": lastGrowTick " + std::to_string(o.lastGrowTick) + " is outside birthTick " +
             std::to_string(o.birthTick) + "..tick " + std::to_string(tick) + " (I16)";
+        if (o.birthTick > o.lastAteTick || o.lastAteTick > tick)
+            return who + ": lastAteTick " + std::to_string(o.lastAteTick) + " is outside birthTick " +
+            std::to_string(o.birthTick) + "..tick " + std::to_string(tick) + " (I16)";
         if (!(o.lineageHue >= 0.0f && o.lineageHue < 360.0f))      // also rejects NaN
             return who + ": lineage hue " + std::to_string(o.lineageHue) + " is outside [0, 360) (I16)";
 
@@ -605,8 +614,15 @@ std::string World::validate() const {
                 return who + " is dead but still holds energy " + std::to_string(o.energy) + " (I13)";
             if (o.agilityCarry != 0)
                 return who + " is dead but still has agilityCarry " + std::to_string(o.agilityCarry) + " (I13)";
+            if (o.deathCause == DeathCause::Alive || o.deathTick < o.birthTick || o.deathTick > tick)
+                return who + " is dead but has an invalid death record (deathTick " + std::to_string(o.deathTick) +
+                ", cause " + std::to_string(int(o.deathCause)) + ") (I16)";
+            if (o.deathCause == DeathCause::Starved) ++starvedCount;
             continue;
         }
+        if (o.deathTick != 0 || o.deathCause != DeathCause::Alive)
+            return who + " is alive but has a death record (deathTick " + std::to_string(o.deathTick) +
+            ", cause " + std::to_string(int(o.deathCause)) + ") (I16)";
 
         const Genome& g = o.genome;
         if (g.period < 1 || g.period > 4)
@@ -714,6 +730,9 @@ std::string World::validate() const {
         " but the number of dead organisms is " + std::to_string(deadCount);
     if (starvations > deaths)
         return "starvations counter " + std::to_string(starvations) + " exceeds deaths " + std::to_string(deaths);
+    if (starvedCount != starvations)
+        return "starvations counter " + std::to_string(starvations) + " but " + std::to_string(starvedCount) +
+        " organisms starved (I16)";
     uint64_t withParent = 0;
     for (const Organism& o : orgs) if (o.parentId != 0) ++withParent;
     if (births != withParent)

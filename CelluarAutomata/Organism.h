@@ -12,6 +12,14 @@
 #include <vector>
 #include "Genome.h"
 
+/** @brief How an organism died (Organism::deathCause). Alive while it lives (I16). */
+enum class DeathCause : uint8_t {
+    Alive = 0,      // not dead
+    Starved,        // energy reached 0 in METABOLISM
+    Combat,         // head hp reached 0 from contest damage
+    External,       // killed from outside the rules: tests, tools
+};
+
 /**
  * @brief One worm: its genome plus its live body state.
  *
@@ -34,6 +42,9 @@ struct Organism {
     uint64_t birthTick = 0;   // World::tick when this worm was created
     uint64_t lastLaidTick = 0;// tick of its last egg; starts at birthTick, so the laying cooldown counts from birth
     uint64_t lastGrowTick = 0;// tick of its last growth; starts at birthTick, so growth timing is per worm (I16)
+    uint64_t lastAteTick = 0; // tick of its last bite (>= 1 energy eaten); starts at birthTick (I16)
+    uint64_t deathTick = 0;   // tick it died; 0 while alive (I16)
+    DeathCause deathCause = DeathCause::Alive;   // how it died; Alive while it lives (I16)
     float lineageHue = 0.0f;  // display only: lineage view hue in degrees, 0 <= hue < 360. Set once
                               // at birth (World::spawn, World::layEgg) and never changed afterwards.
 };
