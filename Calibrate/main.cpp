@@ -1,0 +1,237 @@
+/**
+ * @file main.cpp (Calibrate)
+ * @brief Headless calibration runner: runs each fertility map for several seeds, takes a census every
+ *        `every` ticks, and writes one CSV row per window to a file, plus a one-line summary per run.
+ *
+ * Settings: the defaults in Config below, overridable with key=value arguments, e.g.
+ *     Calibrate ticks=5000 every=250 seeds=2 map=Islands out=islands.csv validate=100
+ * Keys: width height worms ticks every seeds firstSeed infantAge map out validate.
+ * map=all runs every preset.
+ *
+ * Every column is declared once in makeColumns() as a name plus a function, so the header and the
+ * rows cannot drift apart. Rates are per tick, averaged over the window since the previous row.
+ *
+ * Simulation layer only (no raylib). Dependencies: World, Census, Fertility, Tuning.
+ * Determinism: seeds are fixed, so a run repeats exactly on the same build (I11).
+ */
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "Census.h"
+#include "Fertility.h"
+#include "Tuning.h"
+#include "World.h"
+
+ /** @brief Runner settings. Defaults here; override any with key=value arguments. */
+struct Config {
+    int width = 225, height = 150;     // the app's world size
+    int worms = 100;                    // spawnRandom count at the start
+    int ticks = 20000;                 // ticks per run (a run also stops at extinction)
+    int every = 500;                   // ticks per census row
+    int seeds = 3;                     // runs per map, seeds firstSeed, firstSeed+1, ...
+    uint32_t firstSeed = 1000;
+    int infantAge = 50;                // deaths younger than this many ticks are infant deaths
+    std::string map = "Stripes";           // a preset name, or "all"
+    std::string out = "calibration.csv";
+    int validate = 0;                  // run World::validate() every this many ticks; 0 = never
+};
+
+/** @brief What a column function sees: this census, the previous one, the window length, and the run's identity. */
+struct Window {
+    const Census& now;
+    const Census& prev;
+    double ticks;                      // window length (> 0)
+    const std::string& map;
+    uint32_t seed;
+};
+
+/** @brief One CSV column: its header name and how to compute its value. */
+struct Column {
+    const char* name;
+    std::function<std::string(const Window&)> value;
+};
+
+static std::string num(double v) { char b[32]; std::snprintf(b, sizeof b, "%.4g", v); return b; }
+static std::string whole(long long v) { return std::to_string(v); }
+
+/** @brief Every column, in output order. Add a column here and it appears in the header and every row. */
+static std::vector<Column> makeColumns() {
+    auto share = [](const Window& x, int s) { return x.now.alive > 0 ? double(x.now.strategy[s]) / x.now.alive : 0.0; };
+    auto rate = [](const Window& x, int64_t now, int64_t prev) { return double(now - prev) / x.ticks; };
+    return {
+        // identity
+        { "map",            [](const Window& x) { return x.map; } },
+        { "seed",           [](const Window& x) { return whole(x.seed); } },
+        { "tick",           [](const Window& x) { return whole((long long)x.now.tick); } },
+        // population
+        { "alive",          [](const Window& x) { return whole(x.now.alive); } },
+        { "organisms",      [](const Window& x) { return whole((long long)x.now.organisms); } },
+        { "food",           [](const Window& x) { return whole(x.now.food); } },
+        { "births",         [](const Window& x) { return whole((long long)(x.now.births - x.prev.births)); } },
+        { "deaths",         [](const Window& x) { return whole(x.now.windowDeaths); } },
+        { "starved",        [](const Window& x) { return whole(x.now.windowStarved); } },
+        { "combat",         [](const Window& x) { return whole(x.now.windowCombat); } },
+        { "infant",         [](const Window& x) { return whole(x.now.windowInfant); } },
+        { "lifespan_med",   [](const Window& x) { return num(x.now.windowLifespanMedian); } },
+        // body and age
+        { "len_mean",       [](const Window& x) { return num(x.now.meanLength); } },
+        { "fullness_mean",  [](const Window& x) { return num(x.now.meanFullness); } },
+        { "age_mean",       [](const Window& x) { return num(x.now.meanAge); } },
+        { "gen_mean",       [](const Window& x) { return num(x.now.meanGeneration); } },
+        { "gen_max",        [](const Window& x) { return whole(x.now.maxGeneration); } },
+        // survival
+        { "runway_p10",     [](const Window& x) { return num(x.now.runwayP10); } },
+        { "runway_med",     [](const Window& x) { return num(x.now.runwayMedian); } },
+        { "mealgap_med",    [](const Window& x) { return num(x.now.mealGapMedian); } },
+        { "mealgap_p90",    [](const Window& x) { return num(x.now.mealGapP90); } },
+        // strategy mix (shares of the living)
+        { "s_mover",        [=](const Window& x) { return num(share(x, STRAT_MOVER)); } },
+        { "s_storage",      [=](const Window& x) { return num(share(x, STRAT_STORAGE)); } },
+        { "s_defense",      [=](const Window& x) { return num(share(x, STRAT_DEFENSE)); } },
+        { "s_offense",      [=](const Window& x) { return num(share(x, STRAT_OFFENSE)); } },
+        { "s_mixed",        [=](const Window& x) { return num(share(x, STRAT_MIXED)); } },
+        // lineages
+        { "lineages",       [](const Window& x) { return whole(x.now.lineages); } },
+        { "lineage_top",    [](const Window& x) { return num(x.now.largestLineageShare); } },
+        // gene means
+        { "g_target",       [](const Window& x) { return num(x.now.targetLength); } },
+        { "g_mature",       [](const Window& x) { return num(x.now.matureLength); } },
+        { "g_agility",      [](const Window& x) { return num(x.now.agility); } },
+        { "g_bite",         [](const Window& x) { return num(x.now.biteSize); } },
+        { "g_grow_thr",     [](const Window& x) { return num(x.now.growThreshold); } },
+        { "g_lay_thr",      [](const Window& x) { return num(x.now.layThreshold); } },
+        { "g_lay_int",      [](const Window& x) { return num(x.now.layInterval); } },
+        { "g_egg",          [](const Window& x) { return num(x.now.eggEnergy); } },
+        { "g_stay",         [](const Window& x) { return num(x.now.stayShare); } },
+        // energy per tick over the window
+        { "r_production",   [=](const Window& x) { return num(rate(x, x.now.flows.inProduction, x.prev.flows.inProduction)); } },
+        { "r_eaten",        [=](const Window& x) { return num(rate(x, x.now.eaten, x.prev.eaten)); } },
+        { "r_upkeep",       [=](const Window& x) { return num(rate(x, x.now.flows.outUpkeep, x.prev.flows.outUpkeep)); } },
+        { "r_agility",      [=](const Window& x) { return num(rate(x, x.now.flows.outAgility, x.prev.flows.outAgility)); } },
+        { "r_move",         [=](const Window& x) { return num(rate(x, x.now.flows.outMove, x.prev.flows.outMove)); } },
+        { "r_grow",         [=](const Window& x) { return num(rate(x, x.now.flows.outGrow, x.prev.flows.outGrow)); } },
+        { "r_lay",          [=](const Window& x) { return num(rate(x, x.now.flows.outLay, x.prev.flows.outLay)); } },
+        { "r_spill",        [=](const Window& x) { return num(rate(x, x.now.flows.outSpill, x.prev.flows.outSpill)); } },
+    };
+}
+
+/** @brief Read key=value arguments into cfg. @return false (after printing why) on an unknown key or a bad value. */
+static bool parseArgs(int argc, char** argv, Config& cfg) {
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        const size_t eq = a.find('=');
+        if (eq == std::string::npos) { std::printf("argument '%s' is not key=value\n", a.c_str()); return false; }
+        const std::string key = a.substr(0, eq), val = a.substr(eq + 1);
+        const int n = std::atoi(val.c_str());
+        if (key == "width")     cfg.width = n;
+        else if (key == "height")    cfg.height = n;
+        else if (key == "worms")     cfg.worms = n;
+        else if (key == "ticks")     cfg.ticks = n;
+        else if (key == "every")     cfg.every = n;
+        else if (key == "seeds")     cfg.seeds = n;
+        else if (key == "firstSeed") cfg.firstSeed = uint32_t(std::strtoul(val.c_str(), nullptr, 10));
+        else if (key == "infantAge") cfg.infantAge = n;
+        else if (key == "map")       cfg.map = val;
+        else if (key == "out")       cfg.out = val;
+        else if (key == "validate")  cfg.validate = n;
+        else { std::printf("unknown key '%s'\n", key.c_str()); return false; }
+    }
+    if (cfg.width < 1 || cfg.height < 1 || cfg.ticks < 1 || cfg.every < 1 || cfg.seeds < 1 || cfg.worms < 0) {
+        std::printf("width, height, ticks, every and seeds must be >= 1, worms >= 0\n");
+        return false;
+    }
+    return true;
+}
+
+/** @brief Write one CSV line: either the header (window == nullptr) or the values for `window`. */
+static void writeLine(std::ofstream& csv, const std::vector<Column>& cols, const Window* window) {
+    for (size_t i = 0; i < cols.size(); ++i) {
+        if (i > 0) csv << ',';
+        csv << (window ? cols[i].value(*window) : std::string(cols[i].name));
+    }
+    csv << '\n';
+}
+
+/**
+ * @brief Run one map with one seed, writing a CSV row every cfg.every ticks (and at extinction or the end).
+ * Prints a one-line summary when done. @return false if validation failed (the run stops there).
+ */
+static bool runOne(const Config& cfg, const Fert::Map& map, uint32_t seed,
+    std::ofstream& csv, const std::vector<Column>& cols) {
+    const auto start = std::chrono::steady_clock::now();
+    World w(cfg.width, cfg.height);
+    w.rng.seed(seed);
+    w.setFertility(Fert::rasterize(map, cfg.width, cfg.height));   // draws no random numbers
+    w.seedFood(Tune::FOOD_SEED_PERCENT);
+    w.spawnRandom(cfg.worms);
+
+    Census prev = takeCensus(w, 0, uint64_t(cfg.infantAge));
+    bool ok = true;
+    for (int t = 1; t <= cfg.ticks; ++t) {
+        w.step();
+        if (cfg.validate > 0 && t % cfg.validate == 0) {
+            const std::string err = w.validate();
+            if (!err.empty()) {
+                std::printf("  VALIDATION FAILED (%s, seed %u, tick %llu): %s\n",
+                    map.name.c_str(), seed, (unsigned long long)w.tick, err.c_str());
+                ok = false;
+                break;
+            }
+        }
+        const bool extinct = w.aliveCount() == 0;
+        if (t % cfg.every == 0 || extinct || t == cfg.ticks) {
+            const Census now = takeCensus(w, prev.tick, uint64_t(cfg.infantAge));
+            const Window window{ now, prev, double(now.tick - prev.tick), map.name, seed };
+            writeLine(csv, cols, &window);
+            prev = now;
+            if (extinct) break;
+        }
+    }
+
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    const Census& c = prev;                      // the last row written
+    const double n = c.alive > 0 ? double(c.alive) : 1.0;
+    std::printf("  %-8s seed %-5u tick %6llu  alive %5d  lineages %3d (top %4.0f%%)  gen %4u  "
+        "M/S/D/O/X %3.0f/%3.0f/%3.0f/%3.0f/%3.0f%%  %s  %.1fs\n",
+        map.name.c_str(), seed, (unsigned long long)c.tick, c.alive, c.lineages,
+        100.0 * c.largestLineageShare, c.maxGeneration,
+        100.0 * c.strategy[STRAT_MOVER] / n, 100.0 * c.strategy[STRAT_STORAGE] / n,
+        100.0 * c.strategy[STRAT_DEFENSE] / n, 100.0 * c.strategy[STRAT_OFFENSE] / n,
+        100.0 * c.strategy[STRAT_MIXED] / n,
+        c.alive == 0 ? "EXTINCT" : "       ", secs);
+    return ok;
+}
+
+int main(int argc, char** argv) {
+    Config cfg;
+    if (!parseArgs(argc, argv, cfg)) {
+        std::printf("usage: Calibrate [width=] [height=] [worms=] [ticks=] [every=] [seeds=] [firstSeed=] "
+            "[infantAge=] [map=Name|all] [out=file.csv] [validate=N]\n");
+        return 1;
+    }
+
+    std::vector<const Fert::Map*> maps;
+    for (const Fert::Map& m : Fert::presets())
+        if (cfg.map == "all" || m.name == cfg.map) maps.push_back(&m);
+    if (maps.empty()) { std::printf("no preset named '%s'\n", cfg.map.c_str()); return 1; }
+
+    std::ofstream csv(cfg.out);
+    if (!csv) { std::printf("cannot open '%s' for writing\n", cfg.out.c_str()); return 1; }
+    const std::vector<Column> cols = makeColumns();
+    writeLine(csv, cols, nullptr);
+
+    std::printf("Calibrate: %dx%d, %d worms, %d ticks, row every %d, %d seed(s) from %u -> %s\n",
+        cfg.width, cfg.height, cfg.worms, cfg.ticks, cfg.every, cfg.seeds, cfg.firstSeed, cfg.out.c_str());
+    bool allOk = true;
+    for (const Fert::Map* m : maps)
+        for (int s = 0; s < cfg.seeds; ++s)
+            allOk = runOne(cfg, *m, cfg.firstSeed + uint32_t(s), csv, cols) && allOk;
+
+    std::printf("%s\n", allOk ? "done" : "done, with validation failures (see above)");
+    return allOk ? 0 : 1;
+}

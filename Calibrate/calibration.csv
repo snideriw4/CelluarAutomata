@@ -1,0 +1,4 @@
+map,seed,tick,alive,organisms,food,births,deaths,starved,combat,infant,lifespan_med,len_mean,fullness_mean,age_mean,gen_mean,gen_max,runway_p10,runway_med,mealgap_med,mealgap_p90,s_mover,s_storage,s_defense,s_offense,s_mixed,lineages,lineage_top,g_target,g_mature,g_agility,g_bite,g_grow_thr,g_lay_thr,g_lay_int,g_egg,g_stay,r_production,r_eaten,r_upkeep,r_agility,r_move,r_grow,r_lay,r_spill
+Stripes,1000,95,0,100,292212,0,100,100,0,98,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1350,48.35,41.23,5.147,15.02,8,0,0
+Stripes,1001,121,0,100,327471,0,100,100,0,99,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1350,29.83,26.89,3.562,9.785,6.116,0,0
+Stripes,1002,327,0,100,604921,0,100,100,0,98,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1350,15.69,12.91,1.398,5.303,2.202,0,0
