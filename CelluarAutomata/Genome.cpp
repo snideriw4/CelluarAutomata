@@ -72,7 +72,7 @@ void Genome::mutate(std::mt19937& rng) {
 	stepInt(growThreshold, 0, 100);
 	stepFloat(agility, Tune::AGILITY_MAX, Tune::AGILITY_LIMIT);
 	stepInt(biteSize, 0, Tune::BITE_LIMIT);
-	stepInt(matureLength, 1, int(targetLength));
+	stepInt(matureLength, 3, int(targetLength));
 	stepInt(layThreshold, 0, 100);
 	stepInt(layInterval, 1, Tune::LAY_INTERVAL_LIMIT);
 	stepInt(eggEnergy, 1, Tune::EGG_ENERGY_LIMIT);

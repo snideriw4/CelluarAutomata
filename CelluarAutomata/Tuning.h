@@ -101,7 +101,7 @@ namespace Tune {
     // where length is its number of segments and movers is how many of them are T_MOVER.
     // The energy is destroyed (energyOut). A worm that does not move pays no move cost.
     inline constexpr int MOVE_COST_BASE     = 1;
-    inline constexpr int MOVE_DRAG_SEGMENTS = 2;   // every this-many segments add 1 to the cost
+    inline constexpr int MOVE_DRAG_SEGMENTS = 3;   // every this-many segments add 1 to the cost
     inline constexpr int MOVER_REDUCTION    = 3;   // each mover segment removes this much
     inline constexpr int MOVE_COST_MIN      = 1;
 

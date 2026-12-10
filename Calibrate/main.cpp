@@ -39,7 +39,7 @@ struct Config {
     int seeds = 3;                     // runs per map, seeds firstSeed, firstSeed+1, ...
     uint32_t firstSeed = 1000;
     int infantAge = 50;                // deaths younger than this many ticks are infant deaths
-    std::string map = "Uniform";           // a preset name, or "all"
+    std::string map = "all";           // a preset name, or "all"
     std::string out = "calibration.csv";
     int validate = 0;                  // run World::validate() every this many ticks; 0 = never
 };
