@@ -36,7 +36,8 @@ namespace Tune {
     inline constexpr int   LENGTH_MAX         = 14;
     inline constexpr int   GROW_INTERVAL_MIN  = 1;      // growInterval range, in ticks
     inline constexpr int   GROW_INTERVAL_MAX  = 5;
-    inline constexpr float AGILITY_MAX        = 3.0f;   // agility is drawn from 0..AGILITY_MAX
+    inline constexpr float AGILITY_MIN = 0.0f;   // agility range
+    inline constexpr float AGILITY_MAX = 3.0f;
     inline constexpr float MOVE_WEIGHT_MIN    = 0.0f;   // every moveWeight (stay included) is drawn from MIN..MAX,
     inline constexpr float MOVE_WEIGHT_MAX    = 1.0f;
     inline constexpr int   BITE_MIN           = 5;     // biteSize range: most energy the head eats per tick
@@ -117,18 +118,36 @@ namespace Tune {
     // probability MUTATION_RATE. An integer gene moves by a nonzero step of up to
     // max(1, MUTATION_STEP * value); a float gene by up to MUTATION_STEP * (the top of its random
     // range); a pattern slot switches to one of the other middle types. Head and tail never mutate.
-    // The *_LIMIT values are hard bounds for evolution. The random-genome ranges above only shape the
-    // starting population, so lineages can evolve beyond them, up to these limits.
+    // The gene limits below are the hard bounds of evolution. The random-genome ranges above only
+    // shape the starting population, so lineages can evolve beyond them, up to these limits.
     // PLACEHOLDER values, untuned.
     inline constexpr float MUTATION_RATE = 0.10f;
     inline constexpr float MUTATION_STEP = 0.05f;
-    inline constexpr int   LENGTH_LIMIT = 40;                       // targetLength 1..LENGTH_LIMIT
-    inline constexpr int   GROW_INTERVAL_LIMIT = 50;                // growInterval 1..GROW_INTERVAL_LIMIT
-    inline constexpr float AGILITY_LIMIT = 10.0f;                   // agility 0..AGILITY_LIMIT
-    inline constexpr float MOVE_WEIGHT_LIMIT = 10.0f;               // every moveWeight 0..MOVE_WEIGHT_LIMIT
-    inline constexpr int   BITE_LIMIT = 255;                        // biteSize 0..BITE_LIMIT
-    inline constexpr int   LAY_INTERVAL_LIMIT = 2000;             // layInterval 1..LAY_INTERVAL_LIMIT
-    inline constexpr int   EGG_ENERGY_LIMIT = CAPACITY[T_HEAD];     // a newborn head cannot hold more
+
+    // ---- gene limits: the hard bounds of evolution (Genome::mutate clamps to these) ----
+    // Every gene evolves within [X_LIMIT_MIN, X_LIMIT_MAX]; its starting range (above) must lie inside
+    // (checked below). These are EVOLUTIONARY bounds, narrower than I10 (World.h), which only says what
+    // the code needs to run: hand-made test genomes may sit outside them (an eager layer that matures at
+    // length 1), but nothing drawn by Genome::random or produced by Genome::mutate can.
+    inline constexpr int   LENGTH_LIMIT_MIN = 3;      // targetLength; must be >= the mature floor
+    inline constexpr int   LENGTH_LIMIT_MAX = 40;
+    inline constexpr int   MATURE_LENGTH_LIMIT_MIN = 3;      // matureLength; its max is the worm's own targetLength
+    inline constexpr int   GROW_INTERVAL_LIMIT_MIN = 1;      // growInterval; 0 would divide by zero (I10)
+    inline constexpr int   GROW_INTERVAL_LIMIT_MAX = 50;
+    inline constexpr int   GROW_THRESHOLD_LIMIT_MIN = 0;      // growThreshold, percent of capacity
+    inline constexpr int   GROW_THRESHOLD_LIMIT_MAX = 100;
+    inline constexpr float AGILITY_LIMIT_MIN = 0.0f;   // agility
+    inline constexpr float AGILITY_LIMIT_MAX = 10.0f;
+    inline constexpr int   BITE_LIMIT_MIN = 1;      // biteSize; 0 would be a worm that cannot eat
+    inline constexpr int   BITE_LIMIT_MAX = 255;
+    inline constexpr int   LAY_THRESHOLD_LIMIT_MIN = 0;      // layThreshold, percent of capacity
+    inline constexpr int   LAY_THRESHOLD_LIMIT_MAX = 100;
+    inline constexpr int   LAY_INTERVAL_LIMIT_MIN = 1;      // layInterval
+    inline constexpr int   LAY_INTERVAL_LIMIT_MAX = 2000;
+    inline constexpr int   EGG_ENERGY_LIMIT_MIN = 1;      // eggEnergy
+    inline constexpr int   EGG_ENERGY_LIMIT_MAX = CAPACITY[T_HEAD];   // a newborn head cannot hold more
+    inline constexpr float MOVE_WEIGHT_LIMIT_MIN = 0.0f;   // every moveWeight, stay included
+    inline constexpr float MOVE_WEIGHT_LIMIT_MAX = 10.0f;
 
     // ---- laying (World::layPhase) ----
     // Laying an egg moves the egg's energy (the eggEnergy gene) from the parent to the child, and
@@ -150,25 +169,41 @@ namespace Tune {
     static_assert(sizeof(DEFENSE) / sizeof(DEFENSE[0]) == T_COUNT, "DEFENSE needs one entry per CellType");
     static_assert(sizeof(CAPACITY) / sizeof(CAPACITY[0]) == T_COUNT, "CAPACITY needs one entry per CellType");
     static_assert(sizeof(UPKEEP) / sizeof(UPKEEP[0]) == T_COUNT, "UPKEEP needs one entry per CellType");
-    static_assert(LENGTH_MIN >= 1 && LENGTH_MIN <= LENGTH_MAX && LENGTH_MAX <= 255, "targetLength range must be ordered and fit in a uint8_t (I10)");
-    static_assert(GROW_INTERVAL_MIN >= 1 && GROW_INTERVAL_MIN <= GROW_INTERVAL_MAX && GROW_INTERVAL_MAX <= 255,
-        "growInterval range must be ordered, at least 1 and fit in a uint8_t (I10)");
-    static_assert(AGILITY_MAX >= 0.0f, "agility cannot be negative");
-    static_assert(AGILITY_UPKEEP_MILLI >= 0 && AGILITY_LIMIT * float(AGILITY_UPKEEP_MILLI) < 1.0e6f,
-        "agility upkeep must be non-negative and small enough to stay far from int overflow at AGILITY_LIMIT");
-    static_assert(MOVE_WEIGHT_MIN >= 0.0f && MOVE_WEIGHT_MIN <= MOVE_WEIGHT_MAX && MOVE_WEIGHT_BONUS >= 0.0f,
-        "move weights must be non-negative and ordered (I10)");
-    static_assert(BITE_MIN >= 1 && BITE_MIN <= BITE_MAX && BITE_MAX <= 65535, "bite range must be ordered and fit in a uint16_t");
-    static_assert(GROW_THRESHOLD_MIN >= 0 && GROW_THRESHOLD_MIN <= GROW_THRESHOLD_MAX && GROW_THRESHOLD_MAX <= 100,
-        "growth threshold is a percentage: 0..100 and ordered (I10)");
-    static_assert(MATURE_LENGTH_MIN >= 1 && MATURE_LENGTH_MIN <= LENGTH_MIN,
-        "every random worm must be able to mature: MATURE_LENGTH_MIN must be 1..LENGTH_MIN (I10)");
-    static_assert(LAY_THRESHOLD_MIN >= 0 && LAY_THRESHOLD_MIN <= LAY_THRESHOLD_MAX && LAY_THRESHOLD_MAX <= 100,
-        "lay threshold is a percentage: 0..100 and ordered (I10)");
-    static_assert(LAY_INTERVAL_MIN >= 1 && LAY_INTERVAL_MIN <= LAY_INTERVAL_MAX && LAY_INTERVAL_MAX <= 65535,
-        "lay interval must be ordered, at least 1 and fit in a uint16_t (I10)");
-    static_assert(EGG_ENERGY_MIN >= 1 && EGG_ENERGY_MIN <= EGG_ENERGY_MAX && EGG_ENERGY_MAX <= CAPACITY[T_HEAD],
-        "egg energy must be ordered, at least 1, and fit in a newborn head's capacity");
+    // ---- gene bounds: each starting range lies inside its limits; limits fit the gene's storage ----
+    /** @brief True if limMin <= min <= max <= limMax: a starting range nested inside its evolutionary limits. */
+    constexpr bool nested(double limMin, double min, double max, double limMax) {
+        return limMin <= min && min <= max && max <= limMax;
+    }
+    static_assert(nested(LENGTH_LIMIT_MIN, LENGTH_MIN, LENGTH_MAX, LENGTH_LIMIT_MAX) && LENGTH_LIMIT_MAX <= 255,
+        "targetLength: LIMIT_MIN <= MIN <= MAX <= LIMIT_MAX, and it fits a uint8_t");
+    static_assert(MATURE_LENGTH_LIMIT_MIN >= 1 && MATURE_LENGTH_LIMIT_MIN <= MATURE_LENGTH_MIN && MATURE_LENGTH_MIN <= LENGTH_MIN,
+        "matureLength: 1 <= LIMIT_MIN <= MIN <= LENGTH_MIN, so every random worm can mature (I10)");
+    static_assert(LENGTH_LIMIT_MIN >= MATURE_LENGTH_LIMIT_MIN,
+        "targetLength cannot evolve below the mature floor, or mature <= target would pull matureLength under it");
+    static_assert(nested(GROW_INTERVAL_LIMIT_MIN, GROW_INTERVAL_MIN, GROW_INTERVAL_MAX, GROW_INTERVAL_LIMIT_MAX)
+        && GROW_INTERVAL_LIMIT_MIN >= 1 && GROW_INTERVAL_LIMIT_MAX <= 255,
+        "growInterval: nested, at least 1 (I10), and fits a uint8_t");
+    static_assert(nested(GROW_THRESHOLD_LIMIT_MIN, GROW_THRESHOLD_MIN, GROW_THRESHOLD_MAX, GROW_THRESHOLD_LIMIT_MAX)
+        && GROW_THRESHOLD_LIMIT_MIN >= 0 && GROW_THRESHOLD_LIMIT_MAX <= 100,
+        "growThreshold: nested and a percentage (I10)");
+    static_assert(nested(AGILITY_LIMIT_MIN, AGILITY_MIN, AGILITY_MAX, AGILITY_LIMIT_MAX) && AGILITY_LIMIT_MIN >= 0.0f,
+        "agility: nested and never negative (I10)");
+    static_assert(nested(BITE_LIMIT_MIN, BITE_MIN, BITE_MAX, BITE_LIMIT_MAX) && BITE_LIMIT_MIN >= 0 && BITE_LIMIT_MAX <= 65535,
+        "biteSize: nested and fits a uint16_t");
+    static_assert(nested(LAY_THRESHOLD_LIMIT_MIN, LAY_THRESHOLD_MIN, LAY_THRESHOLD_MAX, LAY_THRESHOLD_LIMIT_MAX)
+        && LAY_THRESHOLD_LIMIT_MIN >= 0 && LAY_THRESHOLD_LIMIT_MAX <= 100,
+        "layThreshold: nested and a percentage (I10)");
+    static_assert(nested(LAY_INTERVAL_LIMIT_MIN, LAY_INTERVAL_MIN, LAY_INTERVAL_MAX, LAY_INTERVAL_LIMIT_MAX)
+        && LAY_INTERVAL_LIMIT_MIN >= 1 && LAY_INTERVAL_LIMIT_MAX <= 65535,
+        "layInterval: nested, at least 1 (I10), and fits a uint16_t");
+    static_assert(nested(EGG_ENERGY_LIMIT_MIN, EGG_ENERGY_MIN, EGG_ENERGY_MAX, EGG_ENERGY_LIMIT_MAX)
+        && EGG_ENERGY_LIMIT_MIN >= 1 && EGG_ENERGY_LIMIT_MAX <= CAPACITY[T_HEAD],
+        "eggEnergy: nested, at least 1 (I10), and fits in a newborn head");
+    static_assert(nested(MOVE_WEIGHT_LIMIT_MIN, MOVE_WEIGHT_MIN, MOVE_WEIGHT_MAX + MOVE_WEIGHT_BONUS, MOVE_WEIGHT_LIMIT_MAX)
+        && MOVE_WEIGHT_LIMIT_MIN >= 0.0f && MOVE_WEIGHT_BONUS >= 0.0f,
+        "moveWeight: nested (bonus included) and never negative (I10)");
+    static_assert(AGILITY_UPKEEP_MILLI >= 0 && AGILITY_LIMIT_MAX * float(AGILITY_UPKEEP_MILLI) < 1.0e6f,
+        "agility upkeep must be non-negative and small enough to stay far from int overflow at AGILITY_LIMIT_MAX");
     static_assert(NEWBORN_ENERGY <= CAPACITY[T_HEAD], "a newborn is one head cell and its energy must fit in the capacity");
     static_assert(FOOD_MAX > 0 && FOOD_MAX <= 65535, "food is stored in a uint16_t");
     static_assert(FOOD_RATE >= 0, "food rate cannot be negative");
@@ -196,17 +231,13 @@ namespace Tune {
         "move cost parameters must be non-negative and the drag divisor at least 1");
     static_assert(MUTATION_RATE >= 0.0f && MUTATION_RATE <= 1.0f, "mutation rate is a probability");
     static_assert(MUTATION_STEP > 0.0f, "mutation step must be positive");
-    static_assert(LENGTH_LIMIT >= LENGTH_MAX && LENGTH_LIMIT <= 255, "LENGTH_LIMIT must contain the starting range and fit a uint8_t");
-    static_assert(GROW_INTERVAL_LIMIT >= GROW_INTERVAL_MAX && GROW_INTERVAL_LIMIT <= 255, "GROW_INTERVAL_LIMIT must contain the starting range and fit a uint8_t");
-    static_assert(AGILITY_LIMIT >= AGILITY_MAX, "AGILITY_LIMIT must contain the starting range");
-    static_assert(MOVE_WEIGHT_LIMIT >= MOVE_WEIGHT_MAX + MOVE_WEIGHT_BONUS, "MOVE_WEIGHT_LIMIT must contain the starting range, bonus included");
-    static_assert(BITE_LIMIT >= BITE_MAX && BITE_LIMIT <= 65535, "BITE_LIMIT must contain the starting range and fit a uint16_t");
-    static_assert(LAY_INTERVAL_LIMIT >= LAY_INTERVAL_MAX && LAY_INTERVAL_LIMIT <= 65535, "LAY_INTERVAL_LIMIT must contain the starting range and fit a uint16_t");
-    static_assert(EGG_ENERGY_LIMIT >= EGG_ENERGY_MAX, "EGG_ENERGY_LIMIT must contain the starting range");
     static_assert(LAY_COST >= 0, "laying cost cannot be negative");
     static_assert(LINEAGE_DRIFT_DEGREES >= 0.0f && LINEAGE_DRIFT_DEGREES <= 180.0f, "lineage drift is 0..180 degrees");
     static_assert(DIFFUSION_NUM >= 0 && DIFFUSION_DEN >= 1 && 6 * DIFFUSION_NUM <= DIFFUSION_DEN,
         "diffusion rate must be 0..1/6 per neighbor pair, or the scheme overshoots (and could go negative)");
     static_assert(int64_t(FOOD_MAX)* DIFFUSION_NUM < 2147483647, "flow computation must fit in an int");
     static_assert(DIFFUSION_INTERVAL >= 0, "diffusion interval cannot be negative (0 = off)");
+    static_assert(LENGTH_MIN >= LENGTH_LIMIT_MIN, "the starting targetLength range must lie inside its mutation limits");
+    static_assert(MATURE_LENGTH_MIN >= MATURE_LENGTH_MIN, "the starting matureLength range must lie inside its mutation limits");
+    static_assert(LENGTH_LIMIT_MIN >= MATURE_LENGTH_MIN, "targetLength must be able to reach the mature-length floor");
 }

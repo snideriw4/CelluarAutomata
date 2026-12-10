@@ -30,8 +30,7 @@ Genome Genome::random(std::mt19937& rng) {
 	for (int i = 0; i < PATTERN_SLOTS; ++i) g.pattern[i] = uint8_t(T_MOVER + rng() % (T_OFFENSE - T_MOVER + 1));
 	g.targetLength = uint8_t(Tune::LENGTH_MIN + rng() % uint32_t(Tune::LENGTH_MAX - Tune::LENGTH_MIN + 1));
 	g.growInterval = uint8_t(Tune::GROW_INTERVAL_MIN + rng() % uint32_t(Tune::GROW_INTERVAL_MAX - Tune::GROW_INTERVAL_MIN + 1));
-	g.agility = Tune::AGILITY_MAX * u01(rng);
-	const float weightRange = Tune::MOVE_WEIGHT_MAX - Tune::MOVE_WEIGHT_MIN;
+	g.agility = Tune::AGILITY_MIN + (Tune::AGILITY_MAX - Tune::AGILITY_MIN) * u01(rng);	const float weightRange = Tune::MOVE_WEIGHT_MAX - Tune::MOVE_WEIGHT_MIN;
 	for (int i = 0; i < MOVE_OPTIONS; ++i) g.moveWeight[i] = Tune::MOVE_WEIGHT_MIN + weightRange * u01(rng);
 	static const int dominant[6] = { 0, 1, 2, 4, 5 , 6};     // straight, 60L, 120L, 120R, 60R, stay: never backward (3)
 	g.moveWeight[dominant[rng() % 6]] += Tune::MOVE_WEIGHT_BONUS;
@@ -56,9 +55,9 @@ void Genome::mutate(std::mt19937& rng) {
 		const int v = int(gene);
 		gene = static_cast<std::remove_reference_t<decltype(gene)>>(std::clamp(v + intStep(rng, v), lo, hi));
 		};
-	auto stepFloat = [&](float& gene, float scale, float hi) {
+	auto stepFloat = [&](float& gene, float scale, float lo, float hi) {
 		if (u01(rng) >= Tune::MUTATION_RATE) return;
-		gene = std::clamp(gene + floatStep(rng, u01, scale), 0.0f, hi);
+		gene = std::clamp(gene + floatStep(rng, u01, scale), lo, hi);
 		};
 
 	stepInt(period, 1, PATTERN_SLOTS);
@@ -67,16 +66,19 @@ void Genome::mutate(std::mt19937& rng) {
 		const int pick = T_MOVER + int(rng() % uint32_t(T_OFFENSE - T_MOVER));   // one of the 3 other types...
 		pattern[i] = uint8_t(pick >= pattern[i] ? pick + 1 : pick);          // ...by skipping the current one
 	}
-	stepInt(targetLength, 1, Tune::LENGTH_LIMIT);
-	stepInt(growInterval, 1, Tune::GROW_INTERVAL_LIMIT);
-	stepInt(growThreshold, 0, 100);
-	stepFloat(agility, Tune::AGILITY_MAX, Tune::AGILITY_LIMIT);
-	stepInt(biteSize, 0, Tune::BITE_LIMIT);
-	stepInt(matureLength, 3, int(targetLength));
-	stepInt(layThreshold, 0, 100);
-	stepInt(layInterval, 1, Tune::LAY_INTERVAL_LIMIT);
-	stepInt(eggEnergy, 1, Tune::EGG_ENERGY_LIMIT);
-	for (float& w : moveWeight) stepFloat(w, Tune::MOVE_WEIGHT_MAX + Tune::MOVE_WEIGHT_BONUS, Tune::MOVE_WEIGHT_LIMIT);
+	stepInt(targetLength, Tune::LENGTH_LIMIT_MIN, Tune::LENGTH_LIMIT_MAX);
+	stepInt(growInterval, Tune::GROW_INTERVAL_LIMIT_MIN, Tune::GROW_INTERVAL_LIMIT_MAX);
+	stepInt(growThreshold, Tune::GROW_THRESHOLD_LIMIT_MIN, Tune::GROW_THRESHOLD_LIMIT_MAX);
+	stepFloat(agility, Tune::AGILITY_MAX, Tune::AGILITY_LIMIT_MIN, Tune::AGILITY_LIMIT_MAX);
+	stepInt(biteSize, Tune::BITE_LIMIT_MIN, Tune::BITE_LIMIT_MAX);
+	// Upper bound never below the floor, so the range is never inverted even for a hand-made genome whose
+	// targetLength is under LENGTH_LIMIT_MIN; the min() below then restores mature <= target (I10).
+	stepInt(matureLength, Tune::MATURE_LENGTH_LIMIT_MIN, std::max(int(targetLength), Tune::MATURE_LENGTH_LIMIT_MIN));
+	stepInt(layThreshold, Tune::LAY_THRESHOLD_LIMIT_MIN, Tune::LAY_THRESHOLD_LIMIT_MAX);
+	stepInt(layInterval, Tune::LAY_INTERVAL_LIMIT_MIN, Tune::LAY_INTERVAL_LIMIT_MAX);
+	stepInt(eggEnergy, Tune::EGG_ENERGY_LIMIT_MIN, Tune::EGG_ENERGY_LIMIT_MAX);
+	for (float& w : moveWeight)
+		stepFloat(w, Tune::MOVE_WEIGHT_MAX + Tune::MOVE_WEIGHT_BONUS, Tune::MOVE_WEIGHT_LIMIT_MIN, Tune::MOVE_WEIGHT_LIMIT_MAX);
 
 	matureLength = std::min(matureLength, targetLength);   // targetLength may have shrunk below it (I10)
 }

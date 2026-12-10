@@ -33,5 +33,8 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="calibration.csv" />
+    <None Include="calibration_T1_V1.csv">
+      <Filter>Source Files</Filter>
+    </None>
   </ItemGroup>
 </Project>

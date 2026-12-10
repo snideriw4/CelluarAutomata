@@ -61,6 +61,10 @@
   *                  A zero period or interval divides by zero; period > 4 reads
   *                  past pattern[]; a negative or NaN weight makes
   *                  std::discrete_distribution undefined.
+  *                  These are STRUCTURAL rules (what the code needs). The narrower
+  *                  evolutionary gene limits (Tuning.h, X_LIMIT_MIN/MAX) are
+  *                  guaranteed by Genome::random/mutate and tested in CoreTests;
+  *                  hand-made test genomes may sit outside them.
   *  I11 Randomness. All randomness comes from World::rng. Never put two
   *                  RNG-consuming calls in one argument list (C++ leaves the
   *                  evaluation order unspecified). std:: distributions are not

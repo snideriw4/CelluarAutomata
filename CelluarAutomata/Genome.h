@@ -118,6 +118,8 @@ struct Genome {
      * headType and tailType never mutate.
      *
      * @pre  The genome satisfies I10.
+     * Every gene is clamped to its gene limits [X_LIMIT_MIN, X_LIMIT_MAX] in Tuning.h; matureLength's
+     * upper limit is the worm's own targetLength. Head and tail types never mutate.
      * @post It still satisfies I10 and every gene is within its Tune::*_LIMIT bound.
      * @note The draw order is fixed (gene by gene, in declaration order) and part of the
      *       simulation's behavior: one "does it mutate?" draw per gene, plus step draws
