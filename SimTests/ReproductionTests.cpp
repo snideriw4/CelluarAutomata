@@ -14,6 +14,7 @@
 #include <functional>
 #include <random>
 #include <cmath>
+#include <algorithm>
 
 namespace th {
 
@@ -170,7 +171,10 @@ namespace th {
         check(s, w.validate().empty(), "the family is valid (including the hue range)", w.validate());
 
         for (int t = 0; t < 20; ++t) w.step();
-        check(s, w.lineageHueById() == hue, "a stored hue never changes over a worm's life (or after death)");
+        const std::vector<float> later = w.lineageHueById();     // may be longer: the family can keep laying
+        check(s, later.size() >= hue.size() && std::equal(hue.begin(), hue.end(), later.begin()),
+            "a stored hue never changes over a worm's life (or after death); new births only add entries");
+
     }
 
     /** maxLivingGeneration counts only living worms. */

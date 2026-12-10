@@ -58,7 +58,7 @@ namespace Tune {
     inline constexpr int NEWBORN_ENERGY = 20;    // energy a freshly spawned worm starts with (counted in energyIn)
     // Energy capacity contributed by each segment, indexed by CellType.
     //                                EMPTY HEAD MOVER STOR DEF OFF TAIL
-    inline constexpr int CAPACITY[] = {   0,  20,   5,  50,  5,  5,  0 };
+    inline constexpr int CAPACITY[] = {   0,  50,   5,  50,  5,  5,  5 };
 
     // ---- food production (World::environmentPhase, World::seedFood) ----
     // FOOD_RATE is in milli-energy per tile per tick: 30 means 0.03 energy per tile per tick.
@@ -82,17 +82,18 @@ namespace Tune {
     // Adding a segment costs GROW_COST[type] from the worm's own pool, where type is the segment the
     // growth adds to the body plan (World::growingSegmentType): the pattern type the old tail turns
     // into, or the tail type when a single-cell worm grows its first segment. That energy is destroyed
-    // (energyOut). A worm grows only if it keeps at least 1 energy afterwards AND its energy is at least
-    // its genome's growThreshold percent of its capacity.
+    // (energyOut). A worm grows only if its energy is at least its genome's growThreshold percent of
+    // its capacity AND it keeps at least GROW_RESERVE energy after paying (so growth never strands it).
     // Uniform placeholder (same as the old flat cost): differentiate during calibration.
     //                                EMPTY HEAD MOVER STOR DEF OFF TAIL
     inline constexpr int GROW_COST[] = { 0,  0,   10,  20,  10,  15,  10 };
+    inline constexpr int GROW_RESERVE = 20;    // PLACEHOLDER: energy a worm must still have after paying for a segment
 
     // ---- metabolism (World::metabolismPhase) ----
     // Every tick each living worm pays the sum of UPKEEP over its segments; the energy is
     // destroyed (energyOut). A worm whose energy reaches 0 starves in that same tick.
     //                                EMPTY HEAD MOVER STOR DEF OFF TAIL
-    inline constexpr int UPKEEP[]   = {   0,  3,   2,   0,  2,  1,   0 };
+    inline constexpr int UPKEEP[]   = {   0,  2,   3,   0,  2,  1,   0 };
 
     // ---- movement (World::moveCost, paid in World::metabolismPhase) ----
     // A worm that moves this tick also pays
@@ -175,7 +176,21 @@ namespace Tune {
     static_assert(FOOD_SEED_PERCENT >= 0 && FOOD_SEED_PERCENT <= 100, "seed percent is 0..100");
     static_assert(sizeof(GROW_COST) / sizeof(GROW_COST[0]) == T_COUNT, "GROW_COST needs one entry per CellType");
     static_assert(noNegatives(GROW_COST), "growth costs cannot be negative");
-    static_assert(NEWBORN_ENERGY - GROW_COST[T_TAIL] >= 1, "a newborn must be able to afford its first segment (its tail)");    
+    // ---- growth can always continue (no "dwarf trap") ----
+    // Head and tail types never mutate and every capacity is >= 0, so a body's capacity never shrinks
+    // as it grows. The tightest points are the first two growths: a lone head growing its tail, and a
+    // head+tail growing its first middle segment (any middle type). Both must be affordable at full
+    // energy while keeping the reserve, or worms with that body plan could never grow past it.
+    static_assert(GROW_RESERVE >= 1, "a worm must keep at least 1 energy after growing (I13)");
+    static_assert(GROW_COST[T_TAIL] + GROW_RESERVE <= CAPACITY[T_HEAD],
+        "a full single-head worm must be able to grow its tail and keep GROW_RESERVE");
+    constexpr bool middleSegmentsAffordable() {
+        for (int t = T_MOVER; t <= T_OFFENSE; ++t)
+            if (GROW_COST[t] + GROW_RESERVE > CAPACITY[T_HEAD] + CAPACITY[T_TAIL]) return false;
+        return true;
+    }
+    static_assert(middleSegmentsAffordable(),
+        "a full head+tail worm must be able to grow any middle segment and keep GROW_RESERVE (dwarf trap)");
     static_assert(NEWBORN_ENERGY > UPKEEP[T_HEAD], "a newborn must survive its first tick");
     static_assert(MOVE_COST_BASE >= 0 && MOVE_DRAG_SEGMENTS >= 1 && MOVER_REDUCTION >= 0 && MOVE_COST_MIN >= 0,
         "move cost parameters must be non-negative and the drag divisor at least 1");

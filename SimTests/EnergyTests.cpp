@@ -304,21 +304,22 @@ namespace th {
         check(s, w.totalEnergy() == w.energyIn() - w.energyOut(), "the ledger balances after a growth step");
     }
 
-    /** A worm must keep at least 1 energy: with exactly growCost it moves but does not grow. */
+    /** A worm must keep GROW_RESERVE after paying: one short of cost + reserve it moves but does not grow. */
     static void testCannotGrowWithoutEnoughEnergy(Stats& s) {
         World w = makeGrower(5, 0);
         const int cost = w.growCost(w.orgs[0]);
-        setEnergy(w, w.orgs[0], cost);
+        setEnergy(w, w.orgs[0], cost + Tune::GROW_RESERVE - 1);
         const int head = w.orgs[0].body.front();
         stepStraight(w);
-        check(s, w.orgs[0].body.size() == 1, "a worm with only growCost energy does not grow");
+        check(s, w.orgs[0].body.size() == 1, "a worm one short of growCost + GROW_RESERVE does not grow");
         check(s, w.orgs[0].body.front() != head, "...but it still moves");
-        check(s, w.orgs[0].energy == cost && w.segmentsGrown == 0, "...and pays nothing");
+        check(s, w.orgs[0].energy == cost + Tune::GROW_RESERVE - 1 && w.segmentsGrown == 0, "...and pays nothing");
 
         World r = makeGrower(5, 0);
-        setEnergy(r, r.orgs[0], r.growCost(r.orgs[0]) + 1);
+        setEnergy(r, r.orgs[0], r.growCost(r.orgs[0]) + Tune::GROW_RESERVE);
         stepStraight(r);
-        check(s, r.orgs[0].body.size() == 2 && r.orgs[0].energy == 1, "with growCost + 1 it grows and is left with exactly 1");
+        check(s, r.orgs[0].body.size() == 2 && r.orgs[0].energy == Tune::GROW_RESERVE,
+            "with growCost + GROW_RESERVE it grows and keeps exactly the reserve");
     }
 
     /** growThreshold: energy must be at least that percent of capacity. */

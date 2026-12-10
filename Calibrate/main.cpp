@@ -31,12 +31,15 @@
 struct Config {
     int width = 225, height = 150;     // the app's world size
     int worms = 100;                    // spawnRandom count at the start
+    int warmup = 500;                  // ticks of food growth with no worms before spawning (the app's idle time)
+    int inject = 0;                    // spawnRandom this many more worms ...
+    int injectEvery = 0;               // ... every this many ticks (0 = never), like pressing S in the app
     int ticks = 20000;                 // ticks per run (a run also stops at extinction)
     int every = 500;                   // ticks per census row
     int seeds = 3;                     // runs per map, seeds firstSeed, firstSeed+1, ...
     uint32_t firstSeed = 1000;
     int infantAge = 50;                // deaths younger than this many ticks are infant deaths
-    std::string map = "Stripes";           // a preset name, or "all"
+    std::string map = "Uniform";           // a preset name, or "all"
     std::string out = "calibration.csv";
     int validate = 0;                  // run World::validate() every this many ticks; 0 = never
 };
@@ -130,7 +133,10 @@ static bool parseArgs(int argc, char** argv, Config& cfg) {
         const int n = std::atoi(val.c_str());
         if (key == "width")     cfg.width = n;
         else if (key == "height")    cfg.height = n;
-        else if (key == "worms")     cfg.worms = n;
+        else if (key == "worms")     cfg.worms < 0 || cfg.warmup < 0 || cfg.inject < 0 || cfg.injectEvery < 0;
+        else if (key == "warmup")      cfg.warmup = n;
+        else if (key == "inject")      cfg.inject = n;
+        else if (key == "injectEvery") cfg.injectEvery = n;
         else if (key == "ticks")     cfg.ticks = n;
         else if (key == "every")     cfg.every = n;
         else if (key == "seeds")     cfg.seeds = n;
@@ -168,12 +174,20 @@ static bool runOne(const Config& cfg, const Fert::Map& map, uint32_t seed,
     w.rng.seed(seed);
     w.setFertility(Fert::rasterize(map, cfg.width, cfg.height));   // draws no random numbers
     w.seedFood(Tune::FOOD_SEED_PERCENT);
+    for (int t = 0; t < cfg.warmup; ++t) w.step();               // food builds up with nobody eating it
     w.spawnRandom(cfg.worms);
 
-    Census prev = takeCensus(w, 0, uint64_t(cfg.infantAge));
+    Census prev = takeCensus(w, w.tick, uint64_t(cfg.infantAge));
+    const bool injecting = cfg.inject > 0 && cfg.injectEvery > 0;
+    int peakAlive = w.aliveCount();
+    uint64_t peakTick = w.tick;
+    long long totalInfant = 0;
     bool ok = true;
     for (int t = 1; t <= cfg.ticks; ++t) {
+        if (injecting && t % cfg.injectEvery == 0) w.spawnRandom(cfg.inject);
         w.step();
+        const int alive = w.aliveCount();
+        if (alive > peakAlive) { peakAlive = alive; peakTick = w.tick; }
         if (cfg.validate > 0 && t % cfg.validate == 0) {
             const std::string err = w.validate();
             if (!err.empty()) {
@@ -183,11 +197,12 @@ static bool runOne(const Config& cfg, const Fert::Map& map, uint32_t seed,
                 break;
             }
         }
-        const bool extinct = w.aliveCount() == 0;
+        const bool extinct = alive == 0 && !injecting;           // with injection, more worms are coming
         if (t % cfg.every == 0 || extinct || t == cfg.ticks) {
             const Census now = takeCensus(w, prev.tick, uint64_t(cfg.infantAge));
             const Window window{ now, prev, double(now.tick - prev.tick), map.name, seed };
             writeLine(csv, cols, &window);
+            totalInfant += now.windowInfant;
             prev = now;
             if (extinct) break;
         }
@@ -196,10 +211,13 @@ static bool runOne(const Config& cfg, const Fert::Map& map, uint32_t seed,
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     const Census& c = prev;                      // the last row written
     const double n = c.alive > 0 ? double(c.alive) : 1.0;
-    std::printf("  %-8s seed %-5u tick %6llu  alive %5d  lineages %3d (top %4.0f%%)  gen %4u  "
+    std::printf("  %-8s seed %-5u tick %6llu  alive %5d (peak %5d @%6llu)  births %6llu  deaths %6llu "
+        "(starved %llu, combat %llu, infant %lld)  lineages %3d (top %3.0f%%)  gen %4u  "
         "M/S/D/O/X %3.0f/%3.0f/%3.0f/%3.0f/%3.0f%%  %s  %.1fs\n",
-        map.name.c_str(), seed, (unsigned long long)c.tick, c.alive, c.lineages,
-        100.0 * c.largestLineageShare, c.maxGeneration,
+        map.name.c_str(), seed, (unsigned long long)c.tick, c.alive, peakAlive, (unsigned long long)peakTick,
+        (unsigned long long)c.births, (unsigned long long)c.deaths,
+        (unsigned long long)c.starvations, (unsigned long long)(c.deaths - c.starvations), totalInfant,
+        c.lineages, 100.0 * c.largestLineageShare, c.maxGeneration,
         100.0 * c.strategy[STRAT_MOVER] / n, 100.0 * c.strategy[STRAT_STORAGE] / n,
         100.0 * c.strategy[STRAT_DEFENSE] / n, 100.0 * c.strategy[STRAT_OFFENSE] / n,
         100.0 * c.strategy[STRAT_MIXED] / n,

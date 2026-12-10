@@ -31,4 +31,7 @@
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>
+  <ItemGroup>
+    <None Include="calibration.csv" />
+  </ItemGroup>
 </Project>

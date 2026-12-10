@@ -491,7 +491,7 @@ struct World {
      *
      * Pushes the target as the new head and updates facing. The worm GROWS if all of
      * these hold: it is below its target length; tick - lastGrowTick >= growInterval; it would
-     * still have at least 1 energy after paying growCost(o); and its energy is at
+     * still have at least Tune::GROW_RESERVE energy after paying growCost(o); and its energy is at
      * least growThreshold percent of its capacity. Growing keeps the tail cell, adds a
      * segment to hp at the BACK, takes growCost(o) from the worm's pool and counts it in
      * energyOut (the energy is destroyed). Otherwise the tail cell is cleared and

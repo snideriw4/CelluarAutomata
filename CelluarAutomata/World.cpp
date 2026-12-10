@@ -386,7 +386,7 @@ void World::applyMove(Organism& o, uint32_t id, const Intent& in) {
         && (tick - o.lastGrowTick >= o.genome.growInterval);
     const int cost = growCost(o);               // priced BEFORE the body changes length
     const bool grow = wantsToGrow
-        && o.energy - cost >= 1
+        && o.energy - cost >= Tune::GROW_RESERVE                // growth never strands the worm
         && o.energy * 100 >= int(o.genome.growThreshold) * energyCapacity(o);
 
     o.body.push_front(in.target);
