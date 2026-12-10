@@ -94,7 +94,7 @@ namespace Tune {
     // Every tick each living worm pays the sum of UPKEEP over its segments; the energy is
     // destroyed (energyOut). A worm whose energy reaches 0 starves in that same tick.
     //                                EMPTY HEAD MOVER STOR DEF OFF TAIL
-    inline constexpr int UPKEEP[]   = {   0,  2,   3,   0,  2,  1,   0 };
+    inline constexpr int UPKEEP[]   = {   0,  2,   2,   1,  2,  1,   0 };
 
     // ---- movement (World::moveCost, paid in World::metabolismPhase) ----
     // A worm that moves this tick also pays
