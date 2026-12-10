@@ -3,6 +3,7 @@
  * @brief Implementation of the census. Contracts are documented in Census.h.
  */
 #include "Census.h"
+#include "Tuning.h"
 #include <algorithm>
 #include <vector>
 
@@ -15,14 +16,18 @@ namespace {
     }
 }
 
-Strategy classifyStrategy(const Genome& g) {
+Strategy classifyBody(const Organism& o) {
+    const int len = int(o.body.size());
+    const int middle = len - 2;                          // segments between head and tail
+    if (middle < 1) return STRAT_NONE;
     int count[T_COUNT] = {};
-    const int p = std::clamp(int(g.period), 1, Genome::PATTERN_SLOTS);
-    for (int i = 0; i < p; ++i)
-        if (g.pattern[i] < T_COUNT) ++count[g.pattern[i]];
+    for (int i = 1; i <= middle; ++i) {
+        const uint8_t t = o.genome.typeAt(i, len);
+        if (t < T_COUNT) ++count[t];
+    }
     const uint8_t types[4] = { T_MOVER, T_STORAGE, T_DEFENSE, T_OFFENSE };   // same order as Strategy
     for (int s = 0; s < 4; ++s)
-        if (2 * count[types[s]] > p) return Strategy(s);
+        if (2 * count[types[s]] > middle) return Strategy(s);
     return STRAT_MIXED;
 }
 
@@ -34,6 +39,8 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
     std::vector<double> runway, mealGap, lifespan;
     std::vector<uint32_t> founder(w.orgs.size() + 1, 0);       // index = organism id (I1)
     std::vector<uint32_t> livingInLineage(w.orgs.size() + 1, 0);
+    std::vector<int> lengthCount;                                // index = body length
+    int atFloor = 0, adults = 0;
 
     for (size_t k = 0; k < w.orgs.size(); ++k) {
         const Organism& o = w.orgs[k];
@@ -66,7 +73,16 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
         const double burn = double(w.upkeepCost(o) + w.moveCost(o)) + double(w.agilityCostMilli(o)) / 1000.0;
         runway.push_back(burn > 0.0 ? double(o.energy) / burn : 1.0e9);
         mealGap.push_back(double(w.tick - o.lastAteTick));
-        ++c.strategy[classifyStrategy(g)];
+        ++c.strategy[classifyBody(o)];
+        const int len = int(o.body.size());
+        for (int i = 1; i <= len - 2; ++i) {
+            const uint8_t t = g.typeAt(i, len);
+            if (t < T_COUNT) ++c.segments[t];
+        }
+        if (size_t(len) >= lengthCount.size()) lengthCount.resize(size_t(len) + 1, 0);
+        ++lengthCount[size_t(len)];
+        if (g.targetLength == Tune::LENGTH_LIMIT_MIN) ++atFloor;
+        if (len >= int(g.matureLength)) ++adults;
 
         c.targetLength += g.targetLength;   c.matureLength += g.matureLength;
         c.agility += g.agility;             c.biteSize += g.biteSize;
@@ -81,12 +97,17 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
         const double n = double(c.alive);
         for (double* m : { &c.meanLength, &c.meanFullness, &c.meanAge, &c.meanGeneration,
                            &c.targetLength, &c.matureLength, &c.agility, &c.biteSize, &c.growThreshold,
-                           &c.layThreshold, &c.layInterval, &c.eggEnergy, &c.stayShare })
-            *m /= n;
+                           &c.layThreshold, &c.layInterval, &c.eggEnergy, &c.stayShare }) *m /= n;
         uint32_t largest = 0;
         for (uint32_t count : livingInLineage)
             if (count > 0) { ++c.lineages; largest = std::max(largest, count); }
         c.largestLineageShare = double(largest) / n;
+
+        c.atFloorShare = double(atFloor) / n;
+        c.adultShare = double(adults) / n;
+        int best = 0;
+        for (size_t L = 0; L < lengthCount.size(); ++L)
+            if (lengthCount[L] > best) { best = lengthCount[L]; c.lengthMode = int(L); }   // strict >: ties keep the shorter
     }
 
     std::sort(runway.begin(), runway.end());

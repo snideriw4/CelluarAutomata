@@ -66,6 +66,11 @@ static std::string whole(long long v) { return std::to_string(v); }
 static std::vector<Column> makeColumns() {
     auto share = [](const Window& x, int s) { return x.now.alive > 0 ? double(x.now.strategy[s]) / x.now.alive : 0.0; };
     auto rate = [](const Window& x, int64_t now, int64_t prev) { return double(now - prev) / x.ticks; };
+    auto segShare = [](const Window& x, int type) {
+        int total = 0;
+        for (int t = T_MOVER; t <= T_OFFENSE; ++t) total += x.now.segments[t];
+        return total > 0 ? double(x.now.segments[type]) / total : 0.0;
+        };
     return {
         // identity
         { "map",            [](const Window& x) { return x.map; } },
@@ -98,6 +103,15 @@ static std::vector<Column> makeColumns() {
         { "s_defense",      [=](const Window& x) { return num(share(x, STRAT_DEFENSE)); } },
         { "s_offense",      [=](const Window& x) { return num(share(x, STRAT_OFFENSE)); } },
         { "s_mixed",        [=](const Window& x) { return num(share(x, STRAT_MIXED)); } },
+        { "s_none",         [=](const Window& x) { return num(share(x, STRAT_NONE)); } },
+        // body composition: share of all living middle segments, by type
+        { "seg_mover",      [=](const Window& x) { return num(segShare(x, T_MOVER)); } },
+        { "seg_storage",    [=](const Window& x) { return num(segShare(x, T_STORAGE)); } },
+        { "seg_defense",    [=](const Window& x) { return num(segShare(x, T_DEFENSE)); } },
+        { "seg_offense",    [=](const Window& x) { return num(segShare(x, T_OFFENSE)); } },
+        { "len_mode",       [](const Window& x) { return whole(x.now.lengthMode); } },
+        { "floor_share",    [](const Window& x) { return num(x.now.atFloorShare); } },
+        { "adult_share",    [](const Window& x) { return num(x.now.adultShare); } },
         // lineages
         { "lineages",       [](const Window& x) { return whole(x.now.lineages); } },
         { "lineage_top",    [](const Window& x) { return num(x.now.largestLineageShare); } },
@@ -213,14 +227,14 @@ static bool runOne(const Config& cfg, const Fert::Map& map, uint32_t seed,
     const double n = c.alive > 0 ? double(c.alive) : 1.0;
     std::printf("  %-8s seed %-5u tick %6llu  alive %5d (peak %5d @%6llu)  births %6llu  deaths %6llu "
         "(starved %llu, combat %llu, infant %lld)  lineages %3d (top %3.0f%%)  gen %4u  "
-        "M/S/D/O/X %3.0f/%3.0f/%3.0f/%3.0f/%3.0f%%  %s  %.1fs\n",
+        "M/S/D/O/X/- %3.0f/%3.0f/%3.0f/%3.0f/%3.0f/%3.0f%%  %s  %.1fs\n",
         map.name.c_str(), seed, (unsigned long long)c.tick, c.alive, peakAlive, (unsigned long long)peakTick,
         (unsigned long long)c.births, (unsigned long long)c.deaths,
         (unsigned long long)c.starvations, (unsigned long long)(c.deaths - c.starvations), totalInfant,
         c.lineages, 100.0 * c.largestLineageShare, c.maxGeneration,
         100.0 * c.strategy[STRAT_MOVER] / n, 100.0 * c.strategy[STRAT_STORAGE] / n,
         100.0 * c.strategy[STRAT_DEFENSE] / n, 100.0 * c.strategy[STRAT_OFFENSE] / n,
-        100.0 * c.strategy[STRAT_MIXED] / n,
+        100.0 * c.strategy[STRAT_MIXED] / n, 100.0 * c.strategy[STRAT_NONE] / n,
         c.alive == 0 ? "EXTINCT" : "       ", secs);
     return ok;
 }

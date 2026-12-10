@@ -12,13 +12,15 @@
 #include "World.h"
 
  /**
-  * @brief Coarse strategy of a genome: the middle-segment type that fills MORE than half of its
-  *        repeating pattern (pattern[0..period-1]); Mixed if no type does.
+  * @brief Coarse strategy of a worm's BODY: the middle-segment type that makes up MORE than half of
+  *        the middle segments it actually has (typeAt(1..length-2)); Mixed if no type does; None if
+  *        it has no middle segments yet (length 1 or 2). Only expressed segments count: a length-3
+  *        worm with pattern [Storage, Mover] is Storage.
   */
-enum Strategy : uint8_t { STRAT_MOVER = 0, STRAT_STORAGE, STRAT_DEFENSE, STRAT_OFFENSE, STRAT_MIXED, STRAT_COUNT };
+enum Strategy : uint8_t { STRAT_MOVER = 0, STRAT_STORAGE, STRAT_DEFENSE, STRAT_OFFENSE, STRAT_MIXED, STRAT_NONE, STRAT_COUNT };
 
-/** @brief Classify a genome (see Strategy). Pure. Called by: takeCensus, tests. */
-Strategy classifyStrategy(const Genome& g);
+/** @brief Classify an organism by its current body (see Strategy). Reads only body.size() and the genome. Pure. Called by: takeCensus, tests. */
+Strategy classifyBody(const Organism& o);
 
 /** @brief One snapshot. "Living" fields cover living worms only; window fields cover deaths at or after sinceTick. */
 struct Census {
@@ -38,8 +40,14 @@ struct Census {
     int windowDeaths = 0, windowStarved = 0, windowCombat = 0, windowInfant = 0;   // infant: age at death < infantAge
     double windowLifespanMedian = 0;
 
-    // ---- strategy mix (living), indexed by Strategy ----
+    // ---- strategy mix (living), by expressed body, indexed by Strategy ----
     int strategy[STRAT_COUNT] = {};
+
+    // ---- body composition (living) ----
+    int segments[T_COUNT] = {};          // middle segments by CellType, over all living worms (head/tail excluded)
+    int lengthMode = 0;                  // most common body length; ties go to the shorter
+    double atFloorShare = 0;             // 0..1: targetLength gene == Tune::LENGTH_LIMIT_MIN
+    double adultShare = 0;               // 0..1: body length >= its matureLength (can lay)
 
     // ---- lineages (living, grouped by generation-0 founder) ----
     int lineages = 0;

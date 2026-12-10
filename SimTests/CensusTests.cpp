@@ -5,6 +5,7 @@
  * Dependencies: TestHarness.h (setEnergy, setFood), Census.h. Called by: main.cpp.
  */
 #include "TestHarness.h"
+#include "Tuning.h"
 #include "Census.h"
 #include <cmath>
 
@@ -22,13 +23,24 @@ namespace th {
         return g;
     }
 
-    /** Strategy is the type filling more than half the pattern, else Mixed. */
-    static void testClassifyStrategy(Stats& s) {
-        check(s, classifyStrategy(patterned({ T_STORAGE }, 5)) == STRAT_STORAGE, "a pure storage pattern is Storage");
-        check(s, classifyStrategy(patterned({ T_MOVER, T_MOVER, T_STORAGE }, 5)) == STRAT_MOVER, "two movers out of three is Mover");
-        check(s, classifyStrategy(patterned({ T_MOVER, T_STORAGE }, 5)) == STRAT_MIXED, "an even split is Mixed");
-        check(s, classifyStrategy(patterned({ T_DEFENSE, T_DEFENSE, T_DEFENSE, T_OFFENSE }, 5)) == STRAT_DEFENSE,
-            "three defense out of four is Defense");
+    /** @brief An organism with genome g and a body of `len` segments (positions do not matter for classification). */
+    static Organism bodyOf(const Genome& g, int len) {
+        Organism o;
+        o.genome = g;
+        o.body.assign(size_t(len), 0);
+        o.hp.assign(size_t(len), Tune::SEGMENT_HP);
+        return o;
+    }
+
+    /** Strategy comes from the middle segments the body actually has, not from the whole pattern. */
+    static void testClassifyBody(Stats& s) {
+        const Genome sm = patterned({ T_STORAGE, T_MOVER }, 9);
+        check(s, classifyBody(bodyOf(sm, 3)) == STRAT_STORAGE, "length 3 expresses only pattern[0]: [S M] is Storage, not Mixed");
+        check(s, classifyBody(bodyOf(sm, 5)) == STRAT_STORAGE, "length 5 expresses S M S: two storage out of three is Storage");
+        check(s, classifyBody(bodyOf(sm, 4)) == STRAT_MIXED, "length 4 expresses S M: an even split is Mixed");
+        check(s, classifyBody(bodyOf(sm, 2)) == STRAT_NONE && classifyBody(bodyOf(sm, 1)) == STRAT_NONE,
+            "no middle segments (length 1 or 2) is None");
+        check(s, classifyBody(bodyOf(patterned({ T_DEFENSE }, 9), 6)) == STRAT_DEFENSE, "four defense segments is Defense");
     }
 
     /** An empty world gives an all-zero census without failing. */
@@ -47,8 +59,8 @@ namespace th {
         w.spawn(77, patterned({ T_MOVER, T_STORAGE }, 8));
         const Census c = takeCensus(w, 0, 50);
         check(s, c.alive == 3 && c.organisms == 3, "three living worms are counted");
-        check(s, c.strategy[STRAT_STORAGE] == 1 && c.strategy[STRAT_MOVER] == 1 && c.strategy[STRAT_MIXED] == 1,
-            "the strategy mix counts one Storage, one Mover, one Mixed");
+        check(s, c.strategy[STRAT_NONE] == 3 && c.segments[T_STORAGE] == 0 && c.lengthMode == 1,
+            "freshly spawned single cells have no middle segments: all None, length 1");
         check(s, std::fabs(c.targetLength - 6.0) < 1e-9 && std::fabs(c.stayShare - 1.0) < 1e-9,
             "gene means are averages over the living (target length 6, stay share 1)");
         check(s, c.lineages == 3 && std::fabs(c.largestLineageShare - 1.0 / 3.0) < 1e-9,
@@ -114,15 +126,43 @@ namespace th {
             "the census copies the cumulative counters and the ledger");
     }
 
+    /** @brief Grow orgs[k] by hand onto `cells` (each must be empty), keeping I3 and I5. */
+    static void growOnto(World& w, size_t k, std::initializer_list<int> cells) {
+        Organism& o = w.orgs[k];
+        for (int c : cells) { o.body.push_back(c); o.hp.push_back(Tune::SEGMENT_HP); }
+        w.retype(o, uint32_t(k + 1));
+    }
+
+    /** Segment counts, the most common length, and the at-floor and adult shares are computed from real bodies. */
+    static void testBodyComposition(Stats& s) {
+        World w(10, 10);
+        w.spawn(11, patterned({ T_STORAGE }, Tune::LENGTH_LIMIT_MIN));   // length 3: H S T, at the floor
+        w.spawn(44, patterned({ T_MOVER, T_DEFENSE }, 6));               // length 4: H M D T
+        w.spawn(77, patterned({ T_OFFENSE }, 6));                        // length 3: H O T, not yet mature
+        growOnto(w, 0, { 12, 13 });
+        growOnto(w, 1, { 45, 46, 47 });
+        growOnto(w, 2, { 78, 79 });
+        w.orgs[2].genome.matureLength = 4;
+        const Census c = takeCensus(w, 0, 50);
+        check(s, c.strategy[STRAT_STORAGE] == 1 && c.strategy[STRAT_MIXED] == 1 && c.strategy[STRAT_OFFENSE] == 1,
+            "bodies classify as Storage, Mixed (M D) and Offense");
+        check(s, c.segments[T_STORAGE] == 1 && c.segments[T_MOVER] == 1 && c.segments[T_DEFENSE] == 1 && c.segments[T_OFFENSE] == 1,
+            "each middle segment is counted once by type; heads and tails are not counted");
+        check(s, c.lengthMode == 3, "the most common length is 3 (two of three worms)");
+        check(s, std::fabs(c.atFloorShare - 1.0 / 3.0) < 1e-9 && std::fabs(c.adultShare - 2.0 / 3.0) < 1e-9,
+            "one worm in three is at the length floor; two in three have reached their mature length");
+    }
+
     void runCensusTests(Stats& s) {
         std::printf("[census]\n");
-        testClassifyStrategy(s);
+        testClassifyBody(s);
         testEmptyCensus(s);
         testCountsAndMeans(s);
         testLineagesFollowFounders(s);
         testDeathWindow(s);
         testRunwayAndMealGap(s);
         testCumulativeCounters(s);
+        testBodyComposition(s);
     }
 
 } // namespace th
