@@ -42,10 +42,13 @@
   *                  Organism::body / Organism::hp. grid.hp is a render-only
   *                  mirror; never use it for simulation logic.
   *  I7  Phases.     DECIDE may mutate only the RNG and scratch buffers. RESOLVE
-  *                  may mutate only scratch buffers and stats. Only APPLY, EAT,
-  *                  METABOLISM, LAY and ENVIRONMENT change world state.
+  *                  may mutate only the RNG (second-step picks, T3), scratch
+  *                  buffers and stats. Only APPLY, EAT, METABOLISM, LAY and 
+  *                  ENVIRONMENT change world state.
   *  I8  Targets.    decide() only targets cells that are EMPTY in the snapshot,
   *                  and resolve gives each cell at most one winner, so APPLY
+  *                  (counting a two-stepper's pass cell as one of its cells: a
+  *                  pass cell is owned outright and is never anyone's final cell),
   *                  moves can never overlap. Letting a head target an occupied
   *                  cell (for example a tail that is about to move) breaks this
   *                  guarantee and requires changes to resolve.
@@ -180,6 +183,10 @@ struct World {
 
     // scratch buffers reused every tick
     std::vector<Intent> intents, winners;
+    std::vector<Intent> finals;            // RESOLVE round 2: claims on final cells
+    std::vector<size_t> passWinners;       // RESOLVE: indices into intents of two-steppers that own their pass cell
+    std::vector<uint32_t> passOwner;       // per cell: id of the two-stepper passing through it this tick, else 0
+    std::vector<int> passCells;            // cells marked in passOwner this tick (cleared at the end of RESOLVE)
     std::vector<int> damage;
     std::vector<uint8_t> moved;   // per organism id: 1 if that worm moved in the current tick (set by step)
     std::vector<uint16_t> foodSnapshot;   // grid.food as it was when diffuseFood began (read-only during it)
@@ -382,9 +389,12 @@ struct World {
      * max(Tune::MOVE_COST_MIN, MOVE_COST_BASE + length / MOVE_DRAG_SEGMENTS - MOVER_REDUCTION * movers),
      * where length is the number of segments and movers the number of T_MOVER segments (by the
      * genome's types, see I4). Longer bodies cost more to drag; mover segments reduce the cost.
-     * Pure; O(length). Called by: metabolismPhase, tests.
+     * Pure; O(length). Called by: metabolismPhase, tests. Calls: moverCount.
      */
     int moveCost(const Organism& o) const;
+
+    /** @brief Number of T_MOVER segments in the worm's body (by the genome's types, I4). Pure; O(length). Called by: moveCost, decide, tests. */
+    int moverCount(const Organism& o) const;
 
     /**
      * @brief Agility upkeep per tick, in milli-energy: agility * Tune::AGILITY_UPKEEP_MILLI,
@@ -478,13 +488,49 @@ struct World {
      * agility + Tune::SIZE_BONUS / bodyLength + Tune::JITTER * U(0,1).
      *
      * Reads: grid.type, grid.neighbor, o.body, o.facing, o.genome.
+     * A worm with movers that moves then rolls for a second step (T3): out.twoStep is set with
+     * chance min(Tune::DOUBLE_STEP_MAX, movers * Tune::DOUBLE_STEP_PER_MOVER). The second cell
+     * is NOT chosen here; resolvePhase picks it after the priority round.
      * Writes: only `out` and the RNG (I7). RNG use: nothing when boxed in; the
-     * weighted pick when it stays; the pick plus the score jitter when it moves.
+     * weighted pick when it stays; the pick plus the score jitter when it moves; plus one
+     * more draw (the second-step roll) when it moves and has at least one mover.
      * Called by: step (DECIDE). Calls: HexGrid::neighbor.
      * @pre  o.body is non-empty (front() is used).
      * @post out.target is empty in the snapshot (I8).
      */
     bool decide(const Organism& o, uint32_t id, Intent& out);
+
+    /**
+     * @brief RESOLVE: turn `intents` into `winners`, accumulating collision damage and `contests`.
+     *
+     * Round 1 (priority): intents grouped by first cell. In a group containing a two-stepper, the
+     * two-steppers contest by score; the best OWNS the cell (passOwner) and every other intent in
+     * the group loses, whatever its score. A two-stepper that loses here does not move.
+     * Second steps: each owner, in id order, picks its second cell with decideSecondStep.
+     * Round 2 (final cells): single-steppers from groups without a two-stepper, plus second cells,
+     * grouped by final cell (finalCell); the best score wins (ties: lowest id). A two-stepper that
+     * loses its second cell stays on its pass cell. In both rounds, a cell wanted by two or more
+     * intents is one contest, and every loser deals max(0, its attack - the winner's defense) to the
+     * winner (`damage`, indexed by organism id).
+     * @post Every cell is in at most one winner's path (I8). passOwner is all zeros again.
+     * With no two-steppers this is exactly the old single round (same order, ties and draws).
+     * Mutates: intents (sorted), winners, finals, passWinners, passOwner, passCells, damage,
+     * contests, rng (second-step picks only). Called by: step (RESOLVE), tests.
+     */
+    void resolvePhase();
+
+    /**
+     * @brief Pick a two-stepper's second step from its pass cell `in.target`, with its move weights.
+     * Candidates are the pass cell's neighbors that were empty in the snapshot and are nobody's pass
+     * cell (passOwner == 0), relative to the facing after step one; Genome::STAY means stop on the
+     * pass cell. Returns false (and draws nothing) when there is no candidate; false after one draw
+     * when it picks STAY; true with in.rel2 / in.target2 set otherwise.
+     * Called by: resolvePhase, tests.
+     */
+    bool decideSecondStep(const Organism& o, Intent& in);
+
+    /** @brief The cell an intent ends on if it wins everything: target2 if set, else target. */
+    static int finalCell(const Intent& in) { return in.target2 >= 0 ? in.target2 : in.target; }
 
     // ---- phase 3 helper: perform an (already approved) move ----
     /**
@@ -493,9 +539,12 @@ struct World {
      * @param id Its organism id (index + 1).
      * @param in Its winning intent (target must be empty and adjacent to head).
      *
-     * Pushes the target as the new head and updates facing. The worm GROWS if all of
-     * these hold: it is below its target length; tick - lastGrowTick >= growInterval; it would
-     * still have at least Tune::GROW_RESERVE energy after paying growCost(o); and its energy is at
+     * Pushes the target as the new head and updates facing. 
+     * A two-stepper that won its second cell (in.target2 >= 0) steps onto target, then target2,
+     * turning after each. Growth is checked ONCE, before the body changes; the tail is popped once
+     * per step, minus one if it grew, so a two-step move grows the body by at most one segment. 
+     * The worm GROWS if all of these hold: it is below its target length; tick - lastGrowTick >= growInterval; 
+     * it would still have at least Tune::GROW_RESERVE energy after paying growCost(o); and its energy is at
      * least growThreshold percent of its capacity. Growing keeps the tail cell, adds a
      * segment to hp at the BACK, takes growCost(o) from the worm's pool and counts it in
      * energyOut (the energy is destroyed). Otherwise the tail cell is cleared and
@@ -582,11 +631,10 @@ struct World {
      * @brief Advance the world by one tick.
      *
      * 1. DECIDE:  each alive worm proposes a move (or stays) from the same snapshot.
-     * 2. RESOLVE: intents are sorted by target cell; per cell the highest score
-     *             wins. Each losing worm contributes max(0, its attack - the
-     *             winner's defense) damage to the winner (accumulated in
-     *             `damage`, indexed by organism id). `contests` counts cells
-     *             claimed by two or more worms.
+     * 2. RESOLVE: resolvePhase. A priority round gives each two-stepper's pass cell to the best
+     *             two-stepper wanting it; owners then pick their second cell; final cells are
+     *             contested by score. Every loser deals max(0, its attack - the winner's defense)
+     *             to the winner (`damage`). `contests` counts cells claimed by two or more worms.
      * 3. APPLY:   winners move; then damage is subtracted from head HP
      *             (hp[0]); worms with hp[0] <= 0 are killed.
      * 4. EAT:         living heads eat from their tile (eatPhase).

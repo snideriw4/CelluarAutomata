@@ -36,5 +36,8 @@
     <None Include="calibration_T1_V1.csv">
       <Filter>Source Files</Filter>
     </None>
+    <None Include="calibration_preT3.csv">
+      <Filter>Source Files</Filter>
+    </None>
   </ItemGroup>
 </Project>

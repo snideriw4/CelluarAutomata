@@ -105,6 +105,12 @@ namespace Tune {
     inline constexpr int MOVE_DRAG_SEGMENTS = 3;   // every this-many segments add 1 to the cost
     inline constexpr int MOVER_REDUCTION    = 3;   // each mover segment removes this much
     inline constexpr int MOVE_COST_MIN      = 1;
+    // ---- second steps (World::decide, World::resolvePhase) ----
+    // A worm with movers may take two steps in one tick: it becomes a two-stepper with chance
+    // min(DOUBLE_STEP_MAX, movers * DOUBLE_STEP_PER_MOVER). Its first cell is claimed in a priority
+    // round, its second is contested normally. One move cost per tick, whatever the number of steps.
+    inline constexpr float DOUBLE_STEP_PER_MOVER = 0.15f;   // PLACEHOLDER, untuned
+    inline constexpr float DOUBLE_STEP_MAX = 0.75f;   // PLACEHOLDER, untuned
 
     // ---- agility upkeep (World::agilityCostMilli, paid in World::metabolismPhase) ----
     // Every tick, moving or not, a living worm pays AGILITY_UPKEEP_MILLI milli-energy per unit of
@@ -240,4 +246,6 @@ namespace Tune {
     static_assert(LENGTH_MIN >= LENGTH_LIMIT_MIN, "the starting targetLength range must lie inside its mutation limits");
     static_assert(MATURE_LENGTH_MIN >= MATURE_LENGTH_MIN, "the starting matureLength range must lie inside its mutation limits");
     static_assert(LENGTH_LIMIT_MIN >= MATURE_LENGTH_MIN, "targetLength must be able to reach the mature-length floor");
+    static_assert(DOUBLE_STEP_PER_MOVER >= 0.0f && DOUBLE_STEP_MAX >= 0.0f && DOUBLE_STEP_MAX <= 1.0f,
+        "second-step odds are probabilities");
 }

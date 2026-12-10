@@ -59,6 +59,9 @@ struct Organism {
 struct Intent {
     uint32_t id;      // organism id (index + 1, I1)
     int      rel;     // chosen direction relative to facing at decide time, 0..5 (never Genome::STAY)
-    int      target;  // flat grid index of the cell it wants to enter (empty in the snapshot, I8)
-    float    score;   // contest strength if another worm wants the same cell
+    int      target;  // first cell: flat grid index, empty in the snapshot (I8). A two-stepper's pass cell.
+    float    score;   // contest strength if another worm wants the same cell (both rounds)
+    bool     twoStep = false;   // rolled a second step in DECIDE (T3); its first cell goes to the priority round
+    int      rel2 = -1;         // second direction, relative to the facing after step one; -1 = no second step
+    int      target2 = -1;      // second cell, or -1. Set in RESOLVE (World::decideSecondStep), never in DECIDE
 };

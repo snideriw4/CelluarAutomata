@@ -319,6 +319,150 @@ namespace th {
         for (int i = 0; i < Genome::MOVE_OPTIONS; ++i) same = same && ga.moveWeight[i] == gb.moveWeight[i];
         check(s, same, "two runs from the same seed mutate identically");
     }
+        
+// ---------------------------- Second steps (T3) ----------------------------
+
+    /** @brief A genome that only ever steps straight ahead (rel 0) and never stays. */
+    static Genome straightOnly(uint8_t middle, int targetLength) {
+        Genome g;
+        g.period = 1;
+        g.pattern[0] = middle;
+        g.targetLength = uint8_t(targetLength);
+        for (float& x : g.moveWeight) x = 0.0f;
+        g.moveWeight[0] = 1.0f;
+        return g;
+    }
+
+    /** @brief Spawn at `cell` facing `facing`, then extend the body onto `rest` by hand (I3, I5). @return its index. */
+    static size_t placeWorm(World& w, int cell, int facing, const Genome& g, std::initializer_list<int> rest = {}) {
+        w.spawn(cell, g);
+        const size_t k = w.orgs.size() - 1;
+        Organism& o = w.orgs[k];
+        o.facing = facing;
+        for (int c : rest) { o.body.push_back(c); o.hp.push_back(Tune::SEGMENT_HP); }
+        w.retype(o, uint32_t(k + 1));
+        return k;
+    }
+
+    static Intent intentFor(uint32_t id, int target, float score, bool twoStep) {
+        Intent in{ id, 0, target, score };
+        in.twoStep = twoStep;
+        return in;
+    }
+
+    /** Priority round: a two-stepper owns its pass cell against a single-stepper, however high that one's score. */
+    static void testPassCellIsOwned(Stats& s) {
+        World w(9, 9);
+        const int p = w.grid.idx(2, 4), a = w.grid.neighbor(p, 0), q = w.grid.neighbor(a, 0);
+        placeWorm(w, p, 0, straightOnly(T_MOVER, 5));      // id 1, facing east: its first cell is a
+        placeWorm(w, q, 3, straightOnly(T_MOVER, 5));      // id 2, facing west: also wants a
+        w.intents = { intentFor(1, a, 0.1f, true), intentFor(2, a, 9.0f, false) };
+        w.resolvePhase();
+        check(s, w.winners.size() == 1 && w.winners[0].id == 1 && w.winners[0].target == a && w.winners[0].target2 < 0,
+              "the two-stepper owns its pass cell against a higher-scoring single-stepper (and stops there: straight ahead is occupied)");
+        check(s, w.contests == 1 && w.damage[1] == std::max(0, w.attackPower(w.orgs[1]) - w.defensePower(w.orgs[0])),
+              "the priority round is a contest, and the loser's collision may hurt the owner");
+    }
+
+    /** Two two-steppers wanting the same pass cell compete by score; the loser does not move. */
+    static void testPriorityContest(Stats& s) {
+        World w(9, 9);
+        const int p = w.grid.idx(2, 4), a = w.grid.neighbor(p, 0), q = w.grid.neighbor(a, 0);
+        placeWorm(w, p, 0, straightOnly(T_MOVER, 5));
+        placeWorm(w, q, 3, straightOnly(T_MOVER, 5));
+        w.intents = { intentFor(1, a, 1.0f, true), intentFor(2, a, 2.0f, true) };
+        w.resolvePhase();
+        check(s, w.winners.size() == 1 && w.winners[0].id == 2 && w.winners[0].target == a,
+              "between two two-steppers the higher score owns the pass cell; the loser does not move");
+    }
+
+    /** A second step can never land on another worm's pass cell. */
+    static void testSecondStepAvoidsPassCells(Stats& s) {
+        World w(9, 9);
+        const int p1 = w.grid.idx(1, 4), a1 = w.grid.neighbor(p1, 0), c = w.grid.neighbor(a1, 0), p2 = w.grid.neighbor(c, 0);
+        placeWorm(w, p1, 0, straightOnly(T_MOVER, 5));     // id 1: pass cell a1, would continue to c
+        placeWorm(w, p2, 3, straightOnly(T_MOVER, 5));     // id 2: pass cell c,  would continue to a1
+        w.intents = { intentFor(1, a1, 1.0f, true), intentFor(2, c, 1.0f, true) };
+        w.resolvePhase();
+        bool firstStops = false, secondStops = false;
+        for (const Intent& in : w.winners) {
+            if (in.id == 1) firstStops = in.target == a1 && in.target2 < 0;
+            if (in.id == 2) secondStops = in.target == c && in.target2 < 0;
+        }
+        check(s, w.winners.size() == 2 && firstStops && secondStops,
+              "each two-stepper's only second cell is the other's pass cell, so both stop on their own pass cell");
+    }
+
+    /** The second cell is contested normally; losing it falls back to the pass cell. */
+    static void testLostSecondStepFallsBack(Stats& s) {
+        for (int round = 0; round < 2; ++round) {
+            const bool twoStepperWins = round == 1;
+            World w(9, 9);
+            const int p = w.grid.idx(1, 4), a = w.grid.neighbor(p, 0), y = w.grid.neighbor(a, 0), q = w.grid.neighbor(y, 0);
+            placeWorm(w, p, 0, straightOnly(T_MOVER, 5));  // id 1: pass cell a, second cell y
+            placeWorm(w, q, 3, straightOnly(T_MOVER, 5));  // id 2: single-stepper aiming at y
+            w.intents = { intentFor(1, a, twoStepperWins ? 9.0f : 0.1f, true), intentFor(2, y, twoStepperWins ? 0.1f : 9.0f, false) };
+            w.resolvePhase();
+            bool t = false, single = false;
+            for (const Intent& in : w.winners) {
+                if (in.id == 1) t = twoStepperWins ? (in.target == a && in.target2 == y) : (in.target == a && in.target2 < 0);
+                if (in.id == 2) single = true;
+            }
+            if (twoStepperWins)
+                check(s, t && !single && w.contests == 1, "winning the second cell: the two-stepper ends there, the single-stepper does not move");
+            else
+                check(s, t && single && w.contests == 1, "losing the second cell: the two-stepper stays on its pass cell, the single-stepper moves");
+        }
+    }
+
+    /** Applying two steps: the body follows twice, the tail is freed twice, and growth happens at most once. */
+    static void testTwoStepApply(Stats& s) {
+        for (int round = 0; round < 2; ++round) {
+            const bool canGrow = round == 1;
+            World w(9, 9);
+            const int p = w.grid.idx(4, 4), b1 = w.grid.neighbor(p, 3), b2 = w.grid.neighbor(b1, 3);
+            const int a = w.grid.neighbor(p, 0), b = w.grid.neighbor(a, 0);
+            Genome g = straightOnly(T_MOVER, canGrow ? 6 : 3);
+            g.growInterval = 1;
+            g.growThreshold = 0;
+            placeWorm(w, p, 0, g, { b1, b2 });              // H M T along the row, facing east
+            setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0]));
+            w.tick = 1;
+            Intent in{ 1u, 0, a, 0.0f };
+            in.twoStep = true; in.rel2 = 0; in.target2 = b;
+            w.applyMove(w.orgs[0], 1u, in);
+            const Organism& o = w.orgs[0];
+            if (!canGrow)
+                check(s, o.body.size() == 3 && o.body[0] == b && o.body[1] == a && o.body[2] == p
+                         && w.grid.type[size_t(b1)] == T_EMPTY && w.grid.type[size_t(b2)] == T_EMPTY && w.validate().empty(),
+                      "two steps: head on the second cell, neck on the pass cell, both old tail cells freed", w.validate());
+            else
+                check(s, o.body.size() == 4 && o.body[3] == b1 && w.grid.type[size_t(b2)] == T_EMPTY && w.segmentsGrown == 1
+                         && w.validate().empty(),
+                      "two steps with growth: the body grows by exactly one segment", w.validate());
+        }
+    }
+
+    /** DECIDE: a worm with one mover rolls a second step at about DOUBLE_STEP_PER_MOVER; a worm with none never does. */
+    static void testSecondStepOdds(Stats& s) {
+        World w(9, 9);
+        const int p = w.grid.idx(4, 4), b1 = w.grid.neighbor(p, 3), b2 = w.grid.neighbor(b1, 3);
+        placeWorm(w, p, 0, straightOnly(T_MOVER, 5), { b1, b2 });                       // one mover
+        const int r = w.grid.idx(4, 7), r1 = w.grid.neighbor(r, 3), r2 = w.grid.neighbor(r1, 3);
+        placeWorm(w, r, 0, straightOnly(T_STORAGE, 5), { r1, r2 });                     // no movers
+        const int N = 4000;
+        int mover = 0, storage = 0;
+        for (int n = 0; n < N; ++n) {
+            Intent in;
+            if (w.decide(w.orgs[0], 1u, in) && in.twoStep) ++mover;
+            if (w.decide(w.orgs[1], 2u, in) && in.twoStep) ++storage;
+        }
+        const double pr = std::min(double(Tune::DOUBLE_STEP_MAX), double(Tune::DOUBLE_STEP_PER_MOVER));
+        const double allowed = 5.0 * std::sqrt(N * pr * (1.0 - pr)) + 1.0;
+        check(s, std::abs(mover - N * pr) <= allowed, "one mover: a second step at about min(MAX, PER_MOVER)",
+              std::to_string(mover) + " of " + std::to_string(N));
+        check(s, storage == 0, "no movers: never a second step");
+    }
 
     void runCoreTests(Stats& s) {
         std::printf("[core]\n");
@@ -334,6 +478,12 @@ namespace th {
         testMutationLiftsHandMadeGenomes(s);
         testMutationRate(s);
         testMutationIsDeterministic(s);
+        testPassCellIsOwned(s);
+        testPriorityContest(s);
+        testSecondStepAvoidsPassCells(s);
+        testLostSecondStepFallsBack(s);
+        testTwoStepApply(s);
+        testSecondStepOdds(s);
     }
 
 } // namespace th
