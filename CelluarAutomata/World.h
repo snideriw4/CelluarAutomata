@@ -187,6 +187,7 @@ struct World {
     std::vector<size_t> passWinners;       // RESOLVE: indices into intents of two-steppers that own their pass cell
     std::vector<uint32_t> passOwner;       // per cell: id of the two-stepper passing through it this tick, else 0
     std::vector<int> passCells;            // cells marked in passOwner this tick (cleared at the end of RESOLVE)
+    std::vector<int> passCellThisTick;     // per organism id: the pass cell of a completed two-step move this tick, else -1 (set by APPLY, read and cleared by EAT)
     std::vector<int> damage;
     std::vector<uint8_t> moved;   // per organism id: 1 if that worm moved in the current tick (set by step)
     std::vector<uint16_t> foodSnapshot;   // grid.food as it was when diffuseFood began (read-only during it)
@@ -377,6 +378,9 @@ struct World {
     /** @brief Sum of all food on all tiles. O(w*h). Called by: totalEnergy, the HUD, tests. */
     int64_t foodEnergy() const;
 
+    /** @brief Move up to `most` food from `tile` into o's pool, limited by the tile and the pool's room. @return amount eaten (>= 0). Called by: eatPhase. */
+    int takeBite(Organism& o, size_t tile, int most);
+
     /**
      * @brief Energy a worm pays every tick: the sum of Tune::UPKEEP over its segments' types.
      * Pure; O(length). Called by: metabolismPhase, tests.
@@ -560,18 +564,12 @@ struct World {
     void applyMove(Organism& o, uint32_t id, const Intent& in);
 
     /**
-     * @brief EAT phase: every living worm's head eats from the tile it stands on.
-     *
-     * For each living worm the amount taken is the smallest of: its genome's biteSize,
-     * the food on the head's tile, and its free room (energyCapacity - energy). The
-     * energy moves from the tile to the worm, so totalEnergy() does not change and
-     * nothing is added to the ledger. Only the head eats. Because of follow-the-leader
-     * movement the body segments stand on tiles the head just ate.
-     * Two heads never share a tile (I8), so there are no eating conflicts and the
-     * order of worms does not matter. Draws no random numbers.
-     * Mutates: o.energy for living worms, grid.food, energyEaten.
-     * Called by: step (after APPLY, before METABOLISM). Calls: energyCapacity.
-     * @note Dead worms do not eat (including worms killed earlier in the same tick).
+     * @brief EAT phase: each living worm eats from its head's tile, up to genome.biteSize, limited by
+     *        the food there and the room left in its pool. A worm that completed a two-step move this
+     *        tick first grazes its pass cell for up to biteSize / 2 (rounded down), under the same limits.
+     * Energy only moves (tile -> worm); energyEaten counts it. lastAteTick = tick if anything was eaten.
+     * Mutates: grid.food, worm energy, energyEaten, lastAteTick; clears passCellThisTick.
+     * Called by: step (after APPLY), tests. Calls: takeBite.
      */
     void eatPhase();
 

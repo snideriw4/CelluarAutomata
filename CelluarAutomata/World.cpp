@@ -210,6 +210,17 @@ int64_t World::totalEnergy() const {
     return wormEnergy() + foodEnergy();
 }
 
+int World::takeBite(Organism& o, size_t tile, int most) {
+    uint16_t& food = grid.food[tile];
+    const int room = energyCapacity(o) - o.energy;
+    const int bite = std::min({ most, int(food), room });
+    if (bite <= 0) return 0;                         // full, nothing here, or bite 0
+    o.energy += bite;
+    food = uint16_t(food - bite);
+    energyEaten += bite;
+    return bite;
+}
+
 // ------------------------ Metabolism --------------------------
 
 int World::upkeepCost(const Organism& o) const {
@@ -505,6 +516,8 @@ void World::applyMove(Organism& o, uint32_t id, const Intent& in) {
     if (steps == 2) {
         o.body.push_front(in.target2);
         o.facing = (o.facing + in.rel2) % 6;
+        if (passCellThisTick.size() <= id) passCellThisTick.resize(orgs.size() + 1, -1);    // remember the pass cell for EAT (T3b)
+        passCellThisTick[id] = in.target;
     }
     if (grow) {
         o.hp.push_back(Tune::SEGMENT_HP);       // new segment appended at the tail end
@@ -522,17 +535,17 @@ void World::applyMove(Organism& o, uint32_t id, const Intent& in) {
 }
 
 void World::eatPhase() {
-    for (Organism& o : orgs) {
+    for (size_t k = 0; k < orgs.size(); ++k) {
+        Organism& o = orgs[k];
         if (!o.alive) continue;
-        uint16_t& tile = grid.food[size_t(o.body.front())];
-        const int room = energyCapacity(o) - o.energy;
-        const int bite = std::min({ int(o.genome.biteSize), int(tile), room });
-        if (bite <= 0) continue;                 // full, hungry-but-nothing-here, or bite 0
-        o.energy += bite;
-        tile = uint16_t(tile - bite);
-        energyEaten += bite;
-        o.lastAteTick = tick;
+        const uint32_t id = uint32_t(k + 1);
+        int ate = 0;
+        if (id < passCellThisTick.size() && passCellThisTick[id] >= 0)          // grazed on the way (T3b)
+            ate += takeBite(o, size_t(passCellThisTick[id]), int(o.genome.biteSize) / 2);
+        ate += takeBite(o, size_t(o.body.front()), int(o.genome.biteSize));
+        if (ate > 0) o.lastAteTick = tick;
     }
+    std::fill(passCellThisTick.begin(), passCellThisTick.end(), -1);          // consumed this tick
 }
 
 void World::metabolismPhase() {

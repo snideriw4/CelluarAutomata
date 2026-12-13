@@ -464,6 +464,50 @@ namespace th {
         check(s, storage == 0, "no movers: never a second step");
     }
 
+    /** A completed two-step move grazes the pass cell for half a bite (rounded down), then eats normally at the head. */
+    static void testPassCellGrazing(Stats& s) {
+        auto setup = [](World& w, int biteSize, int energy) {
+            const int p = w.grid.idx(4, 4), b1 = w.grid.neighbor(p, 3), b2 = w.grid.neighbor(b1, 3);
+            Genome g = straightOnly(T_MOVER, 3);                 // no growth: target already reached
+            g.biteSize = uint16_t(biteSize);
+            placeWorm(w, p, 0, g, { b1, b2 });
+            setEnergy(w, w.orgs[0], energy);
+            const int a = w.grid.neighbor(p, 0), b = w.grid.neighbor(a, 0);
+            setFood(w, size_t(a), 30);
+            setFood(w, size_t(b), 40);
+            Intent in{ 1u, 0, a, 0.0f };
+            in.twoStep = true; in.rel2 = 0; in.target2 = b;
+            w.applyMove(w.orgs[0], 1u, in);
+            w.eatPhase();
+            return std::make_pair(a, b);
+            };
+
+        World w(9, 9);
+        const auto [a, b] = setup(w, 10, 5);
+        check(s, w.orgs[0].energy == 5 + 5 + 10 && w.grid.food[size_t(a)] == 25 && w.grid.food[size_t(b)] == 30,
+            "a completed two-step move eats half a bite (5) on the pass cell and a full bite (10) at the head");
+        check(s, w.orgs[0].lastAteTick == w.tick && w.totalEnergy() == w.energyIn() - w.energyOut() && w.validate().empty(),
+            "it counts as a meal and the ledger balances", w.validate());
+
+        World odd(9, 9);
+        const auto [a2, b2] = setup(odd, 7, 5);
+        check(s, odd.grid.food[size_t(a2)] == 27, "an odd bite rounds down: half of 7 takes 3 from the pass cell");
+
+        World full(9, 9);
+        const int cap = [&] { World t(9, 9); const int p = t.grid.idx(4, 4), b1 = t.grid.neighbor(p, 3), b2 = t.grid.neighbor(b1, 3);
+        placeWorm(t, p, 0, straightOnly(T_MOVER, 3), { b1, b2 }); return t.energyCapacity(t.orgs[0]); }();
+        const auto [a3, b3] = setup(full, 10, cap - 3);
+        check(s, full.orgs[0].energy == cap && full.grid.food[size_t(a3)] == 27 && full.grid.food[size_t(b3)] == 40,
+            "the pass cell is grazed first: a nearly full worm tops up there (3) and has no room left at the head");
+
+        World again(9, 9);
+        setup(again, 10, 5);
+        const int passFoodBefore = int(again.grid.food[size_t(again.orgs[0].body[1])]);
+        again.eatPhase();
+        check(s, int(again.grid.food[size_t(again.orgs[0].body[1])]) == passFoodBefore,
+            "EAT clears the pass-cell slot: eating again in the same tick does not graze the pass cell twice");
+    }
+
     void runCoreTests(Stats& s) {
         std::printf("[core]\n");
         testNeighborSymmetry(s);
@@ -484,6 +528,7 @@ namespace th {
         testLostSecondStepFallsBack(s);
         testTwoStepApply(s);
         testSecondStepOdds(s);
+        testPassCellGrazing(s);
     }
 
 } // namespace th
