@@ -334,7 +334,7 @@ namespace th {
     }
 
     /** @brief Spawn at `cell` facing `facing`, then extend the body onto `rest` by hand (I3, I5). @return its index. */
-    static size_t placeWorm(World& w, int cell, int facing, const Genome& g, std::initializer_list<int> rest = {}) {
+    static size_t placeWorm(World& w, int cell, int facing, const Genome& g, const std::vector<int>& rest = {}) {
         w.spawn(cell, g);
         const size_t k = w.orgs.size() - 1;
         Organism& o = w.orgs[k];
@@ -344,168 +344,140 @@ namespace th {
         return k;
     }
 
-    static Intent intentFor(uint32_t id, int target, float score, bool twoStep) {
-        Intent in{ id, 0, target, score };
-        in.twoStep = twoStep;
-        return in;
+    /** @brief Set step budgets by hand (index i -> organism id i+1) instead of rolling them. */
+    static void setBudget(World& w, std::initializer_list<int> budgets) {
+        w.stepBudget.assign(w.orgs.size() + 1, 0);
+        w.maxSteps = 0;
+        size_t id = 1;
+        for (int b : budgets) { w.stepBudget[id++] = uint8_t(b); w.maxSteps = std::max(w.maxSteps, b); }
     }
 
-    /** Priority round: a two-stepper owns its pass cell against a single-stepper, however high that one's score. */
-    static void testPassCellIsOwned(Stats& s) {
-        World w(9, 9);
-        const int p = w.grid.idx(2, 4), a = w.grid.neighbor(p, 0), q = w.grid.neighbor(a, 0);
-        placeWorm(w, p, 0, straightOnly(T_MOVER, 5));      // id 1, facing east: its first cell is a
-        placeWorm(w, q, 3, straightOnly(T_MOVER, 5));      // id 2, facing west: also wants a
-        w.intents = { intentFor(1, a, 0.1f, true), intentFor(2, a, 9.0f, false) };
-        w.resolvePhase();
-        check(s, w.winners.size() == 1 && w.winners[0].id == 1 && w.winners[0].target == a && w.winners[0].target2 < 0,
-              "the two-stepper owns its pass cell against a higher-scoring single-stepper (and stops there: straight ahead is occupied)");
-        check(s, w.contests == 1 && w.damage[1] == std::max(0, w.attackPower(w.orgs[1]) - w.defensePower(w.orgs[0])),
-              "the priority round is a contest, and the loser's collision may hurt the owner");
+    /** @brief `count` cells going from `from` in direction d (not including `from`). */
+    static std::vector<int> lineFrom(const World& w, int from, int d, int count) {
+        std::vector<int> cells;
+        for (int k = 0, c = from; k < count; ++k) { c = w.grid.neighbor(c, d); cells.push_back(c); }
+        return cells;
     }
 
-    /** Two two-steppers wanting the same pass cell compete by score; the loser does not move. */
-    static void testPriorityContest(Stats& s) {
-        World w(9, 9);
-        const int p = w.grid.idx(2, 4), a = w.grid.neighbor(p, 0), q = w.grid.neighbor(a, 0);
-        placeWorm(w, p, 0, straightOnly(T_MOVER, 5));
-        placeWorm(w, q, 3, straightOnly(T_MOVER, 5));
-        w.intents = { intentFor(1, a, 1.0f, true), intentFor(2, a, 2.0f, true) };
-        w.resolvePhase();
-        check(s, w.winners.size() == 1 && w.winners[0].id == 2 && w.winners[0].target == a,
-              "between two two-steppers the higher score owns the pass cell; the loser does not move");
-    }
-
-    /** A second step can never land on another worm's pass cell. */
-    static void testSecondStepAvoidsPassCells(Stats& s) {
-        World w(9, 9);
-        const int p1 = w.grid.idx(1, 4), a1 = w.grid.neighbor(p1, 0), c = w.grid.neighbor(a1, 0), p2 = w.grid.neighbor(c, 0);
-        placeWorm(w, p1, 0, straightOnly(T_MOVER, 5));     // id 1: pass cell a1, would continue to c
-        placeWorm(w, p2, 3, straightOnly(T_MOVER, 5));     // id 2: pass cell c,  would continue to a1
-        w.intents = { intentFor(1, a1, 1.0f, true), intentFor(2, c, 1.0f, true) };
-        w.resolvePhase();
-        bool firstStops = false, secondStops = false;
-        for (const Intent& in : w.winners) {
-            if (in.id == 1) firstStops = in.target == a1 && in.target2 < 0;
-            if (in.id == 2) secondStops = in.target == c && in.target2 < 0;
-        }
-        check(s, w.winners.size() == 2 && firstStops && secondStops,
-              "each two-stepper's only second cell is the other's pass cell, so both stop on their own pass cell");
-    }
-
-    /** The second cell is contested normally; losing it falls back to the pass cell. */
-    static void testLostSecondStepFallsBack(Stats& s) {
-        for (int round = 0; round < 2; ++round) {
-            const bool twoStepperWins = round == 1;
-            World w(9, 9);
-            const int p = w.grid.idx(1, 4), a = w.grid.neighbor(p, 0), y = w.grid.neighbor(a, 0), q = w.grid.neighbor(y, 0);
-            placeWorm(w, p, 0, straightOnly(T_MOVER, 5));  // id 1: pass cell a, second cell y
-            placeWorm(w, q, 3, straightOnly(T_MOVER, 5));  // id 2: single-stepper aiming at y
-            w.intents = { intentFor(1, a, twoStepperWins ? 9.0f : 0.1f, true), intentFor(2, y, twoStepperWins ? 0.1f : 9.0f, false) };
-            w.resolvePhase();
-            bool t = false, single = false;
-            for (const Intent& in : w.winners) {
-                if (in.id == 1) t = twoStepperWins ? (in.target == a && in.target2 == y) : (in.target == a && in.target2 < 0);
-                if (in.id == 2) single = true;
-            }
-            if (twoStepperWins)
-                check(s, t && !single && w.contests == 1, "winning the second cell: the two-stepper ends there, the single-stepper does not move");
-            else
-                check(s, t && single && w.contests == 1, "losing the second cell: the two-stepper stays on its pass cell, the single-stepper moves");
-        }
-    }
-
-    /** Applying two steps: the body follows twice, the tail is freed twice, and growth happens at most once. */
-    static void testTwoStepApply(Stats& s) {
-        for (int round = 0; round < 2; ++round) {
-            const bool canGrow = round == 1;
-            World w(9, 9);
-            const int p = w.grid.idx(4, 4), b1 = w.grid.neighbor(p, 3), b2 = w.grid.neighbor(b1, 3);
-            const int a = w.grid.neighbor(p, 0), b = w.grid.neighbor(a, 0);
-            Genome g = straightOnly(T_MOVER, canGrow ? 6 : 3);
-            g.growInterval = 1;
-            g.growThreshold = 0;
-            placeWorm(w, p, 0, g, { b1, b2 });              // H M T along the row, facing east
-            setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0]));
-            w.tick = 1;
-            Intent in{ 1u, 0, a, 0.0f };
-            in.twoStep = true; in.rel2 = 0; in.target2 = b;
-            w.applyMove(w.orgs[0], 1u, in);
-            const Organism& o = w.orgs[0];
-            if (!canGrow)
-                check(s, o.body.size() == 3 && o.body[0] == b && o.body[1] == a && o.body[2] == p
-                         && w.grid.type[size_t(b1)] == T_EMPTY && w.grid.type[size_t(b2)] == T_EMPTY && w.validate().empty(),
-                      "two steps: head on the second cell, neck on the pass cell, both old tail cells freed", w.validate());
-            else
-                check(s, o.body.size() == 4 && o.body[3] == b1 && w.grid.type[size_t(b2)] == T_EMPTY && w.segmentsGrown == 1
-                         && w.validate().empty(),
-                      "two steps with growth: the body grows by exactly one segment", w.validate());
-        }
-    }
-
-    /** DECIDE: a worm with one mover rolls a second step at about DOUBLE_STEP_PER_MOVER; a worm with none never does. */
-    static void testSecondStepOdds(Stats& s) {
-        World w(9, 9);
-        const int p = w.grid.idx(4, 4), b1 = w.grid.neighbor(p, 3), b2 = w.grid.neighbor(b1, 3);
-        placeWorm(w, p, 0, straightOnly(T_MOVER, 5), { b1, b2 });                       // one mover
-        const int r = w.grid.idx(4, 7), r1 = w.grid.neighbor(r, 3), r2 = w.grid.neighbor(r1, 3);
-        placeWorm(w, r, 0, straightOnly(T_STORAGE, 5), { r1, r2 });                     // no movers
+    /** Each mover rolls independently for an extra step; a worm with no movers gets 1 step and draws nothing. */
+    static void testStepBudgetRolls(Stats& s) {
+        World w(12, 9);
+        const int p = w.grid.idx(6, 4), q = w.grid.idx(6, 7);
+        placeWorm(w, p, 0, straightOnly(T_MOVER, 5), lineFrom(w, p, 3, 4));     // H M M M T: 3 movers
+        placeWorm(w, q, 0, straightOnly(T_STORAGE, 3), lineFrom(w, q, 3, 2));   // H S T: none
         const int N = 4000;
-        int mover = 0, storage = 0;
+        long extra = 0;
+        bool bounded = true, noneIsOne = true;
         for (int n = 0; n < N; ++n) {
-            Intent in;
-            if (w.decide(w.orgs[0], 1u, in) && in.twoStep) ++mover;
-            if (w.decide(w.orgs[1], 2u, in) && in.twoStep) ++storage;
+            w.rollSteps();
+            extra += w.stepBudget[1] - 1;
+            bounded = bounded && w.stepBudget[1] >= 1 && w.stepBudget[1] <= 4;
+            noneIsOne = noneIsOne && w.stepBudget[2] == 1;
         }
-        const double pr = std::min(double(Tune::DOUBLE_STEP_MAX), double(Tune::DOUBLE_STEP_PER_MOVER));
-        const double allowed = 5.0 * std::sqrt(N * pr * (1.0 - pr)) + 1.0;
-        check(s, std::abs(mover - N * pr) <= allowed, "one mover: a second step at about min(MAX, PER_MOVER)",
-              std::to_string(mover) + " of " + std::to_string(N));
-        check(s, storage == 0, "no movers: never a second step");
+        const double p3 = double(Tune::EXTRA_STEP_CHANCE);
+        const double mean = 3.0 * p3 * N, allowed = 5.0 * std::sqrt(3.0 * N * p3 * (1.0 - p3)) + 1.0;
+        check(s, std::abs(extra - mean) <= allowed, "three movers: about 3 x EXTRA_STEP_CHANCE extra steps per tick",
+            std::to_string(extra) + " extra over " + std::to_string(N) + " ticks, expected about " + std::to_string(long(mean)));
+        check(s, bounded && noneIsOne, "budgets stay within 1..1+movers; a worm with no movers always gets exactly 1");
+
+        World v(9, 9);
+        const int r = v.grid.idx(4, 4);
+        placeWorm(v, r, 0, straightOnly(T_STORAGE, 3), lineFrom(v, r, 3, 2));
+        const std::mt19937 before = v.rng;
+        v.rollSteps();
+        check(s, v.rng == before && v.stepBudget[1] == 1, "a worm with no movers draws nothing");
     }
 
-    /** A completed two-step move grazes the pass cell for half a bite (rounded down), then eats normally at the head. */
-    static void testPassCellGrazing(Stats& s) {
-        auto setup = [](World& w, int biteSize, int energy) {
-            const int p = w.grid.idx(4, 4), b1 = w.grid.neighbor(p, 3), b2 = w.grid.neighbor(b1, 3);
-            Genome g = straightOnly(T_MOVER, 3);                 // no growth: target already reached
-            g.biteSize = uint16_t(biteSize);
-            placeWorm(w, p, 0, g, { b1, b2 });
-            setEnergy(w, w.orgs[0], energy);
-            const int a = w.grid.neighbor(p, 0), b = w.grid.neighbor(a, 0);
-            setFood(w, size_t(a), 30);
-            setFood(w, size_t(b), 40);
-            Intent in{ 1u, 0, a, 0.0f };
-            in.twoStep = true; in.rel2 = 0; in.target2 = b;
-            w.applyMove(w.orgs[0], 1u, in);
-            w.eatPhase();
-            return std::make_pair(a, b);
-            };
+    /** Each round sees the world the previous round left: a cell freed in round 1 can be entered in round 2. */
+    static void testRoundsSeeTheUpdatedWorld(Stats& s) {
+        World w(12, 9);
+        const int a0 = w.grid.idx(5, 4);
+        const std::vector<int> aBody = lineFrom(w, a0, 3, 2);                   // A: head col 5, tail col 3
+        const int b0 = w.grid.neighbor(aBody.back(), 3);                         // B: head col 2, right behind A's tail
+        placeWorm(w, a0, 0, straightOnly(T_STORAGE, 3), aBody);
+        placeWorm(w, b0, 0, straightOnly(T_MOVER, 3), lineFrom(w, b0, 3, 2));
+        setBudget(w, { 1, 2 });
+        w.moveRounds();
+        check(s, w.orgs[0].body.front() == w.grid.neighbor(a0, 0) && w.orgs[1].body.front() == aBody.back() && w.validate().empty(),
+            "B is blocked in round 1 by A's tail, then steps into the cell A's tail freed", w.validate());
+    }
 
-        World w(9, 9);
-        const auto [a, b] = setup(w, 10, 5);
-        check(s, w.orgs[0].energy == 5 + 5 + 10 && w.grid.food[size_t(a)] == 25 && w.grid.food[size_t(b)] == 30,
-            "a completed two-step move eats half a bite (5) on the pass cell and a full bite (10) at the head");
+    /** Losing a round does not cost the later ones: B loses round 1 to C, and once C has moved on, B takes the cell with a later step. */    static void testLaterStepAfterLosingFirst(Stats& s) {
+        World w(12, 12);
+        const int x = w.grid.idx(4, 6);
+        const int b0 = w.grid.neighbor(x, 3);                                   // B: H M T west of x, facing east
+        const int c0 = w.grid.neighbor(x, 1);                                   // C: one cell north-east of x, facing south-west
+        placeWorm(w, b0, 0, straightOnly(T_MOVER, 3), lineFrom(w, b0, 3, 2));
+        placeWorm(w, c0, 4, straightOnly(T_STORAGE, 3));
+        w.orgs[1].genome.agility = 10.0f;                                       // C always wins
+        setBudget(w, { 3, 2 });
+        w.moveRounds();
+        // Round 1: C wins x. Round 2: C moves on, but B decided while C still stood on x, so B is blocked
+        // (its step is spent). Round 3: x is free in B's snapshot and B takes it.
+        check(s, w.contests == 1 && w.orgs[1].body.front() == w.grid.neighbor(x, 4) && w.orgs[0].body.front() == x && w.validate().empty(),
+            "B loses round 1 and is blocked in round 2, yet still moves with its third step once C has freed the cell", w.validate());
+    }
+
+    /** A worm killed in a round takes no later steps. */
+    static void testDeathEndsTheTick(Stats& s) {
+        World w(16, 12);
+        const int x = w.grid.idx(4, 8);
+        const int w0 = w.grid.neighbor(x, 3);                                   // W: H M T west of x, facing east, 2 steps
+        const int a0 = w.grid.neighbor(x, 1);                                   // A: H O O O O O T, head north-east of x
+        placeWorm(w, w0, 0, straightOnly(T_MOVER, 3), lineFrom(w, w0, 3, 2));
+        placeWorm(w, a0, 4, straightOnly(T_OFFENSE, 7), lineFrom(w, a0, 0, 6));
+        w.orgs[0].genome.agility = 10.0f;                                       // W wins x
+        const bool lethal = w.attackPower(w.orgs[1]) - w.defensePower(w.orgs[0]) >= w.orgs[0].hp[0];
+        check(s, lethal, "setup: A's collision is lethal to W's head");
+        setBudget(w, { 2, 1 });
+        w.moveRounds();
+        check(s, !w.orgs[0].alive && w.orgs[0].deathCause == DeathCause::Combat && w.moved[1] == 1
+            && w.grid.type[size_t(w.grid.neighbor(x, 0))] == T_EMPTY && w.validate().empty(),
+            "W wins round 1 but its head is destroyed at the end of that round, so it takes no second step", w.validate());
+    }
+
+    /** Three steps in one tick: the body follows, it grows at most once (first step only), and it counts as one move. */
+    static void testThreeStepsGrowOnce(Stats& s) {
+        World w(12, 9);
+        const int p = w.grid.idx(4, 4);
+        const std::vector<int> body = lineFrom(w, p, 3, 2);
+        Genome g = straightOnly(T_MOVER, 6);
+        g.growInterval = 1;
+        g.growThreshold = 0;
+        placeWorm(w, p, 0, g, body);
+        setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0]));
+        w.tick = 1;
+        const std::vector<int> path = lineFrom(w, p, 0, 3);
+        setBudget(w, { 3 });
+        w.moveRounds();
+        const Organism& o = w.orgs[0];
+        check(s, o.body.size() == 4 && o.body[0] == path[2] && o.body[1] == path[1] && o.body[2] == path[0] && o.body[3] == p
+            && w.segmentsGrown == 1 && w.moved[1] == 1 && w.validate().empty(),
+            "three steps: head three cells on, grown by exactly one segment, one move this tick", w.validate());
+    }
+
+    /** Every tile passed through is grazed for half a bite; the final tile gives a full bite; the start tile none; one move cost. */
+    static void testGrazingEveryTilePassed(Stats& s) {
+        World w(12, 9);
+        const int p = w.grid.idx(4, 4);
+        Genome g = straightOnly(T_MOVER, 3);                                    // no growth
+        g.biteSize = 10;
+        placeWorm(w, p, 0, g, lineFrom(w, p, 3, 2));
+        setEnergy(w, w.orgs[0], 5);
+        const std::vector<int> path = lineFrom(w, p, 0, 3);
+        setFood(w, size_t(p), 30);
+        for (int c : path) setFood(w, size_t(c), 30);
+        setBudget(w, { 3 });
+        w.moveRounds();
+        w.eatPhase();
+        check(s, w.grid.food[size_t(p)] == 30 && w.grid.food[size_t(path[0])] == 25 && w.grid.food[size_t(path[1])] == 25
+            && w.grid.food[size_t(path[2])] == 20 && w.orgs[0].energy == 5 + 5 + 5 + 10,
+            "two tiles passed through give 5 each, the final tile 10, the start tile nothing");
         check(s, w.orgs[0].lastAteTick == w.tick && w.totalEnergy() == w.energyIn() - w.energyOut() && w.validate().empty(),
             "it counts as a meal and the ledger balances", w.validate());
-
-        World odd(9, 9);
-        const auto [a2, b2] = setup(odd, 7, 5);
-        check(s, odd.grid.food[size_t(a2)] == 27, "an odd bite rounds down: half of 7 takes 3 from the pass cell");
-
-        World full(9, 9);
-        const int cap = [&] { World t(9, 9); const int p = t.grid.idx(4, 4), b1 = t.grid.neighbor(p, 3), b2 = t.grid.neighbor(b1, 3);
-        placeWorm(t, p, 0, straightOnly(T_MOVER, 3), { b1, b2 }); return t.energyCapacity(t.orgs[0]); }();
-        const auto [a3, b3] = setup(full, 10, cap - 3);
-        check(s, full.orgs[0].energy == cap && full.grid.food[size_t(a3)] == 27 && full.grid.food[size_t(b3)] == 40,
-            "the pass cell is grazed first: a nearly full worm tops up there (3) and has no room left at the head");
-
-        World again(9, 9);
-        setup(again, 10, 5);
-        const int passFoodBefore = int(again.grid.food[size_t(again.orgs[0].body[1])]);
-        again.eatPhase();
-        check(s, int(again.grid.food[size_t(again.orgs[0].body[1])]) == passFoodBefore,
-            "EAT clears the pass-cell slot: eating again in the same tick does not graze the pass cell twice");
+        const int64_t moveBefore = w.flows.outMove;
+        w.metabolismPhase();
+        check(s, w.flows.outMove - moveBefore == w.moveCost(w.orgs[0]), "three steps cost one move");
     }
 
     void runCoreTests(Stats& s) {
@@ -522,13 +494,12 @@ namespace th {
         testMutationLiftsHandMadeGenomes(s);
         testMutationRate(s);
         testMutationIsDeterministic(s);
-        testPassCellIsOwned(s);
-        testPriorityContest(s);
-        testSecondStepAvoidsPassCells(s);
-        testLostSecondStepFallsBack(s);
-        testTwoStepApply(s);
-        testSecondStepOdds(s);
-        testPassCellGrazing(s);
+        testStepBudgetRolls(s);
+        testRoundsSeeTheUpdatedWorld(s);
+        testLaterStepAfterLosingFirst(s);
+        testDeathEndsTheTick(s);
+        testThreeStepsGrowOnce(s);
+        testGrazingEveryTilePassed(s);
     }
 
 } // namespace th

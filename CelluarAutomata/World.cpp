@@ -393,132 +393,92 @@ bool World::decide(const Organism& o, uint32_t id, Intent& out) {
     out.score = g.agility
         + Tune::SIZE_BONUS / float(o.body.size())   // smaller worms get a bonus
         + Tune::JITTER * u01(rng);
-    out.twoStep = false;
-    out.rel2 = -1;
-    out.target2 = -1;
-    const int movers = moverCount(o);
-    if (movers > 0) {                                  // one extra draw, only for worms with movers
-        const float chance = std::min(Tune::DOUBLE_STEP_MAX, float(movers) * Tune::DOUBLE_STEP_PER_MOVER);
-        out.twoStep = u01(rng) < chance;
-    }
-    return true;
-}
-
-bool World::decideSecondStep(const Organism& o, Intent& in) {
-    const Genome& g = o.genome;
-    const int facing1 = (o.facing + in.rel) % 6;           // the way it faces after step one
-    double w[Genome::MOVE_OPTIONS];
-    int target[Genome::DIRECTIONS];
-    double sum = 0.0;
-    for (int rel = 0; rel < Genome::DIRECTIONS; ++rel) {
-        const int n = grid.neighbor(in.target, (facing1 + rel) % 6);
-        target[rel] = n;
-        const bool free = n >= 0 && grid.type[size_t(n)] == T_EMPTY && passOwner[size_t(n)] == 0;
-        w[rel] = free ? double(g.moveWeight[rel]) : 0.0;
-        sum += w[rel];
-    }
-    if (sum <= 0.0) return false;                          // nowhere to go: stop on the pass cell, no draw
-    w[Genome::STAY] = g.moveWeight[Genome::STAY];
-    std::discrete_distribution<int> pick(w, w + Genome::MOVE_OPTIONS);
-    const int rel = pick(rng);
-    if (rel == Genome::STAY) return false;                 // chose to stop on the pass cell
-    in.rel2 = rel;
-    in.target2 = target[rel];
     return true;
 }
 
 void World::resolvePhase() {
-    if (passOwner.size() != grid.type.size()) passOwner.assign(grid.type.size(), 0);
     winners.clear();
-    finals.clear();
-    passWinners.clear();
     damage.assign(orgs.size() + 1, 0);
-
-    // One contest at one cell: v[a..b) all wanted it and v[win] got it. Every loser may hurt the winner.
-    auto collide = [&](const std::vector<Intent>& v, size_t a, size_t b, size_t win) {
-        if (b - a < 2) return;
-        ++contests;
-        const int def = defensePower(orgs[v[win].id - 1]);
-        for (size_t k = a; k < b; ++k)
-            if (k != win) damage[v[win].id] += std::max(0, attackPower(orgs[v[k].id - 1]) - def);
-        };
-
-    // ---- round 1: priority round on first cells ----
     std::sort(intents.begin(), intents.end(), [](const Intent& a, const Intent& b) {
         return a.target != b.target ? a.target < b.target : a.id < b.id;
         });
     for (size_t a = 0; a < intents.size();) {
         size_t b = a;
         while (b < intents.size() && intents[b].target == intents[a].target) ++b;
-        size_t owner = b;                                  // best two-stepper in the group, if any
-        for (size_t k = a; k < b; ++k)
-            if (intents[k].twoStep && (owner == b || intents[k].score > intents[owner].score)) owner = k;
-        if (owner == b) {
-            for (size_t k = a; k < b; ++k) finals.push_back(intents[k]);   // nobody passes through: round 2
-        }
-        else {
-            collide(intents, a, b, owner);                 // everyone else in the group loses (and may hit the owner)
-            passOwner[size_t(intents[owner].target)] = intents[owner].id;
-            passCells.push_back(intents[owner].target);
-            passWinners.push_back(owner);
-        }
-        a = b;
-    }
-
-    // ---- second steps: owners pick, in id order so the draw order is fixed ----
-    std::sort(passWinners.begin(), passWinners.end(),
-        [&](size_t x, size_t y) { return intents[x].id < intents[y].id; });
-    for (size_t k : passWinners) {
-        Intent in = intents[k];
-        if (decideSecondStep(orgs[in.id - 1], in)) finals.push_back(in);   // contests its second cell
-        else winners.push_back(in);                                        // stops on its pass cell
-    }
-
-    // ---- round 2: final cells ----
-    std::sort(finals.begin(), finals.end(), [](const Intent& a, const Intent& b) {
-        const int fa = finalCell(a), fb = finalCell(b);
-        return fa != fb ? fa < fb : a.id < b.id;
-        });
-    for (size_t a = 0; a < finals.size();) {
-        size_t b = a;
-        while (b < finals.size() && finalCell(finals[b]) == finalCell(finals[a])) ++b;
         size_t win = a;
         for (size_t k = a + 1; k < b; ++k)
-            if (finals[k].score > finals[win].score) win = k;
-        collide(finals, a, b, win);
-        winners.push_back(finals[win]);
-        for (size_t k = a; k < b; ++k) {
-            if (k == win || finals[k].target2 < 0) continue;              // a single-stepper that lost: no move
-            Intent back = finals[k];                                       // a two-stepper that lost its second cell...
-            back.rel2 = -1;
-            back.target2 = -1;
-            winners.push_back(back);                                       // ...stays on the pass cell it owns
+            if (intents[k].score > intents[win].score) win = k;
+        if (b - a > 1) {
+            ++contests;
+            const int winnerDef = defensePower(orgs[intents[win].id - 1]);
+            for (size_t k = a; k < b; ++k) {
+                if (k == win) continue;
+                damage[intents[win].id] += std::max(0, attackPower(orgs[intents[k].id - 1]) - winnerDef);
+            }
         }
+        winners.push_back(intents[win]);
         a = b;
     }
+}
 
-    for (int c : passCells) passOwner[size_t(c)] = 0;
-    passCells.clear();
+void World::rollSteps() {
+    stepBudget.assign(orgs.size() + 1, 0);
+    maxSteps = 0;
+    std::uniform_real_distribution<float> u01(0.0f, 1.0f);
+    for (size_t i = 0; i < orgs.size(); ++i) {
+        if (!orgs[i].alive) continue;
+        int steps = 1;
+        const int movers = moverCount(orgs[i]);
+        for (int m = 0; m < movers; ++m)                  // each mover rolls on its own
+            if (u01(rng) < Tune::EXTRA_STEP_CHANCE) ++steps;
+        stepBudget[i + 1] = uint8_t(steps);
+        maxSteps = std::max(maxSteps, steps);
+    }
+}
+
+void World::moveRounds() {
+    moved.assign(orgs.size() + 1, 0);
+    grazeCells.clear();
+    for (int round = 1; round <= maxSteps; ++round) {
+        intents.clear();
+        for (size_t i = 0; i < orgs.size(); ++i) {
+            Intent in;
+            if (orgs[i].alive && i + 1 < stepBudget.size() && stepBudget[i + 1] >= round
+                && decide(orgs[i], uint32_t(i + 1), in))
+                intents.push_back(in);
+        }
+        resolvePhase();
+        for (const Intent& in : winners) {
+            applyMove(orgs[in.id - 1], in.id, in);       // reads moved[id] (first step?) before it is set
+            moved[in.id] = 1;
+        }
+        applyDamage();                                    // deaths now, so the dead take no later steps
+    }
+}
+
+void World::applyDamage() {
+    for (size_t i = 0; i < orgs.size(); ++i) {
+        if (!orgs[i].alive || i + 1 >= damage.size() || damage[i + 1] <= 0) continue;
+        orgs[i].hp[0] -= damage[i + 1];
+        if (orgs[i].hp[0] <= 0) kill(orgs[i], DeathCause::Combat);      // head destroyed = organism dies (for now)
+        else                    retype(orgs[i], uint32_t(i + 1));
+    }
 }
 
 void World::applyMove(Organism& o, uint32_t id, const Intent& in) {
+    const bool firstStep = id >= moved.size() || moved[id] == 0;   // only the first step of a tick may grow
     // Growing is allowed by length and timing, and must be paid for out of the worm's own energy.
-    const bool wantsToGrow = int(o.body.size()) < o.genome.targetLength
+    const bool wantsToGrow = firstStep
+        && int(o.body.size()) < o.genome.targetLength
         && (tick - o.lastGrowTick >= o.genome.growInterval);
     const int cost = growCost(o);               // priced BEFORE the body changes length
     const bool grow = wantsToGrow
         && o.energy - cost >= Tune::GROW_RESERVE                // growth never strands the worm
         && o.energy * 100 >= int(o.genome.growThreshold) * energyCapacity(o);
 
-    const int steps = in.target2 >= 0 ? 2 : 1;
+    if (!firstStep) grazeCells.emplace_back(id, o.body.front());   // leaving a tile it entered this tick
     o.body.push_front(in.target);
     o.facing = (o.facing + in.rel) % 6;
-    if (steps == 2) {
-        o.body.push_front(in.target2);
-        o.facing = (o.facing + in.rel2) % 6;
-        if (passCellThisTick.size() <= id) passCellThisTick.resize(orgs.size() + 1, -1);    // remember the pass cell for EAT (T3b)
-        passCellThisTick[id] = in.target;
-    }
     if (grow) {
         o.hp.push_back(Tune::SEGMENT_HP);       // new segment appended at the tail end
         o.energy -= cost;                      // the worm pays for the new segment ...
@@ -526,8 +486,7 @@ void World::applyMove(Organism& o, uint32_t id, const Intent& in) {
         ++segmentsGrown;
         o.lastGrowTick = tick;                  // restart this worm's growth clock
     }
-    const int pops = steps - (grow ? 1 : 0);    // one tail cell per step, minus one if it grew
-    for (int k = 0; k < pops; ++k) {
+    else {
         grid.clearCell(o.body.back());
         o.body.pop_back();
     }
@@ -535,17 +494,17 @@ void World::applyMove(Organism& o, uint32_t id, const Intent& in) {
 }
 
 void World::eatPhase() {
-    for (size_t k = 0; k < orgs.size(); ++k) {
-        Organism& o = orgs[k];
-        if (!o.alive) continue;
-        const uint32_t id = uint32_t(k + 1);
-        int ate = 0;
-        if (id < passCellThisTick.size() && passCellThisTick[id] >= 0)          // grazed on the way (T3b)
-            ate += takeBite(o, size_t(passCellThisTick[id]), int(o.genome.biteSize) / 2);
-        ate += takeBite(o, size_t(o.body.front()), int(o.genome.biteSize));
-        if (ate > 0) o.lastAteTick = tick;
+    // Tiles passed through this tick, in the order they were left: half a bite each, rounded down.
+    for (const auto& [id, cell] : grazeCells) {
+        Organism& o = orgs[id - 1];
+        if (o.alive && takeBite(o, size_t(cell), int(o.genome.biteSize) / 2) > 0) o.lastAteTick = tick;
     }
-    std::fill(passCellThisTick.begin(), passCellThisTick.end(), -1);          // consumed this tick
+    grazeCells.clear();
+    // Then the full bite at the head.
+    for (Organism& o : orgs) {
+        if (!o.alive) continue;
+        if (takeBite(o, size_t(o.body.front()), int(o.genome.biteSize)) > 0) o.lastAteTick = tick;
+    }
 }
 
 void World::metabolismPhase() {
@@ -619,40 +578,22 @@ void World::environmentPhase() {
 }
 
 void World::step() {
-    // 1. DECIDE: every living worm proposes a move from the same snapshot.
-    intents.clear();
-    for (size_t i = 0; i < orgs.size(); ++i) {
-        Intent in;
-        if (orgs[i].alive && decide(orgs[i], uint32_t(i + 1), in)) intents.push_back(in);
-    }
+    // 1. ROLL: step budgets (1 + one per successful mover roll).
+    rollSteps();
 
-    // 2. RESOLVE: priority round for pass cells, second-step picks, then final-cell contests.
-    resolvePhase();
+    // 2. MOVE: DECIDE -> RESOLVE -> APPLY -> damage, once per round, each on the updated world.
+    moveRounds();
 
-    // 3. APPLY: winners move, then collision damage lands, then deaths.
-    moved.assign(orgs.size() + 1, 0);             // who moved this tick (read by METABOLISM)
-    for (const Intent& in : winners) {
-        moved[in.id] = 1;
-        applyMove(orgs[in.id - 1], in.id, in);
-    }
-
-    for (size_t i = 0; i < orgs.size(); ++i) {
-        if (!orgs[i].alive || damage[i + 1] <= 0) continue;
-        orgs[i].hp[0] -= damage[i + 1];
-        if (orgs[i].hp[0] <= 0) kill(orgs[i], DeathCause::Combat);      // head destroyed = organism dies (for now)
-        else                    retype(orgs[i], uint32_t(i + 1));
-    }
-
-    // 4. EAT: living heads take food from the tile they stand on.
+    // 3. EAT: living heads take food from the tile they stand on.
     eatPhase();
 
-    // 5. METABOLISM: every living worm pays upkeep; worms with no energy left starve.
+    // 4. METABOLISM: every living worm pays upkeep; worms with no energy left starve.
     metabolismPhase();
 
-    // 6. LAY: worms that qualify lay one egg next to their tail.
+    // 5. LAY: worms that qualify lay one egg next to their tail.
     layPhase();
 
-    // 7. ENVIRONMENT: new food appears on the ground.
+    // 6. ENVIRONMENT: new food appears on the ground.
     environmentPhase();
 
     ++tick;
