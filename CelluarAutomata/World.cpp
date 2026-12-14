@@ -17,6 +17,7 @@ void World::clear() {
     flows = EnergyFlows{};
     foodAccum = 0; energyEaten = 0;
     segmentsGrown = 0; births = 0;
+    growBlockedThreshold = growBlockedReserve = growBlockedBoth = 0;   // TEMPORARY (T5)
 }
 
 /** Integer hash (lowbias32) for the lineage drift: well mixed, draws no rng (I11). */
@@ -450,7 +451,7 @@ void World::moveRounds() {
         resolvePhase();
         for (const Intent& in : winners) {
             applyMove(orgs[in.id - 1], in.id, in);       // reads moved[id] (first step?) before it is set
-            moved[in.id] = 1;
+            ++moved[in.id];                              // one more step taken this tick
         }
         applyDamage();                                    // deaths now, so the dead take no later steps
     }
@@ -472,9 +473,14 @@ void World::applyMove(Organism& o, uint32_t id, const Intent& in) {
         && int(o.body.size()) < o.genome.targetLength
         && (tick - o.lastGrowTick >= o.genome.growInterval);
     const int cost = growCost(o);               // priced BEFORE the body changes length
-    const bool grow = wantsToGrow
-        && o.energy - cost >= Tune::GROW_RESERVE                // growth never strands the worm
-        && o.energy * 100 >= int(o.genome.growThreshold) * energyCapacity(o);
+    const bool keepsReserve = o.energy - cost >= Tune::GROW_RESERVE;                     // growth never strands the worm
+    const bool fullEnough = o.energy * 100 >= int(o.genome.growThreshold) * energyCapacity(o);
+    const bool grow = wantsToGrow && keepsReserve && fullEnough;
+    if (wantsToGrow && !grow) {                   // TEMPORARY (T5): which rule blocked a due growth
+        if (!keepsReserve && !fullEnough) ++growBlockedBoth;
+        else if (!fullEnough)             ++growBlockedThreshold;
+        else                              ++growBlockedReserve;
+    }
 
     if (!firstStep) grazeCells.emplace_back(id, o.body.front());   // leaving a tile it entered this tick
     o.body.push_front(in.target);
@@ -511,7 +517,7 @@ void World::metabolismPhase() {
     for (size_t k = 0; k < orgs.size(); ++k) {
         Organism& o = orgs[k];
         if (!o.alive) continue;
-        const bool didMove = (k + 1 < moved.size()) && moved[k + 1] != 0;
+        const int steps = (k + 1 < moved.size()) ? int(moved[k + 1]) : 0;   // steps taken this tick
         // Agility upkeep: whole units are paid now; only the fraction (< 1000 milli) is carried.
         const int agilityMilli = o.agilityCarry + agilityCostMilli(o);
         o.agilityCarry = agilityMilli % 1000;
@@ -520,7 +526,7 @@ void World::metabolismPhase() {
         int left = o.energy;
         const int payUpkeep = std::min(upkeepCost(o), left);                  left -= payUpkeep;
         const int payAgility = std::min(agilityMilli / 1000, left);            left -= payAgility;
-        const int payMove = std::min(didMove ? moveCost(o) : 0, left);      left -= payMove;
+        const int payMove = std::min(moveCost(o) * steps, left);            left -= payMove;   // every step pays
         flows.outUpkeep += payUpkeep;
         flows.outAgility += payAgility;
         flows.outMove += payMove;

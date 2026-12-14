@@ -63,6 +63,8 @@ struct Census {
     // ---- cumulative counters: subtract two censuses to get per-window rates ----
     uint64_t births = 0, deaths = 0, starvations = 0;
     int64_t eaten = 0;
+    uint64_t segmentsGrown = 0;
+    uint64_t growBlockedThreshold = 0, growBlockedReserve = 0, growBlockedBoth = 0;   // TEMPORARY (T5)
     EnergyFlows flows;
 };
 

@@ -102,13 +102,14 @@ namespace Tune {
     // where length is its number of segments and movers is how many of them are T_MOVER.
     // The energy is destroyed (energyOut). A worm that does not move pays no move cost.
     inline constexpr int MOVE_COST_BASE     = 3;
-    inline constexpr int MOVE_DRAG_SEGMENTS = 3;   // every this-many segments add 1 to the cost
-    inline constexpr int MOVER_REDUCTION    = 2;   // each mover segment removes this much
+    inline constexpr int MOVE_DRAG_SEGMENTS = 1;   // every this-many segments add 1 to the cost
+    inline constexpr int MOVER_REDUCTION    = 3;   // each mover segment removes this much
     inline constexpr int MOVE_COST_MIN      = 1;
     // ---- extra steps (World::rollSteps, World::moveRounds) ----
     // Every worm gets 1 step per tick. At the start of the tick each mover segment rolls independently
     // with this chance for one more step, so k movers give 1..k+1 steps. Steps are taken in rounds, one
-    // per round, each round seeing the world as the previous round left it. One move cost per tick.
+    // per round, each round seeing the world as the previous round left it. Every step taken pays the
+    // move cost (World::metabolismPhase charges moveCost x steps), so speed costs energy in proportion.
     inline constexpr float EXTRA_STEP_CHANCE = 0.25f;   // PLACEHOLDER, untuned
 
     // ---- agility upkeep (World::agilityCostMilli, paid in World::metabolismPhase) ----
@@ -136,22 +137,22 @@ namespace Tune {
     // length 1), but nothing drawn by Genome::random or produced by Genome::mutate can.
     inline constexpr int   LENGTH_LIMIT_MIN = 3;      // targetLength; must be >= the mature floor
     inline constexpr int   LENGTH_LIMIT_MAX = 40;
-    inline constexpr int   MATURE_LENGTH_LIMIT_MIN = 3;      // matureLength; its max is the worm's own targetLength
-    inline constexpr int   GROW_INTERVAL_LIMIT_MIN = 1;      // growInterval; 0 would divide by zero (I10)
+    inline constexpr int   MATURE_LENGTH_LIMIT_MIN = 3;       // matureLength; its max is the worm's own targetLength
+    inline constexpr int   GROW_INTERVAL_LIMIT_MIN = 1;       // growInterval; 0 would divide by zero (I10)
     inline constexpr int   GROW_INTERVAL_LIMIT_MAX = 50;
     inline constexpr int   GROW_THRESHOLD_LIMIT_MIN = 0;      // growThreshold, percent of capacity
     inline constexpr int   GROW_THRESHOLD_LIMIT_MAX = 100;
-    inline constexpr float AGILITY_LIMIT_MIN = 0.0f;   // agility
+    inline constexpr float AGILITY_LIMIT_MIN = 0.0f;          // agility
     inline constexpr float AGILITY_LIMIT_MAX = 10.0f;
-    inline constexpr int   BITE_LIMIT_MIN = 1;      // biteSize; 0 would be a worm that cannot eat
+    inline constexpr int   BITE_LIMIT_MIN = 1;                // biteSize; 0 would be a worm that cannot eat
     inline constexpr int   BITE_LIMIT_MAX = 255;
-    inline constexpr int   LAY_THRESHOLD_LIMIT_MIN = 0;      // layThreshold, percent of capacity
+    inline constexpr int   LAY_THRESHOLD_LIMIT_MIN = 0;       // layThreshold, percent of capacity
     inline constexpr int   LAY_THRESHOLD_LIMIT_MAX = 100;
-    inline constexpr int   LAY_INTERVAL_LIMIT_MIN = 1;      // layInterval
+    inline constexpr int   LAY_INTERVAL_LIMIT_MIN = 1;        // layInterval
     inline constexpr int   LAY_INTERVAL_LIMIT_MAX = 2000;
-    inline constexpr int   EGG_ENERGY_LIMIT_MIN = 1;      // eggEnergy
+    inline constexpr int   EGG_ENERGY_LIMIT_MIN = 1;          // eggEnergy
     inline constexpr int   EGG_ENERGY_LIMIT_MAX = CAPACITY[T_HEAD];   // a newborn head cannot hold more
-    inline constexpr float MOVE_WEIGHT_LIMIT_MIN = 0.0f;   // every moveWeight, stay included
+    inline constexpr float MOVE_WEIGHT_LIMIT_MIN = 0.0f;      // every moveWeight, stay included
     inline constexpr float MOVE_WEIGHT_LIMIT_MAX = 10.0f;
 
     // ---- laying (World::layPhase) ----

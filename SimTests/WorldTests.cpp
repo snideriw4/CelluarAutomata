@@ -309,7 +309,7 @@ namespace th {
         }
     }
 
-    /** Three steps in one tick: the body follows the head, growth happens at most once (first step only), and the tick counts as one move. */
+    /** Three steps in one tick: the body follows the head, growth happens at most once (first step only), and all three steps are counted. */
     static void testThreeStepsGrowOnce(Stats& s) {
         World w(12, 9);
         const int p = w.grid.idx(4, 4);
@@ -324,11 +324,11 @@ namespace th {
         w.moveRounds();
         const Organism& o = w.orgs[0];
         check(s, o.body.size() == 4 && o.body[0] == path[2] && o.body[1] == path[1] && o.body[2] == path[0] && o.body[3] == p
-                 && w.segmentsGrown == 1 && w.moved[1] == 1 && w.validate().empty(),
+                 && w.segmentsGrown == 1 && w.moved[1] == 3 && w.validate().empty(),
               "three steps: head three cells on, the body grown by exactly one segment, one move this tick", w.validate());
     }
 
-    /** Grazing (T4): each tile a head passes through gives half a bite (rounded down), the final tile a full bite, the starting tile none; several steps still cost one move. */
+    /** Grazing (T4): each tile a head passes through gives half a bite (rounded down), the final tile a full bite, the starting tile none; every step pays the move cost. */
     static void testGrazingEveryTilePassed(Stats& s) {
         World w(12, 9);
         const int p = w.grid.idx(4, 4);
@@ -348,7 +348,8 @@ namespace th {
               "two tiles passed give 5 each, the final tile 10, the starting tile nothing; it counts as a meal", w.validate());
         const int64_t moveBefore = w.flows.outMove;
         w.metabolismPhase();
-        check(s, w.flows.outMove - moveBefore == w.moveCost(w.orgs[0]), "three steps in one tick are charged one move cost");
+        check(s, w.flows.outMove - moveBefore == 3 * w.moveCost(w.orgs[0]), "every step pays the move cost: three steps cost three moves");
+
     }
 
     /**

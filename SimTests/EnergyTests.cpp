@@ -135,23 +135,26 @@ namespace th {
      * tick - lastGrowTick >= growInterval (its own clock, not a global multiple); its energy is at least
      * growThreshold percent of capacity; and it keeps at least GROW_RESERVE after paying. A worm that grows
      * pays exactly growCost (booked as growth) and restarts its clock; one that does not still moves, pays
-     * nothing and keeps its clock.
+     * nothing and keeps its clock. A growth that was due but blocked is counted under the rule(s) that
+     * blocked it (TEMPORARY T5 diagnostic); a growth that was not due is not counted at all.
      */
     static void testGrowthGate(Stats& s) {
         using Energy = int (*)(int cost, int cap);
         const Energy full = [](int, int cap) { return cap; };
-        struct Case { const char* name; int target, threshold, interval; uint64_t tick, lastGrow; Energy energy; bool grows; };
+        enum Block { NONE, THRESHOLD, RESERVE, BOTH };
+        struct Case { const char* name; int target, threshold, interval; uint64_t tick, lastGrow; Energy energy; bool grows; Block block; };
         const Case cases[] = {
-            { "full, below target, due",                         5,   0, 1, 1, 0, full, true },
-            { "one short of growCost + GROW_RESERVE",            5,   0, 1, 1, 0, [](int c, int) { return c + Tune::GROW_RESERVE - 1; }, false },
-            { "exactly growCost + GROW_RESERVE",                 5,   0, 1, 1, 0, [](int c, int) { return c + Tune::GROW_RESERVE; }, true },
-            { "threshold 100%, full",                            5, 100, 1, 1, 0, full, true },
-            { "threshold 100%, one short of full",               5, 100, 1, 1, 0, [](int, int cap) { return cap - 1; }, false },
-            { "interval 2, one tick after its last growth",      5,   0, 2, 1, 0, full, false },
-            { "interval 2, two ticks after its last growth",     5,   0, 2, 2, 0, full, true },
-            { "already at its target length",                    1,   0, 1, 1, 0, full, false },
-            { "interval 3, last grew at 1, tick 4 (own clock)",  5,   0, 3, 4, 1, full, true },
-            { "interval 3, last grew at 4, tick 6",              5,   0, 3, 6, 4, full, false },
+            { "full, below target, due",                         5,   0, 1, 1, 0, full, true, NONE },
+            { "one short of growCost + GROW_RESERVE",            5,   0, 1, 1, 0, [](int c, int) { return c + Tune::GROW_RESERVE - 1; }, false, RESERVE },
+            { "exactly growCost + GROW_RESERVE",                 5,   0, 1, 1, 0, [](int c, int) { return c + Tune::GROW_RESERVE; }, true, NONE },
+            { "threshold 100%, full",                            5, 100, 1, 1, 0, full, true, NONE },
+            { "threshold 100%, one short of full",               5, 100, 1, 1, 0, [](int, int cap) { return cap - 1; }, false, THRESHOLD },
+            { "threshold 100%, short of the reserve too",        5, 100, 1, 1, 0, [](int c, int) { return c + Tune::GROW_RESERVE - 1; }, false, BOTH },
+            { "interval 2, one tick after its last growth",      5,   0, 2, 1, 0, full, false, NONE },
+            { "interval 2, two ticks after its last growth",     5,   0, 2, 2, 0, full, true, NONE },
+            { "already at its target length",                    1,   0, 1, 1, 0, full, false, NONE },
+            { "interval 3, last grew at 1, tick 4 (own clock)",  5,   0, 3, 4, 1, full, true, NONE },
+            { "interval 3, last grew at 4, tick 6",              5,   0, 3, 6, 4, full, false, NONE },
         };
         std::string bad;
         for (const Case& c : cases) {
@@ -164,12 +167,14 @@ namespace th {
             const int before = o.energy, head = o.body.front();
             stepStraight(w);
             const bool grew = o.body.size() == 2;
-            const bool ok = grew == c.grows && o.body.front() != head && w.validate().empty()
+            const bool counted = w.growBlockedThreshold == (c.block == THRESHOLD ? 1u : 0u)
+                && w.growBlockedReserve == (c.block == RESERVE ? 1u : 0u) && w.growBlockedBoth == (c.block == BOTH ? 1u : 0u);
+            const bool ok = grew == c.grows && counted && o.body.front() != head && w.validate().empty()
                 && (grew ? o.energy == before - cost && w.flows.outGrow == cost && w.segmentsGrown == 1 && o.lastGrowTick == c.tick
-                         : o.energy == before && w.segmentsGrown == 0 && o.lastGrowTick == c.lastGrow);
-            if (!ok) bad += std::string(c.name) + (grew ? " (grew)" : " (did not grow)") + "; ";
+                    : o.energy == before && w.segmentsGrown == 0 && o.lastGrowTick == c.lastGrow);
+            if (!ok) bad += std::string(c.name) + (grew ? " (grew)" : " (did not grow)") + (counted ? "" : " (wrong block counter)") + "; ";
         }
-        check(s, bad.empty(), "growth needs: below target, its own interval elapsed, energy >= threshold, GROW_RESERVE left after paying growCost", bad);
+        check(s, bad.empty(), "growth needs: below target, its own interval elapsed, energy >= threshold, GROW_RESERVE left after paying growCost; blocked growths are counted by rule", bad);
     }
 
     /** Growth is priced by the segment it adds: the tail when a single cell grows, otherwise the pattern type the old tail turns into; capacity rises by exactly that type's CAPACITY. */
@@ -229,9 +234,8 @@ namespace th {
     }
 
     /**
-     * What one tick of METABOLISM charges, booked by category: a worm that moved pays its upkeep, every
-     * whole unit of agility it owes, and its move cost; an identical worm that did not move (and has no
-     * agility) pays its upkeep only.
+     * What one tick of METABOLISM charges, booked by category: a worm that moved pays its upkeep, every whole unit of agility it owes, and its move cost for every step;
+     * an identical worm that did not move (and has no agility) pays its upkeep only.
      */
     static void testMetabolismCharges(Stats& s) {
         World w(12, 9);
@@ -246,16 +250,16 @@ namespace th {
         mover.agilityCarry = 1000 - Tune::AGILITY_UPKEEP_MILLI;      // ... which completes exactly one whole unit
         rester.genome.agility = 0.0f;
         w.moved.assign(3, 0);
-        w.moved[1] = 1;                                              // only the first worm moved
+        w.moved[1] = 2;                                              // only the first worm moved: two steps
         const int upkeep = w.upkeepCost(mover), move = w.moveCost(mover);
         const int moverBefore = mover.energy, resterBefore = rester.energy;
         const EnergyFlows before = w.flows;
         w.metabolismPhase();
-        check(s, moverBefore - mover.energy == upkeep + 1 + move && resterBefore - rester.energy == upkeep
-                 && w.flows.outUpkeep - before.outUpkeep == 2 * upkeep && w.flows.outAgility - before.outAgility == 1
-                 && w.flows.outMove - before.outMove == move && mover.agilityCarry == 0 && w.validate().empty(),
-              "a worm that moved pays upkeep + whole agility units + move cost (each booked in its own category); one that did not pays upkeep only",
-              w.validate());
+        check(s, moverBefore - mover.energy == upkeep + 1 + 2 * move && resterBefore - rester.energy == upkeep
+            && w.flows.outUpkeep - before.outUpkeep == 2 * upkeep && w.flows.outAgility - before.outAgility == 1
+            && w.flows.outMove - before.outMove == 2 * move && mover.agilityCarry == 0 && w.validate().empty(),
+            "a worm that took two steps pays upkeep + whole agility units + 2 x move cost (each booked in its own category); one that did not move pays upkeep only",
+            w.validate());
     }
 
     /**

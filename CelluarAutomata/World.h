@@ -178,6 +178,13 @@ struct World {
     // Statistic only: how many segments worms have ever added (each paid World::growCost at the time).
     uint64_t segmentsGrown = 0;
 
+    // TEMPORARY (T5 diagnostic): growths that were due on a worm's first step (below target length,
+    // interval elapsed) but did not happen, by the rule that blocked them. Statistics only, not part of
+    // the ledger. Remove once the growth-reserve question is settled.
+    uint64_t growBlockedThreshold = 0;   // energy under growThreshold percent of capacity (reserve was fine)
+    uint64_t growBlockedReserve = 0;     // would keep less than GROW_RESERVE after paying (threshold was fine)
+    uint64_t growBlockedBoth = 0;        // both rules failed
+
     // Statistic and bookkeeping: eggs ever laid. Always equals the number of organisms with a parent.
     uint64_t births = 0;
 
@@ -187,7 +194,7 @@ struct World {
     int maxSteps = 0;                      // largest stepBudget this tick: the number of movement rounds
     std::vector<std::pair<uint32_t, int>> grazeCells;   // (id, tile) for each tile a head left after entering it this tick (APPLY), grazed by EAT
     std::vector<int> damage;
-    std::vector<uint8_t> moved;   // per organism id: 1 if that worm moved in the current tick (set by step)
+    std::vector<uint8_t> moved;   // per organism id: steps taken this tick (0 = did not move), counted by moveRounds
     std::vector<uint16_t> foodSnapshot;   // grid.food as it was when diffuseFood began (read-only during it)
     std::vector<uint64_t> fertilityPrefix;   // running total of grid.fertility (built by buildFertilityPrefix)
 
@@ -511,7 +518,7 @@ struct World {
      *        decides (from the grid as it is now), then resolvePhase, then the winners move
      *        (applyMove), then applyDamage. A round is spent whether the worm moved, lost, stayed or was
      *        boxed in; a worm that dies in a round takes no later steps.
-     * Mutates: everything APPLY does, plus moved (1 for every worm that moved at least once this tick),
+     * Mutates: everything APPLY does, plus moved (the number of steps each worm took this tick),
      *          grazeCells, intents, winners, damage, contests, rng.
      * Called by: step, tests (after setting stepBudget/maxSteps by hand).
      */
@@ -539,6 +546,8 @@ struct World {
      * Growth is only possible on the worm's FIRST step of the tick (moved[id] == 0). On any later
      * step, the tile the head is leaving was entered earlier this tick, so it is recorded in
      * grazeCells for EAT.
+     * TEMPORARY (T5): a growth that was due but blocked is counted in growBlockedThreshold,
+     * growBlockedReserve or growBlockedBoth.
      * The worm GROWS if all of these hold: it is below its target length; tick - lastGrowTick >= growInterval;
      * it would still have at least Tune::GROW_RESERVE energy after paying growCost(o); and its energy is at
      * least growThreshold percent of its capacity. Growing keeps the tail cell, adds a
@@ -568,7 +577,7 @@ struct World {
     /**
      * @brief METABOLISM phase: every living worm pays its upkeep; worms left with no energy starve.
      *
-     * Each living worm owes upkeepCost + (moved this tick ? moveCost : 0) + its agility
+     * Each living worm owes upkeepCost + moveCost x (steps it took this tick) + its agility
      * units, and pays min(that, energy). Agility units: agilityCarry + agilityCostMilli
      * milli-energy is split into whole units, all paid this tick, and a remainder below
      * 1000 that stays in agilityCarry, so nothing is ever deferred by more than a fraction.

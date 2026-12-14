@@ -244,8 +244,8 @@ namespace th {
         w.eatPhase();
         const Census c = takeCensus(w, 0, 50);
         check(s, c.mealGapMedian == 0.0 && c.births == w.births && c.deaths == w.deaths && c.starvations == w.starvations
-                 && c.eaten == w.energyEaten && w.energyEaten > 0 && c.flows.totalIn() == w.energyIn()
-                 && c.flows.totalOut() == w.energyOut() && c.food == w.foodEnergy(),
+                 && c.eaten == w.energyEaten && w.energyEaten > 0 && c.segmentsGrown == w.segmentsGrown && c.growBlockedReserve == w.growBlockedReserve 
+                 && c.flows.totalIn() == w.energyIn() && c.flows.totalOut() == w.energyOut() && c.food == w.foodEnergy(),
               "eating resets the meal gap, and the census copies the cumulative counters and the ledger");
     }
 

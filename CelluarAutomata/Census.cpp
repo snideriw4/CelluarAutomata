@@ -124,6 +124,10 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
     c.deaths = w.deaths;
     c.starvations = w.starvations;
     c.eaten = w.energyEaten;
+    c.segmentsGrown = w.segmentsGrown;
+    c.growBlockedThreshold = w.growBlockedThreshold;      // TEMPORARY (T5)
+    c.growBlockedReserve = w.growBlockedReserve;
+    c.growBlockedBoth = w.growBlockedBoth;
     c.flows = w.flows;
     return c;
 }

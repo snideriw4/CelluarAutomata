@@ -134,6 +134,12 @@ static std::vector<Column> makeColumns() {
         { "r_grow",         [=](const Window& x) { return num(rate(x, x.now.flows.outGrow, x.prev.flows.outGrow)); } },
         { "r_lay",          [=](const Window& x) { return num(rate(x, x.now.flows.outLay, x.prev.flows.outLay)); } },
         { "r_spill",        [=](const Window& x) { return num(rate(x, x.now.flows.outSpill, x.prev.flows.outSpill)); } },
+    
+        // growth gate over the window (TEMPORARY, T5): segments grown, and due growths blocked by each rule
+        { "grown",          [](const Window& x) { return whole((long long)(x.now.segmentsGrown - x.prev.segmentsGrown)); } },
+        { "blk_thr",        [](const Window& x) { return whole((long long)(x.now.growBlockedThreshold - x.prev.growBlockedThreshold)); } },
+        { "blk_res",        [](const Window& x) { return whole((long long)(x.now.growBlockedReserve - x.prev.growBlockedReserve)); } },
+        { "blk_both",       [](const Window& x) { return whole((long long)(x.now.growBlockedBoth - x.prev.growBlockedBoth)); } },
     };
 }
 
