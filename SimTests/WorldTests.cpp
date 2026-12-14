@@ -1,0 +1,457 @@
+/**
+ * @file WorldTests.cpp
+ * @brief Tests of the world's structure and movement: the rules that do not depend on energy
+ *        bookkeeping.
+ *
+ *   A. Geometry and genomes: hex neighbors (I9), body decoding (I4), random genomes against
+ *      their starting ranges, and mutation against the gene limits (I10, Tuning.h).
+ *   B. Spawning and clear: newborn endowment, crowded spawning, spawned lineage (I16), clear().
+ *   C. Movement: step budgets, rounds on the updated world (I8), growth once per tick, grazing
+ *      on tiles passed through, and the stay option.
+ *   D. Contests and combat: resolution, collision damage, and death between rounds.
+ *
+ * Each test builds a small hand-made world, so expected values are exact. Long random runs, the
+ * ledger and the counters are covered by SystemTests (validator soak and regression).
+ * Dependencies: TestHarness.h (fixtures), Tuning.h, World.h. Called by: main.cpp (runWorldTests).
+ */
+#include "TestHarness.h"
+#include "Tuning.h"
+#include <algorithm>
+#include <random>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace th {
+
+    // =================================================================================
+    // A. Geometry and genomes
+    // =================================================================================
+
+    /** I9: every neighbor link is two-way and in range, off-edge steps give -1, and interior cells on both row parities have six distinct neighbors. */
+    static void testNeighbors(Stats& s) {
+        const HexGrid g(7, 5);                             // odd width and height: both row parities, all four edges
+        bool links = true;
+        for (int c = 0; c < g.w * g.h; ++c)
+            for (int d = 0; d < 6; ++d) {
+                const int n = g.neighbor(c, d);
+                if (n >= 0) links = links && n < g.w * g.h && g.neighbor(n, (d + 3) % 6) == c;
+            }
+        bool interior = true;
+        for (int row : { 2, 3 }) {
+            std::set<int> around;
+            for (int d = 0; d < 6; ++d) around.insert(g.neighbor(g.idx(3, row), d));
+            interior = interior && around.size() == 6 && around.count(-1) == 0;
+        }
+        check(s, links, "every neighbor is a valid cell and every link is two-way: neighbor(neighbor(c, d), d + 3) == c");
+        check(s, interior && g.neighbor(g.idx(0, 0), 3) == -1 && g.neighbor(g.idx(6, 4), 0) == -1,
+              "interior cells on even and odd rows have six distinct neighbors; stepping off the edge gives -1");
+    }
+
+    /** I4: a body decodes as head, then the repeating middle pattern, then tail (length 1 is a head, length 2 head + tail). */
+    static void testTypeAt(Stats& s) {
+        Genome g;
+        g.period = 3;
+        g.pattern[0] = T_MOVER; g.pattern[1] = T_STORAGE; g.pattern[2] = T_DEFENSE; g.pattern[3] = T_OFFENSE;
+        const uint8_t expect[7] = { T_HEAD, T_MOVER, T_STORAGE, T_DEFENSE, T_MOVER, T_STORAGE, T_TAIL };
+        bool ok = g.typeAt(0, 1) == T_HEAD && g.typeAt(0, 2) == T_HEAD && g.typeAt(1, 2) == T_TAIL;
+        for (int i = 0; i < 7; ++i) ok = ok && g.typeAt(i, 7) == expect[i];
+        check(s, ok, "typeAt: length 1 is a head, length 2 head + tail, longer bodies repeat pattern[0..period-1]; slots past the period are unused");
+    }
+
+    /**
+     * Genome::random: every gene lies in its starting range (Tuning.h *_MIN..*_MAX) and, over enough
+     * draws, reaches both ends; exactly one forward, sideways or stay weight gets the dominance bonus;
+     * matureLength spans MATURE_LENGTH_MIN..targetLength; and random worms form a valid world.
+     */
+    static void testRandomGenomes(Stats& s) {
+        struct Range { const char* name; int (*get)(const Genome&); int lo, hi; int seenLo, seenHi; };
+        Range ranges[] = {
+            { "targetLength",  +[](const Genome& g) { return int(g.targetLength); },  Tune::LENGTH_MIN,         Tune::LENGTH_MAX,         1 << 30, -1 },
+            { "growInterval",  +[](const Genome& g) { return int(g.growInterval); },  Tune::GROW_INTERVAL_MIN,  Tune::GROW_INTERVAL_MAX,  1 << 30, -1 },
+            { "growThreshold", +[](const Genome& g) { return int(g.growThreshold); }, Tune::GROW_THRESHOLD_MIN, Tune::GROW_THRESHOLD_MAX, 1 << 30, -1 },
+            { "biteSize",      +[](const Genome& g) { return int(g.biteSize); },      Tune::BITE_MIN,           Tune::BITE_MAX,           1 << 30, -1 },
+            { "layThreshold",  +[](const Genome& g) { return int(g.layThreshold); },  Tune::LAY_THRESHOLD_MIN,  Tune::LAY_THRESHOLD_MAX,  1 << 30, -1 },
+            { "layInterval",   +[](const Genome& g) { return int(g.layInterval); },   Tune::LAY_INTERVAL_MIN,   Tune::LAY_INTERVAL_MAX,   1 << 30, -1 },
+            { "eggEnergy",     +[](const Genome& g) { return int(g.eggEnergy); },     Tune::EGG_ENERGY_MIN,     Tune::EGG_ENERGY_MAX,     1 << 30, -1 },
+        };
+        // The dominance bonus is only recognizable if a bonused weight cannot fall inside the normal range.
+        const bool bonusVisible = Tune::MOVE_WEIGHT_MIN + Tune::MOVE_WEIGHT_BONUS > Tune::MOVE_WEIGHT_MAX;
+        const int N = 1500;
+        std::mt19937 rng(2024);
+        std::string inRange;                               // first problem found, if any
+        float stayLo = 1.0e9f;
+        int stayDominant = 0, matureAtMin = 0, matureAtTarget = 0;
+        for (int n = 0; n < N; ++n) {
+            const Genome g = Genome::random(rng);
+            for (Range& r : ranges) { r.seenLo = std::min(r.seenLo, r.get(g)); r.seenHi = std::max(r.seenHi, r.get(g)); }
+            if (g.period < 1 || g.period > Genome::PATTERN_SLOTS) inRange = "period";
+            for (int i = 0; i < Genome::PATTERN_SLOTS; ++i)
+                if (g.pattern[i] < T_MOVER || g.pattern[i] > T_OFFENSE) inRange = "pattern";
+            if (g.agility < Tune::AGILITY_MIN || g.agility > Tune::AGILITY_MAX) inRange = "agility";
+            int bonused = 0, bonusIndex = -1;
+            for (int i = 0; i < Genome::MOVE_OPTIONS; ++i) {
+                const float wgt = g.moveWeight[i];
+                if (wgt < Tune::MOVE_WEIGHT_MIN || wgt > Tune::MOVE_WEIGHT_MAX + Tune::MOVE_WEIGHT_BONUS) inRange = "moveWeight";
+                if (wgt > Tune::MOVE_WEIGHT_MAX) { ++bonused; bonusIndex = i; }
+            }
+            if (bonusVisible && (bonused != 1 || bonusIndex == 3)) inRange = "dominance bonus (exactly one, never backward)";
+            if (bonusIndex == Genome::STAY) ++stayDominant;
+            stayLo = std::min(stayLo, g.moveWeight[Genome::STAY]);
+            const int matureMin = std::min(Tune::MATURE_LENGTH_MIN, int(g.targetLength));
+            if (g.matureLength < matureMin || g.matureLength > g.targetLength) inRange = "matureLength";
+            if (g.matureLength == matureMin) ++matureAtMin;
+            if (g.matureLength == g.targetLength) ++matureAtTarget;
+        }
+        check(s, inRange.empty(), "every random genome is in range: period, pattern, agility, move weights (one bonus, never backward), matureLength",
+              "out of range: " + inRange);
+
+        std::string coverage;
+        for (const Range& r : ranges)
+            if (r.seenLo != r.lo || r.seenHi != r.hi)
+                coverage += std::string(r.name) + " saw " + std::to_string(r.seenLo) + ".." + std::to_string(r.seenHi) + "; ";
+        const float span = Tune::MOVE_WEIGHT_MAX + Tune::MOVE_WEIGHT_BONUS - Tune::MOVE_WEIGHT_MIN;
+        if (span > 0.0f && stayLo >= Tune::MOVE_WEIGHT_MIN + 0.02f * span) coverage += "the stay weight never came near MOVE_WEIGHT_MIN; ";
+        if (matureAtMin == 0 || matureAtTarget == 0) coverage += "matureLength never reached one of its ends; ";
+        check(s, coverage.empty(), "the integer genes, the stay weight and matureLength each cover their whole starting range", coverage);
+
+        check(s, !bonusVisible || nearRate(stayDominant, N, 1.0 / 6.0),
+              "stay gets the dominance bonus in about 1 of 6 random genomes", std::to_string(stayDominant) + " of " + std::to_string(N));
+
+        World w(20, 20);
+        w.spawnRandom(60);
+        check(s, w.orgs.size() == 60 && w.validate().empty(), "60 freshly spawned random worms form a valid world", w.validate());
+    }
+
+    /** @brief Why a genome breaks the gene limits or the fixed head/tail, or "" if it is fine. Independent of World::validate. */
+    static std::string genomeProblem(const Genome& g) {
+        auto outside = [](double v, double lo, double hi) { return !(v >= lo && v <= hi); };   // also catches NaN
+        if (g.headType != T_HEAD || g.tailType != T_TAIL) return "head or tail type changed";
+        if (g.period < 1 || g.period > Genome::PATTERN_SLOTS) return "period " + std::to_string(int(g.period));
+        for (int i = 0; i < Genome::PATTERN_SLOTS; ++i)
+            if (g.pattern[i] < T_MOVER || g.pattern[i] > T_OFFENSE) return "pattern slot " + std::to_string(i);
+        if (outside(g.targetLength, Tune::LENGTH_LIMIT_MIN, Tune::LENGTH_LIMIT_MAX)) return "targetLength " + std::to_string(int(g.targetLength));
+        if (outside(g.matureLength, Tune::MATURE_LENGTH_LIMIT_MIN, g.targetLength)) return "matureLength " + std::to_string(int(g.matureLength));
+        if (outside(g.growInterval, Tune::GROW_INTERVAL_LIMIT_MIN, Tune::GROW_INTERVAL_LIMIT_MAX)) return "growInterval " + std::to_string(int(g.growInterval));
+        if (outside(g.growThreshold, Tune::GROW_THRESHOLD_LIMIT_MIN, Tune::GROW_THRESHOLD_LIMIT_MAX)) return "growThreshold " + std::to_string(int(g.growThreshold));
+        if (outside(g.agility, Tune::AGILITY_LIMIT_MIN, Tune::AGILITY_LIMIT_MAX)) return "agility " + std::to_string(g.agility);
+        if (outside(g.biteSize, Tune::BITE_LIMIT_MIN, Tune::BITE_LIMIT_MAX)) return "biteSize " + std::to_string(int(g.biteSize));
+        if (outside(g.layThreshold, Tune::LAY_THRESHOLD_LIMIT_MIN, Tune::LAY_THRESHOLD_LIMIT_MAX)) return "layThreshold " + std::to_string(int(g.layThreshold));
+        if (outside(g.layInterval, Tune::LAY_INTERVAL_LIMIT_MIN, Tune::LAY_INTERVAL_LIMIT_MAX)) return "layInterval " + std::to_string(int(g.layInterval));
+        if (outside(g.eggEnergy, Tune::EGG_ENERGY_LIMIT_MIN, Tune::EGG_ENERGY_LIMIT_MAX)) return "eggEnergy " + std::to_string(int(g.eggEnergy));
+        for (int i = 0; i < Genome::MOVE_OPTIONS; ++i)
+            if (outside(g.moveWeight[i], Tune::MOVE_WEIGHT_LIMIT_MIN, Tune::MOVE_WEIGHT_LIMIT_MAX)) return "moveWeight " + std::to_string(i);
+        return "";
+    }
+
+    /**
+     * Genome::mutate: evolved genomes never leave the gene limits (long lineages, and a genome pinned at
+     * every bound); a hand-made genome below the floors never gets an inverted range and keeps I10; each
+     * gene changes at about MUTATION_RATE (a mutated pattern slot always changes type); head and tail
+     * never mutate. Determinism of mutation is covered by the regression run (same seed, same world).
+     */
+    static void testMutation(Stats& s) {
+        std::mt19937 rng(77);
+        std::string problem;
+        for (int lineage = 0; lineage < 150 && problem.empty(); ++lineage) {
+            Genome g = Genome::random(rng);
+            for (int gen = 0; gen < 20 && problem.empty(); ++gen) { g.mutate(rng); problem = genomeProblem(g); }
+        }
+        Genome edge;                                       // every gene at a limit, so every clamp is exercised
+        edge.period = 1; edge.targetLength = Tune::LENGTH_LIMIT_MIN; edge.matureLength = Tune::MATURE_LENGTH_LIMIT_MIN;
+        edge.growInterval = Tune::GROW_INTERVAL_LIMIT_MIN; edge.growThreshold = Tune::GROW_THRESHOLD_LIMIT_MAX;
+        edge.layThreshold = Tune::LAY_THRESHOLD_LIMIT_MIN; edge.biteSize = Tune::BITE_LIMIT_MIN;
+        edge.agility = Tune::AGILITY_LIMIT_MAX; edge.layInterval = uint16_t(Tune::LAY_INTERVAL_LIMIT_MAX);
+        edge.eggEnergy = uint16_t(Tune::EGG_ENERGY_LIMIT_MAX);
+        for (float& x : edge.moveWeight) x = Tune::MOVE_WEIGHT_LIMIT_MAX;
+        if (problem.empty()) problem = genomeProblem(edge);
+        for (int n = 0; n < 1000 && problem.empty(); ++n) { edge.mutate(rng); problem = genomeProblem(edge); }
+        check(s, problem.empty(), "150 lineages x 20 generations, and a genome pinned at every bound for 1000 mutations, stay within the gene limits", problem);
+
+        bool structural = true, lifted = false;
+        for (int n = 0; n < 1000; ++n) {
+            Genome g;                                      // hand-made, below the floors
+            g.targetLength = 2;
+            g.matureLength = 1;
+            g.biteSize = 0;
+            g.mutate(rng);
+            structural = structural && g.targetLength >= 1 && g.matureLength >= 1 && g.matureLength <= g.targetLength;
+            lifted = lifted || g.targetLength >= Tune::LENGTH_LIMIT_MIN || g.biteSize >= Tune::BITE_LIMIT_MIN;
+        }
+        check(s, structural && lifted, "a hand-made genome below the floors mutates safely (1 <= matureLength <= targetLength) and mutated genes are lifted to their floors");
+
+        const int N = 2000;
+        const Genome base;                                 // defaults: far from every clamp
+        int lengthChanged = 0, slotChanged = 0, headOrTail = 0;
+        for (int n = 0; n < N; ++n) {
+            Genome g = base;
+            g.mutate(rng);
+            if (g.targetLength != base.targetLength) ++lengthChanged;
+            if (g.pattern[0] != base.pattern[0]) ++slotChanged;
+            if (g.headType != base.headType || g.tailType != base.tailType) ++headOrTail;
+        }
+        check(s, nearRate(lengthChanged, N, Tune::MUTATION_RATE) && nearRate(slotChanged, N, Tune::MUTATION_RATE),
+              "an integer gene and a pattern slot each change at about MUTATION_RATE (a mutated slot always changes type)",
+              "targetLength " + std::to_string(lengthChanged) + ", pattern[0] " + std::to_string(slotChanged) + " of " + std::to_string(N));
+        check(s, headOrTail == 0, "head and tail types never mutate");
+    }
+
+    // =================================================================================
+    // B. Spawning and clear
+    // =================================================================================
+
+    /**
+     * spawn/spawnRandom: a newborn holds NEWBORN_ENERGY, booked as spawn energy; a spawn on an occupied
+     * tile fails and creates nothing; spawned worms are generation 0 with no parent, born (and last
+     * laid) on the current tick (I16); spawnRandom stops when the grid is full, never overlapping.
+     */
+    static void testSpawning(Stats& s) {
+        World w(10, 10);
+        for (int t = 0; t < 3; ++t) w.step();               // spawn on a tick other than 0
+        const bool first = w.spawn(55, Genome()), again = w.spawn(55, Genome());
+        check(s, first && !again && w.orgs.size() == 1 && w.orgs[0].energy == Tune::NEWBORN_ENERGY
+                 && w.flows.inSpawn == Tune::NEWBORN_ENERGY,
+              "a spawn endows NEWBORN_ENERGY, booked as spawn energy; a spawn on an occupied tile fails and creates nothing");
+
+        w.spawnRandom(3);
+        bool lineage = true;
+        for (const Organism& o : w.orgs)
+            lineage = lineage && o.parentId == 0 && o.generation == 0 && o.birthTick == 3 && o.lastLaidTick == 3;
+        check(s, w.orgs.size() == 4 && lineage && w.validate().empty(),
+              "spawned worms are generation 0, have no parent, and are born on the current tick (I16)", w.validate());
+
+        World crowded(3, 1);
+        crowded.spawnRandom(10);                           // only 3 tiles exist
+        check(s, crowded.orgs.size() == 3 && crowded.flows.inSpawn == 3 * Tune::NEWBORN_ENERGY && crowded.validate().empty(),
+              "spawnRandom fills a 3-tile grid with exactly 3 worms and stops, each endowment booked once", crowded.validate());
+    }
+
+    /** clear(): no worms, no food, every counter and the ledger back to zero, but the fertility map (the landscape) is kept. */
+    static void testClear(Stats& s) {
+        World w = makeBase();
+        std::vector<uint32_t> raw(w.grid.fertility.size(), 1);
+        raw[40] = 20;
+        w.setFertility(raw);
+        const std::vector<uint32_t> landscape = w.grid.fertility;
+        for (int t = 0; t < 100; ++t) w.step();
+        w.clear();
+        bool gridEmpty = true;
+        for (size_t i = 0; i < w.grid.type.size(); ++i)
+            gridEmpty = gridEmpty && w.grid.type[i] == T_EMPTY && w.grid.orgId[i] == 0 && w.grid.hp[i] == 0 && w.grid.food[i] == 0;
+        const bool zeroed = w.tick == 0 && w.contests == 0 && w.deaths == 0 && w.starvations == 0 && w.births == 0
+            && w.energyIn() == 0 && w.energyOut() == 0 && w.foodAccum == 0 && w.energyEaten == 0 && w.segmentsGrown == 0;
+        check(s, w.orgs.empty() && gridEmpty && zeroed, "clear removes every worm, segment and unit of food and resets every counter and the ledger");
+        check(s, w.grid.fertility == landscape && w.validate().empty(), "clear keeps the fertility map, and the cleared world is valid", w.validate());
+    }
+
+    // =================================================================================
+    // C. Movement
+    // =================================================================================
+
+    /** rollSteps: each mover rolls independently for one extra step (EXTRA_STEP_CHANCE); budgets stay within 1..1+movers; a worm with no movers gets exactly 1 and draws nothing. */
+    static void testStepBudgetRolls(Stats& s) {
+        World w(12, 9);
+        const int p = w.grid.idx(6, 4), q = w.grid.idx(6, 7);
+        placeWorm(w, p, 0, makeGenome({ T_MOVER }, 5, Moves::Straight), lineFrom(w, p, 3, 4));     // H M M M T: 3 movers
+        placeWorm(w, q, 0, makeGenome({ T_STORAGE }, 3, Moves::Straight), lineFrom(w, q, 3, 2));   // H S T: none
+        const int N = 2000;
+        long extra = 0;
+        bool bounded = true;
+        for (int n = 0; n < N; ++n) {
+            w.rollSteps();
+            extra += w.stepBudget[1] - 1;
+            bounded = bounded && w.stepBudget[1] >= 1 && w.stepBudget[1] <= 4 && w.stepBudget[2] == 1;
+        }
+        check(s, bounded && nearRate(extra, 3L * N, Tune::EXTRA_STEP_CHANCE),
+              "three movers make three independent EXTRA_STEP_CHANCE rolls; budgets stay within 1..1+movers; no movers means exactly 1",
+              std::to_string(extra) + " extra steps over " + std::to_string(N) + " ticks");
+
+        World v(9, 9);
+        const int r = v.grid.idx(4, 4);
+        placeWorm(v, r, 0, makeGenome({ T_STORAGE }, 3, Moves::Straight), lineFrom(v, r, 3, 2));
+        const std::mt19937 before = v.rng;
+        v.rollSteps();
+        check(s, v.rng == before && v.stepBudget[1] == 1, "a worm with no movers draws nothing from the random stream");
+    }
+
+    /**
+     * moveRounds: round k is step k, and each round decides on the grid the previous round left (I8).
+     * (1) A cell freed by a tail in round 1 can be entered in round 2.
+     * (2) Losing round 1 does not cost the later rounds: B loses to C, C moves on in round 2 (B, deciding
+     *     before C's move, is blocked and spends that step), and B takes the cell with its third step.
+     */
+    static void testRounds(Stats& s) {
+        {
+            World w(12, 9);
+            const int a0 = w.grid.idx(5, 4);
+            const std::vector<int> aBody = lineFrom(w, a0, 3, 2);                   // A: head col 5, tail col 3
+            const int b0 = w.grid.neighbor(aBody.back(), 3);                         // B: head right behind A's tail
+            placeWorm(w, a0, 0, makeGenome({ T_STORAGE }, 3, Moves::Straight), aBody);
+            placeWorm(w, b0, 0, makeGenome({ T_MOVER }, 3, Moves::Straight), lineFrom(w, b0, 3, 2));
+            setBudget(w, { 1, 2 });
+            w.moveRounds();
+            check(s, w.orgs[0].body.front() == w.grid.neighbor(a0, 0) && w.orgs[1].body.front() == aBody.back() && w.validate().empty(),
+                  "a cell freed by a tail in round 1 can be entered in round 2", w.validate());
+        }
+        {
+            World w(12, 12);
+            const int x = w.grid.idx(4, 6);
+            const int b0 = w.grid.neighbor(x, 3);                                   // B: H M T west of x, facing east
+            const int c0 = w.grid.neighbor(x, 1);                                   // C: a single cell north-east of x, facing south-west
+            placeWorm(w, b0, 0, makeGenome({ T_MOVER }, 3, Moves::Straight), lineFrom(w, b0, 3, 2));
+            placeWorm(w, c0, 4, makeGenome({ T_STORAGE }, 1, Moves::Straight));     // target 1: never grows, so it frees x when it leaves
+            w.orgs[1].genome.matureLength = 1;
+            w.orgs[1].genome.agility = 10.0f;                                       // C always wins
+            setBudget(w, { 3, 2 });
+            w.moveRounds();
+            check(s, w.contests == 1 && w.orgs[1].body.front() == w.grid.neighbor(x, 4) && w.orgs[0].body.front() == x && w.validate().empty(),
+                  "a worm that loses round 1 and is blocked in round 2 still moves with its third step once the cell is free", w.validate());
+        }
+    }
+
+    /** Three steps in one tick: the body follows the head, growth happens at most once (first step only), and the tick counts as one move. */
+    static void testThreeStepsGrowOnce(Stats& s) {
+        World w(12, 9);
+        const int p = w.grid.idx(4, 4);
+        Genome g = makeGenome({ T_MOVER }, 6, Moves::Straight);
+        g.growInterval = 1;
+        g.growThreshold = 0;
+        placeWorm(w, p, 0, g, lineFrom(w, p, 3, 2));
+        setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0]));
+        w.tick = 1;
+        const std::vector<int> path = lineFrom(w, p, 0, 3);
+        setBudget(w, { 3 });
+        w.moveRounds();
+        const Organism& o = w.orgs[0];
+        check(s, o.body.size() == 4 && o.body[0] == path[2] && o.body[1] == path[1] && o.body[2] == path[0] && o.body[3] == p
+                 && w.segmentsGrown == 1 && w.moved[1] == 1 && w.validate().empty(),
+              "three steps: head three cells on, the body grown by exactly one segment, one move this tick", w.validate());
+    }
+
+    /** Grazing (T4): each tile a head passes through gives half a bite (rounded down), the final tile a full bite, the starting tile none; several steps still cost one move. */
+    static void testGrazingEveryTilePassed(Stats& s) {
+        World w(12, 9);
+        const int p = w.grid.idx(4, 4);
+        Genome g = makeGenome({ T_MOVER }, 3, Moves::Straight);                    // at its target length: no growth
+        g.biteSize = 10;
+        placeWorm(w, p, 0, g, lineFrom(w, p, 3, 2));
+        setEnergy(w, w.orgs[0], 5);
+        const std::vector<int> path = lineFrom(w, p, 0, 3);
+        setFood(w, size_t(p), 30);
+        for (int c : path) setFood(w, size_t(c), 30);
+        setBudget(w, { 3 });
+        w.moveRounds();
+        w.eatPhase();
+        check(s, w.grid.food[size_t(p)] == 30 && w.grid.food[size_t(path[0])] == 25 && w.grid.food[size_t(path[1])] == 25
+                 && w.grid.food[size_t(path[2])] == 20 && w.orgs[0].energy == 5 + 5 + 5 + 10 && w.orgs[0].lastAteTick == w.tick
+                 && w.validate().empty(),
+              "two tiles passed give 5 each, the final tile 10, the starting tile nothing; it counts as a meal", w.validate());
+        const int64_t moveBefore = w.flows.outMove;
+        w.metabolismPhase();
+        check(s, w.flows.outMove - moveBefore == w.moveCost(w.orgs[0]), "three steps in one tick are charged one move cost");
+    }
+
+    /**
+     * The stay option: a worm stays with probability stay / (stay + the free directions' weights), so a
+     * stay weight of 0 never stays; a worm that stays makes no intent, keeps its head where it is, and
+     * is not charged a move cost.
+     */
+    static void testStay(Stats& s) {
+        auto stayer = [](float stayWeight) {               // one worm in an open 20x20 world, all six directions weight 1
+            World w(20, 20);
+            Genome g;
+            for (int d = 0; d < Genome::DIRECTIONS; ++d) g.moveWeight[d] = 1.0f;
+            g.moveWeight[Genome::STAY] = stayWeight;
+            w.spawn(w.grid.idx(10, 10), g);
+            return w;
+        };
+        World never = stayer(0.0f), half = stayer(6.0f);   // 6 vs six directions of weight 1: P(stay) = 1/2
+        const int N = 2000;
+        int neverStays = 0, halfStays = 0;
+        Intent in{};
+        for (int i = 0; i < N; ++i) {
+            if (!never.decide(never.orgs[0], 1u, in)) ++neverStays;
+            if (!half.decide(half.orgs[0], 1u, in)) ++halfStays;
+        }
+        check(s, neverStays == 0 && nearRate(halfStays, N, 0.5),
+              "stay weight 0 never stays; a stay weight equal to the summed free weights stays about half the time",
+              std::to_string(neverStays) + " and " + std::to_string(halfStays) + " stays in " + std::to_string(N));
+
+        World w = stayer(1.0e6f);
+        const int head = w.orgs[0].body.front();
+        w.step();
+        check(s, w.intents.empty() && w.orgs[0].body.front() == head && w.moved.size() == 2 && w.moved[1] == 0,
+              "a worm that stays makes no intent, keeps its head where it was, and is not charged a move cost");
+    }
+
+    // =================================================================================
+    // D. Contests and combat
+    // =================================================================================
+
+    /**
+     * @brief A 5x1 strip where two worms can only move into the same cell (2).
+     *        A: head on cell 1, defense tail on cell 0, agility JITTER + 0.5, so it always wins.
+     *        B: head on cell 3, offense tail on cell 4, agility 0.
+     *        Neither grows (both are at their target length) or chooses to stay.
+     */
+    static World makeContest() {
+        World w(5, 1);
+        Genome a, b;
+        a.targetLength = 2;  a.matureLength = 1;  a.agility = Tune::JITTER + 0.5f;  a.moveWeight[Genome::STAY] = 0.0f;  a.tailType = T_DEFENSE;
+        b.targetLength = 2;  b.matureLength = 1;  b.agility = 0.0f;                 b.moveWeight[Genome::STAY] = 0.0f;  b.tailType = T_OFFENSE;
+        placeWorm(w, 1, 0, a, { 0 });
+        placeWorm(w, 3, 3, b, { 4 });                       // facing west: cell 2 is straight ahead for both
+        return w;
+    }
+
+    /** RESOLVE: two heads wanting one cell are one contest; the higher score moves in, the loser stays put, and the loser's collision costs the winner's head max(0, attack - defense). */
+    static void testContest(Stats& s) {
+        World w = makeContest();
+        const int damage = std::max(0, w.attackPower(w.orgs[1]) - w.defensePower(w.orgs[0]));
+        check(s, w.validate().empty() && w.orgs[0].genome.agility > w.orgs[1].genome.agility + Tune::JITTER
+                 && w.defensePower(w.orgs[0]) > 0 && damage > 0 && damage < Tune::SEGMENT_HP,
+              "setup: valid world; A always outscores B; A has defense; B's collision does some, but not lethal, damage", w.validate());
+        w.step();
+        check(s, w.contests == 1 && w.orgs[0].body.front() == 2 && w.orgs[1].body.front() == 3
+                 && w.orgs[0].hp[0] == Tune::SEGMENT_HP - damage && w.deaths == 0 && w.validate().empty(),
+              "one contest: the winner moves in, the loser stays, and the winner's head takes max(0, loser attack - winner defense)",
+              "head hp " + std::to_string(w.orgs[0].hp[0]) + ", expected " + std::to_string(Tune::SEGMENT_HP - damage));
+    }
+
+    /** Combat death: a head destroyed in a round dies at the end of that round (cause Combat), takes no later steps, and its energy goes onto the tiles it occupied. */
+    static void testCombatDeath(Stats& s) {
+        World w(16, 12);
+        const int x = w.grid.idx(4, 8);
+        const int w0 = w.grid.neighbor(x, 3);                                       // W: H M T west of x, facing east, 2 steps
+        const int a0 = w.grid.neighbor(x, 1);                                       // A: H O O O O O T, head north-east of x
+        placeWorm(w, w0, 0, makeGenome({ T_MOVER }, 3, Moves::Straight), lineFrom(w, w0, 3, 2));
+        placeWorm(w, a0, 4, makeGenome({ T_OFFENSE }, 7, Moves::Straight), lineFrom(w, a0, 0, 6));
+        w.orgs[0].genome.agility = 10.0f;                                           // W wins x
+        const int held = w.orgs[0].energy;
+        check(s, w.attackPower(w.orgs[1]) - w.defensePower(w.orgs[0]) >= w.orgs[0].hp[0], "setup: A's collision is lethal to W's head");
+        setBudget(w, { 2, 1 });
+        w.moveRounds();
+        check(s, !w.orgs[0].alive && w.orgs[0].deathCause == DeathCause::Combat && w.deaths == 1 && w.starvations == 0
+                 && w.grid.type[size_t(w.grid.neighbor(x, 0))] == T_EMPTY && w.foodEnergy() == held && w.validate().empty(),
+              "W wins round 1, dies of the collision at the end of it (Combat), takes no second step, and its energy lies on its tiles",
+              w.validate());
+    }
+
+    void runWorldTests(Stats& s) {
+        std::printf("[world]\n");
+        testNeighbors(s);
+        testTypeAt(s);
+        testRandomGenomes(s);
+        testMutation(s);
+        testSpawning(s);
+        testClear(s);
+        testStepBudgetRolls(s);
+        testRounds(s);
+        testThreeStepsGrowOnce(s);
+        testGrazingEveryTilePassed(s);
+        testStay(s);
+        testContest(s);
+        testCombatDeath(s);
+    }
+
+} // namespace th

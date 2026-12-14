@@ -1,18 +1,35 @@
 #pragma once
 /**
  * @file TestHarness.h
- * @brief Minimal test helpers shared by the SimTests project.
- * Dependencies: World.h (simulation only). No raylib, by design: if the
- * simulation ever starts depending on graphics code, this project stops
- * compiling, which is exactly the point.
- * Used by: every test file (CoreTests, ValidatorTests, EnergyTests, RegressionTests) and main.cpp.
+ * @brief The SimTests toolkit: the check() recorder, the world fingerprint used by the
+ *        regression goldens, and the shared fixtures every test file builds its worlds from.
+ *
+ * Dependencies: World.h (simulation only). No raylib, by design: if the simulation ever starts
+ * depending on graphics code, this project stops compiling, which is exactly the point.
+ *
+ * Conventions used by every test file:
+ *  - Each test builds its own small, hand-made world so that expected values can be written
+ *    out exactly. Long random runs, the energy ledger (I15) and the bookkeeping counters are
+ *    covered once, in SystemTests (validator soak, regression), so unit tests end with a single
+ *    `validate().empty()` check instead of re-checking the ledger by hand.
+ *  - Hand edits to food or worm energy go through setFood / setEnergy, which book the change as
+ *    an external flow so the ledger stays exact.
+ *  - A test's doc comment names the rule it pins down; each check() message says what must hold.
+ *
+ * Used by: WorldTests, GroundTests, EnergyTests, LifeTests, SystemTests, main.cpp.
  */
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <initializer_list>
 #include <string>
+#include <vector>
+#include "Tuning.h"
 #include "World.h"
 
 namespace th {
+
+    // ============================== recording ==============================
 
     /** @brief Running totals for one test session. */
     struct Stats {
@@ -25,8 +42,8 @@ namespace th {
      * @brief Record one assertion. Prints a line only on failure.
      * @param s      Session totals to update.
      * @param ok     The condition that must be true.
-     * @param what   Short name of the check.
-     * @param detail Optional extra text (for example the validator's message).
+     * @param what   What must hold, in plain words.
+     * @param detail Optional extra text shown on failure (measured values, the validator's message).
      */
     inline void check(Stats& s, bool ok, const std::string& what, const std::string& detail = "") {
         ++s.checks;
@@ -34,6 +51,15 @@ namespace th {
         ++s.failures;
         std::printf("  FAIL: %s%s%s\n", what.c_str(), detail.empty() ? "" : "  ->  ", detail.c_str());
     }
+
+    /** @brief True if `measured` successes out of `n` trials are within 5 standard deviations (+1) of n * p. */
+    inline bool nearRate(long measured, long n, double p) {
+        const double expected = double(n) * p;
+        const double sd = std::sqrt(double(n) * p * (1.0 - p));
+        return std::fabs(double(measured) - expected) <= 5.0 * sd + 1.0;
+    }
+
+    // ============================== fingerprint ==============================
 
     /** @brief 16-digit lowercase hex text of a 64-bit value (for messages). */
     inline std::string hex64(uint64_t v) {
@@ -50,12 +76,11 @@ namespace th {
     }
 
     /**
-     * @brief 64-bit fingerprint of everything visible in the world: every cell's
-     *        type, orgId and hp, plus tick, contests, deaths, the alive count, food, 
-     *        worm energy, and the ledger.
+     * @brief 64-bit fingerprint of everything visible in the world: every cell's type, orgId and hp,
+     *        tick, contests, deaths, the alive count, food, every worm's energy, and the ledger.
      * Two worlds with the same fingerprint are, for practical purposes, identical.
-     * @note Reads only. Not stable across compilers or standard libraries (see I11);
-     *       compare fingerprints only between runs of the same build toolchain.
+     * @note Reads only. Not stable across compilers or standard libraries (see I11); compare
+     *       fingerprints only between runs of the same build toolchain.
      */
     inline uint64_t fingerprint(const World& w) {
         uint64_t h = 1469598103934665603ULL;
@@ -66,36 +91,15 @@ namespace th {
         h = fnv1a(h, w.contests);
         h = fnv1a(h, w.deaths);
         h = fnv1a(h, uint64_t(w.aliveCount()));
-        for (uint16_t f : w.grid.food) h = fnv1a(h, f);                 // the food layer
-        for (const Organism& o : w.orgs) h = fnv1a(h, uint64_t(int64_t(o.energy)));   // every worm's pool
+        for (uint16_t f : w.grid.food) h = fnv1a(h, f);
+        for (const Organism& o : w.orgs) h = fnv1a(h, uint64_t(int64_t(o.energy)));
         h = fnv1a(h, uint64_t(w.energyIn()));
         h = fnv1a(h, uint64_t(w.energyOut()));
         h = fnv1a(h, uint64_t(w.foodAccum));
         return h;
     }
 
-    // ---- shared fixtures ----
-
-    /** @brief Index of the first living worm with at least `minLen` segments, or w.orgs.size() if none. */
-    inline size_t findWorm(const World& w, size_t minLen) {
-        for (size_t i = 0; i < w.orgs.size(); ++i)
-            if (w.orgs[i].alive && w.orgs[i].body.size() >= minLen) return i;
-        return w.orgs.size();
-    }
-
-    /**
-     * @brief A fed 30x20 world (rng seed 7, 10 random worms) run for 60 ticks, so it holds
-     *        several multi-segment worms. The common starting point of the corruption,
-     *        energy and clear tests.
-     */
-    inline World makeBase() {
-        World w(30, 20);
-        w.rng.seed(7);
-        w.seedFood(100);                     // worms must have food, or they starve before the test starts
-        w.spawnRandom(10);
-        for (int t = 0; t < 60; ++t) w.step();
-        return w;
-    }
+    // ============================== ledger-safe edits ==============================
 
     /** @brief Set a tile's food by hand, keeping the energy ledger exact (I15): booked as external. */
     inline void setFood(World& w, size_t tile, int amount) {
@@ -110,12 +114,104 @@ namespace th {
         o.energy = amount;
     }
 
-    // Test groups (each defined in its own .cpp, called from main.cpp in this order).
-    void runCoreTests(Stats& s);
-    void runValidatorTests(Stats& s);
-    void runEnergyTests(Stats& s);
-    void runRegressionTests(Stats& s);
-    void runReproductionTests(Stats& s);
-    void runLandTests(Stats& s);
-    void runCensusTests(Stats& s);
+    // ============================== fixtures ==============================
+
+    /** @brief How a fixture genome chooses its moves. */
+    enum class Moves {
+        Default,    ///< Genome() defaults: may wander and may stay
+        Straight,   ///< only ever steps straight ahead (rel 0), never stays: fully predictable
+        Never,      ///< only ever stays: never moves (a worm that is never in a contest)
+    };
+
+    /**
+     * @brief A fixture genome: the given repeating middle pattern (1..PATTERN_SLOTS types),
+     *        target length and movement style; every other gene keeps its Genome() default.
+     */
+    inline Genome makeGenome(std::initializer_list<uint8_t> pattern, int targetLength, Moves moves = Moves::Default) {
+        Genome g;
+        g.period = uint8_t(pattern.size());
+        int i = 0;
+        for (uint8_t t : pattern) g.pattern[i++] = t;
+        g.targetLength = uint8_t(targetLength);
+        if (moves == Moves::Straight) {
+            for (float& x : g.moveWeight) x = 0.0f;
+            g.moveWeight[0] = 1.0f;
+        }
+        else if (moves == Moves::Never) {
+            for (float& x : g.moveWeight) x = 0.0f;
+            g.moveWeight[Genome::STAY] = 1.0f;
+        }
+        return g;
+    }
+
+    /** @brief `count` cells in a straight line from `from` in direction d (not including `from`). */
+    inline std::vector<int> lineFrom(const World& w, int from, int d, int count) {
+        std::vector<int> cells;
+        for (int k = 0, c = from; k < count; ++k) { c = w.grid.neighbor(c, d); cells.push_back(c); }
+        return cells;
+    }
+
+    /**
+     * @brief Spawn a worm with its head on `cell`, facing `facing`, then extend its body onto `rest`
+     *        (each cell must be empty and the chain adjacent), keeping I3 and I5.
+     * @return Its index in w.orgs (organism id = index + 1). Spawning draws its facing from rng first.
+     */
+    inline size_t placeWorm(World& w, int cell, int facing, const Genome& g, const std::vector<int>& rest = {}) {
+        w.spawn(cell, g);
+        const size_t k = w.orgs.size() - 1;
+        Organism& o = w.orgs[k];
+        o.facing = facing;
+        for (int c : rest) { o.body.push_back(c); o.hp.push_back(Tune::SEGMENT_HP); }
+        w.retype(o, uint32_t(k + 1));
+        return k;
+    }
+
+    /** @brief Set this tick's step budgets by hand (list position i = organism id i+1) instead of rolling them. */
+    inline void setBudget(World& w, std::initializer_list<int> budgets) {
+        w.stepBudget.assign(w.orgs.size() + 1, 0);
+        w.maxSteps = 0;
+        size_t id = 1;
+        for (int b : budgets) { w.stepBudget[id++] = uint8_t(b); if (b > w.maxSteps) w.maxSteps = b; }
+    }
+
+    /** @brief True if every gene, head and tail included, is identical. */
+    inline bool genomesEqual(const Genome& a, const Genome& b) {
+        bool same = a.headType == b.headType && a.tailType == b.tailType && a.period == b.period
+            && a.targetLength == b.targetLength && a.growInterval == b.growInterval
+            && a.growThreshold == b.growThreshold && a.agility == b.agility && a.biteSize == b.biteSize
+            && a.matureLength == b.matureLength && a.layThreshold == b.layThreshold
+            && a.layInterval == b.layInterval && a.eggEnergy == b.eggEnergy;
+        for (int i = 0; i < Genome::PATTERN_SLOTS; ++i) same = same && a.pattern[i] == b.pattern[i];
+        for (int i = 0; i < Genome::MOVE_OPTIONS; ++i) same = same && a.moveWeight[i] == b.moveWeight[i];
+        return same;
+    }
+
+    /** @brief Index of the first living worm with at least `minLen` segments, or w.orgs.size() if none. */
+    inline size_t findWorm(const World& w, size_t minLen) {
+        for (size_t i = 0; i < w.orgs.size(); ++i)
+            if (w.orgs[i].alive && w.orgs[i].body.size() >= minLen) return i;
+        return w.orgs.size();
+    }
+
+    /**
+     * @brief A fed 30x20 world (rng seed 7, 10 random worms) run for 60 ticks, so it holds several
+     *        multi-segment worms of random body plans. The base of the corruption catalogue and clear().
+     */
+    inline World makeBase() {
+        World w(30, 20);
+        w.rng.seed(7);
+        w.seedFood(100);                     // worms must have food, or they starve before the test starts
+        w.spawnRandom(10);
+        for (int t = 0; t < 60; ++t) w.step();
+        return w;
+    }
+
+    // ============================== test groups ==============================
+    // Each defined in its own .cpp and called from main.cpp in this order.
+    void runWorldTests(Stats& s);       // WorldTests.cpp:  geometry, genomes, spawning, movement, contests
+    void runGroundTests(Stats& s);      // GroundTests.cpp: food production, diffusion, fertility, maps
+    void runEnergyTests(Stats& s);      // EnergyTests.cpp: eating, growth, metabolism, starvation, death, energy view
+    void runLifeTests(Stats& s);        // LifeTests.cpp:   laying, lineage (hues, generations), census
+    void runSystemTests(Stats& s);      // SystemTests.cpp: validator soak, corruption catalogue, goldens
+
 } // namespace th

@@ -1,0 +1,262 @@
+/**
+ * @file LifeTests.cpp
+ * @brief Tests of a worm's life history and how the population is measured.
+ *
+ *   A. Laying: what an egg is (placement beside the tail, energy moved from the parent, lineage
+ *      fields, the parent's genome mutated with the next random draws), and each requirement that
+ *      can stop a worm from laying.
+ *   B. Lineage: stored lineage hues (I16), maxLivingGeneration, and the census grouping by founder.
+ *   C. Census: body classification, counts and gene means, body composition, and the survival and
+ *      death-window statistics, plus the cumulative counters the calibration runner subtracts.
+ *
+ * Whole-world properties under reproduction (I16 lineage, the births bookkeeping, the ledger) are
+ * checked every tick by the validator soak in SystemTests.
+ * Dependencies: TestHarness.h (fixtures), Census.h, Tuning.h, World.h. Called by: main.cpp (runLifeTests).
+ */
+#include "TestHarness.h"
+#include "Census.h"
+#include "Tuning.h"
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <random>
+#include <string>
+#include <vector>
+
+namespace th {
+
+    /** @brief A genome that lays as soon as it may (mature at 1, interval 1, threshold 0, egg 5) and never moves. */
+    static Genome eagerLayer(int targetLength = 10) {
+        Genome g = makeGenome({ T_STORAGE }, targetLength, Moves::Never);
+        g.matureLength = 1;
+        g.layInterval = 1;
+        g.layThreshold = 0;
+        g.eggEnergy = 5;
+        return g;
+    }
+
+    /** @brief A founder (id 1) on tile 55, its child (id 2) on 56 and grandchild (id 3) on 57, laid with layEgg in a 10x10 world. */
+    static World makeFamily() {
+        World w(10, 10);
+        w.spawn(55, eagerLayer());
+        setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0]));
+        w.layEgg(0, 56, 5);
+        setEnergy(w, w.orgs[1], w.energyCapacity(w.orgs[1]));
+        w.layEgg(1, 57, 5);
+        return w;
+    }
+
+    // =================================================================================
+    // A. Laying
+    // =================================================================================
+
+    /**
+     * An eligible worm lays one egg: a single cell on a free tile beside its TAIL (in a 5x1 strip, the
+     * only such tile is on the far side from the head); the egg's energy moves out of the parent's pool
+     * and only LAY_COST is destroyed; the child records its parent, is one generation later and is born
+     * now; the parent's cooldown restarts. The child's genome is the parent's, mutated with the next
+     * random numbers after the tile and facing draws; the parent's genome is unchanged.
+     */
+    static void testLayingAnEgg(Stats& s) {
+        World w(5, 1);                                     // cells 0..4: head on 3, tail on 2; beside the tail only 1 is free
+        placeWorm(w, 3, 0, eagerLayer(2), { 2 });
+        setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0]));
+        w.tick = 1;
+        const int before = w.orgs[0].energy;
+        const Genome parentGenome = w.orgs[0].genome;
+        std::mt19937 replay = w.rng;
+        (void)replay();                                    // draw 1: the tile
+        (void)replay();                                    // draw 2: the facing
+        Genome expected = parentGenome;
+        expected.mutate(replay);                           // draws 3..: mutation
+        w.layPhase();
+        const bool laid = w.orgs.size() == 2 && w.births == 1;
+        const Organism& parent = w.orgs[0];
+        check(s, laid && w.orgs[1].body.size() == 1 && w.orgs[1].body.front() == 1
+                 && w.orgs[1].energy == 5 && parent.energy == before - 5 - Tune::LAY_COST && w.flows.outLay == Tune::LAY_COST
+                 && w.orgs[1].parentId == 1 && w.orgs[1].generation == 1 && w.orgs[1].birthTick == w.tick
+                 && w.orgs[1].lastLaidTick == w.tick && w.orgs[1].lastGrowTick == w.tick && parent.lastLaidTick == w.tick
+                 && w.validate().empty(),
+              "one egg beside the tail, its energy moved from the parent (only LAY_COST destroyed), with parent, generation and birth recorded",
+              w.validate());
+        check(s, laid && genomesEqual(w.orgs[1].genome, expected) && genomesEqual(parent.genome, parentGenome),
+              "the child's genome is the parent's mutated with the next random draws (after tile and facing); the parent's is unchanged");
+    }
+
+    /** Each laying requirement on its own stops an egg (and then nothing changes): maturity, the cooldown, the lay threshold, affording egg + LAY_COST, a free tile beside the tail. Two parents wanting the one free tile get one egg between them. */
+    static void testLayingRequirements(Stats& s) {
+        auto layer = [] {                                  // one full eager layer on tile 55 of a 10x10 world, one tick old
+            World w(10, 10);
+            w.spawn(55, eagerLayer());
+            setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0]));
+            w.tick = 1;
+            return w;
+        };
+        struct Case { const char* name; std::function<void(World&)> setup; };
+        const Case cases[] = {
+            { "not yet mature",              [](World& w) { w.orgs[0].genome.matureLength = 2; } },
+            { "laid too recently",           [](World& w) { w.orgs[0].genome.layInterval = 5; w.tick = 4; } },
+            { "below its lay threshold",     [](World& w) { w.orgs[0].genome.layThreshold = 100;
+                                                            setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0]) - 1); } },
+            { "cannot afford egg plus cost", [](World& w) { setEnergy(w, w.orgs[0], 5 + Tune::LAY_COST); } },
+        };
+        std::string bad;
+        for (const Case& c : cases) {
+            World w = layer();
+            c.setup(w);
+            const int before = w.orgs[0].energy;
+            w.layPhase();
+            if (w.orgs.size() != 1 || w.births != 0 || w.orgs[0].energy != before) bad += std::string(c.name) + "; ";
+        }
+        World boxed(1, 1);                                 // a single tile: no neighbor beside the tail at all
+        boxed.spawn(0, eagerLayer());
+        setEnergy(boxed, boxed.orgs[0], boxed.energyCapacity(boxed.orgs[0]));
+        boxed.tick = 1;
+        boxed.layPhase();
+        if (boxed.orgs.size() != 1 || boxed.births != 0) bad += "no free tile beside the tail; ";
+        check(s, bad.empty(), "no egg (and no change) when a worm is immature, in cooldown, under its threshold, cannot afford it, or has no room", bad);
+
+        World pair(3, 1);                                  // parents on 0 and 2, one free tile (1) between them
+        pair.spawn(0, eagerLayer());
+        pair.spawn(2, eagerLayer());
+        for (Organism& o : pair.orgs) setEnergy(pair, o, pair.energyCapacity(o));
+        pair.tick = 1;
+        pair.layPhase();
+        check(s, pair.births == 1 && pair.orgs.size() == 3 && pair.validate().empty(),
+              "two parents wanting the only free tile lay one egg between them, with no overlap", pair.validate());
+    }
+
+    // =================================================================================
+    // B. Lineage
+    // =================================================================================
+
+    /** @brief Signed shortest difference b - a between two hues, in -180..180 degrees. */
+    static float hueDiff(float a, float b) { return std::fmod(b - a + 540.0f, 360.0f) - 180.0f; }
+
+    /**
+     * Lineage across three generations: a founder's hue is the golden angle of its id (id 1 -> 137.5),
+     * each generation drifts at most LINEAGE_DRIFT_DEGREES, and a stored hue never changes afterwards
+     * (later births only add entries); maxLivingGeneration counts only the living; the census groups
+     * the family under its founder as one lineage.
+     */
+    static void testLineage(Stats& s) {
+        World w = makeFamily();
+        const float D = Tune::LINEAGE_DRIFT_DEGREES;
+        const std::vector<float> hue = w.lineageHueById();
+        check(s, w.orgs.size() == 3 && hue.size() == 4 && hue[0] == 0.0f && hue[1] == 137.5f
+                 && std::fabs(hueDiff(hue[1], hue[2])) <= D && std::fabs(hueDiff(hue[2], hue[3])) <= D && w.validate().empty(),
+              "a founder has the golden-angle hue of its id and each generation drifts at most LINEAGE_DRIFT_DEGREES", w.validate());
+
+        w.spawn(11, Genome());                                       // id 4: a second founder
+        const Census c = takeCensus(w, 0, 50);
+        const uint32_t genAll = w.maxLivingGeneration();
+        w.kill(w.orgs[2]);                                           // the grandchild dies
+        const uint32_t genNoGrandchild = w.maxLivingGeneration();
+        w.kill(w.orgs[0]); w.kill(w.orgs[1]); w.kill(w.orgs[3]);
+        check(s, c.lineages == 2 && std::fabs(c.largestLineageShare - 0.75) < 1e-9
+                 && genAll == 2 && genNoGrandchild == 1 && w.maxLivingGeneration() == 0,
+              "the census groups the family as one lineage (3 of 4 living); maxLivingGeneration counts only the living (2, then 1, then 0)");
+
+        World later = makeFamily();
+        for (int t = 0; t < 20; ++t) later.step();
+        const std::vector<float> after = later.lineageHueById();    // may be longer: the family can keep laying
+        check(s, after.size() >= hue.size() && std::equal(hue.begin(), hue.end(), after.begin()),
+              "a stored hue never changes over a worm's life or after death; new births only add entries");
+    }
+
+    // =================================================================================
+    // C. Census
+    // =================================================================================
+
+    /** @brief An organism with genome g and a body of `len` segments (positions do not matter for classification). */
+    static Organism bodyOf(const Genome& g, int len) {
+        Organism o;
+        o.genome = g;
+        o.body.assign(size_t(len), 0);
+        o.hp.assign(size_t(len), Tune::SEGMENT_HP);
+        return o;
+    }
+
+    /** classifyBody uses only the middle segments a body actually has: a type filling more than half of them names the strategy, an even split is Mixed, no middle segments is None. */
+    static void testClassifyBody(Stats& s) {
+        const Genome sm = makeGenome({ T_STORAGE, T_MOVER }, 9, Moves::Never);
+        check(s, classifyBody(bodyOf(sm, 3)) == STRAT_STORAGE && classifyBody(bodyOf(sm, 5)) == STRAT_STORAGE
+                 && classifyBody(bodyOf(sm, 4)) == STRAT_MIXED && classifyBody(bodyOf(sm, 2)) == STRAT_NONE
+                 && classifyBody(bodyOf(sm, 1)) == STRAT_NONE
+                 && classifyBody(bodyOf(makeGenome({ T_DEFENSE }, 9, Moves::Never), 6)) == STRAT_DEFENSE,
+              "[S M] is Storage at length 3 (S) and 5 (S M S), Mixed at 4 (S M), None at 1-2; four defense segments are Defense");
+    }
+
+    /**
+     * Census counts and composition: an empty world gives an all-zero census; three fresh single cells
+     * are three None-strategy lineages of length 1 whose gene means are plain averages; hand-grown
+     * bodies are classified, their middle segments counted by type (head and tail excluded), with the
+     * most common length and the at-floor and adult shares computed from them.
+     */
+    static void testCensusCounts(Stats& s) {
+        const Census empty = takeCensus(World(5, 5), 0, 50);
+        World fresh(10, 10);
+        fresh.spawn(11, makeGenome({ T_STORAGE }, 4, Moves::Never));
+        fresh.spawn(44, makeGenome({ T_MOVER }, 6, Moves::Never));
+        fresh.spawn(77, makeGenome({ T_MOVER, T_STORAGE }, 8, Moves::Never));
+        const Census c = takeCensus(fresh, 0, 50);
+        check(s, empty.alive == 0 && empty.lineages == 0 && empty.runwayMedian == 0.0 && empty.windowDeaths == 0
+                 && c.alive == 3 && c.organisms == 3 && c.strategy[STRAT_NONE] == 3 && c.lengthMode == 1
+                 && std::fabs(c.targetLength - 6.0) < 1e-9 && std::fabs(c.stayShare - 1.0) < 1e-9
+                 && c.lineages == 3 && std::fabs(c.largestLineageShare - 1.0 / 3.0) < 1e-9,
+              "an empty world is all zeros; three fresh single cells are 3 None lineages of length 1 with averaged gene means");
+
+        World w(10, 10);
+        placeWorm(w, 11, 0, makeGenome({ T_STORAGE }, Tune::LENGTH_LIMIT_MIN, Moves::Never), lineFrom(w, 11, 0, 2));   // H S T, at the floor
+        placeWorm(w, 44, 0, makeGenome({ T_MOVER, T_DEFENSE }, 6, Moves::Never), lineFrom(w, 44, 0, 3));              // H M D T
+        placeWorm(w, 77, 0, makeGenome({ T_OFFENSE }, 6, Moves::Never), lineFrom(w, 77, 0, 2));                       // H O T, not yet mature
+        w.orgs[2].genome.matureLength = 4;
+        const Census b = takeCensus(w, 0, 50);
+        check(s, b.strategy[STRAT_STORAGE] == 1 && b.strategy[STRAT_MIXED] == 1 && b.strategy[STRAT_OFFENSE] == 1
+                 && b.segments[T_STORAGE] == 1 && b.segments[T_MOVER] == 1 && b.segments[T_DEFENSE] == 1 && b.segments[T_OFFENSE] == 1
+                 && b.lengthMode == 3 && std::fabs(b.atFloorShare - 1.0 / 3.0) < 1e-9 && std::fabs(b.adultShare - 2.0 / 3.0) < 1e-9,
+              "bodies classify as Storage, Mixed and Offense; one segment of each middle type; most common length 3; 1/3 at the floor; 2/3 adult");
+    }
+
+    /**
+     * Census survival statistics: the death window counts only deaths at or after sinceTick, with
+     * lifespan and infant status from age at death; runway is energy / (upkeep + move cost + agility);
+     * the meal gap is ticks since the last bite (since birth if it never ate) and eating resets it; the
+     * cumulative counters and the ledger are copied so the runner can subtract two censuses.
+     */
+    static void testCensusSurvival(Stats& s) {
+        World w(10, 10);
+        w.spawn(11, Genome());
+        w.spawn(55, Genome());
+        w.orgs[1].genome.agility = 0.0f;
+        w.tick = 10;
+        w.kill(w.orgs[0]);                                           // External, at tick 10, age 10
+        w.tick = 30;
+        const Organism& o = w.orgs[1];
+        const double runway = double(o.energy) / double(w.upkeepCost(o) + w.moveCost(o));
+        const Census in = takeCensus(w, 5, 50), out = takeCensus(w, 11, 50);
+        check(s, in.windowDeaths == 1 && in.windowInfant == 1 && in.windowLifespanMedian == 10.0 && in.windowStarved == 0
+                 && out.windowDeaths == 0 && std::fabs(in.runwayMedian - runway) < 1e-9 && in.mealGapMedian == 30.0,
+              "a death in the window counts (lifespan 10, an infant), one before it does not; runway = energy / burn; meal gap since birth");
+
+        setEnergy(w, w.orgs[1], 1);
+        setFood(w, 55, 10);
+        w.eatPhase();
+        const Census c = takeCensus(w, 0, 50);
+        check(s, c.mealGapMedian == 0.0 && c.births == w.births && c.deaths == w.deaths && c.starvations == w.starvations
+                 && c.eaten == w.energyEaten && w.energyEaten > 0 && c.flows.totalIn() == w.energyIn()
+                 && c.flows.totalOut() == w.energyOut() && c.food == w.foodEnergy(),
+              "eating resets the meal gap, and the census copies the cumulative counters and the ledger");
+    }
+
+    void runLifeTests(Stats& s) {
+        std::printf("[life]\n");
+        testLayingAnEgg(s);
+        testLayingRequirements(s);
+        testLineage(s);
+        testClassifyBody(s);
+        testCensusCounts(s);
+        testCensusSurvival(s);
+    }
+
+} // namespace th

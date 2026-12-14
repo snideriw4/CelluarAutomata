@@ -101,9 +101,9 @@ namespace Tune {
     //     max(MOVE_COST_MIN, MOVE_COST_BASE + length / MOVE_DRAG_SEGMENTS - MOVER_REDUCTION * movers)
     // where length is its number of segments and movers is how many of them are T_MOVER.
     // The energy is destroyed (energyOut). A worm that does not move pays no move cost.
-    inline constexpr int MOVE_COST_BASE     = 1;
+    inline constexpr int MOVE_COST_BASE     = 3;
     inline constexpr int MOVE_DRAG_SEGMENTS = 3;   // every this-many segments add 1 to the cost
-    inline constexpr int MOVER_REDUCTION    = 3;   // each mover segment removes this much
+    inline constexpr int MOVER_REDUCTION    = 2;   // each mover segment removes this much
     inline constexpr int MOVE_COST_MIN      = 1;
     // ---- extra steps (World::rollSteps, World::moveRounds) ----
     // Every worm gets 1 step per tick. At the start of the tick each mover segment rolls independently

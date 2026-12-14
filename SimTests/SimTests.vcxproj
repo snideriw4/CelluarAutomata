@@ -23,14 +23,12 @@
     <ClCompile Include="..\CelluarAutomata\Fertility.cpp" />
     <ClCompile Include="..\CelluarAutomata\Genome.cpp" />
     <ClCompile Include="..\CelluarAutomata\World.cpp" />
-    <ClCompile Include="CensusTests.cpp" />
-    <ClCompile Include="CoreTests.cpp" />
     <ClCompile Include="EnergyTests.cpp" />
-    <ClCompile Include="LandTests.cpp" />
+    <ClCompile Include="GroundTests.cpp" />
+    <ClCompile Include="LifeTests.cpp" />
     <ClCompile Include="main.cpp" />
-    <ClCompile Include="RegressionTests.cpp" />
-    <ClCompile Include="ReproductionTests.cpp" />
-    <ClCompile Include="ValidatorTests.cpp" />
+    <ClCompile Include="SystemTests.cpp" />
+    <ClCompile Include="WorldTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="TestHarness.h" />
