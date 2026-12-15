@@ -12,10 +12,11 @@
 #include "World.h"
 
  /**
-  * @brief Coarse strategy of a worm's BODY: the middle-segment type that makes up MORE than half of
-  *        the middle segments it actually has (typeAt(1..length-2)); Mixed if no type does; None if
-  *        it has no middle segments yet (length 1 or 2). Only expressed segments count: a length-3
-  *        worm with pattern [Storage, Mover] is Storage.
+  * @brief Coarse strategy of a worm's BODY: the type of every segment but the head and, if it has one, the tail
+  *        that makes up MORE than half of the middle segments it actually has (typeAt(1..length-2)); 
+  *        Mixed if no type does; None if it has no middle segments yet (length 1 or 2). 
+  *        Only expressed segments count: a length-3 worm with pattern [Storage, Mover] is Storage.
+  *        A tailless worm with [H, S, M] is Mixed.
   */
 enum Strategy : uint8_t { STRAT_MOVER = 0, STRAT_STORAGE, STRAT_DEFENSE, STRAT_OFFENSE, STRAT_MIXED, STRAT_NONE, STRAT_COUNT };
 
@@ -56,6 +57,11 @@ struct Census {
     // ---- gene means (living) ----
     double targetLength = 0, matureLength = 0, agility = 0, biteSize = 0, growThreshold = 0;
     double layThreshold = 0, layInterval = 0, eggEnergy = 0, stayShare = 0;   // stayShare: moveWeight[STAY] / sum
+    double healThreshold = 0, healRate = 0;
+
+    // ---- health (living) ----
+    double meanHealth = 0;               // 0..1: mean of (sum of hp) / (SEGMENT_HP * length)
+    double taillessShare = 0;            // 0..1: worms of length 2 or more that have shed their tail and not regrown it
 
     // ---- ground ----
     int64_t food = 0;
@@ -64,7 +70,7 @@ struct Census {
     uint64_t births = 0, deaths = 0, starvations = 0;
     int64_t eaten = 0;
     uint64_t segmentsGrown = 0;
-    uint64_t growBlockedThreshold = 0, growBlockedReserve = 0, growBlockedBoth = 0;   // TEMPORARY (T5)
+    uint64_t hpStarved = 0, segmentsShed = 0, hpHealed = 0;
     EnergyFlows flows;
 };
 

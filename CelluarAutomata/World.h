@@ -2,7 +2,7 @@
 /**
  * @file World.h
  * @brief Simulation state, the project invariants, and the tick pipeline
- *        (DECIDE -> RESOLVE -> APPLY -> EAT -> METABOLISM -> LAY -> ENVIRONMENT)..
+ *        (ROLL -> MOVE rounds -> EAT -> METABOLISM -> HEAL -> LAY -> ENVIRONMENT).
  * Dependencies: HexGrid.h, Genome.h, Organism.h (World.cpp also uses Tuning.h).
  * No raylib, by design: the simulation must stay buildable and testable without
  * any graphics code.
@@ -31,10 +31,12 @@
   *                  body[0] is the head, and body[i] is a hex neighbor of
   *                  body[i-1]. `body` holds grid POSITIONS and is shifted on
   *                  every move (push_front / pop_back). `hp` is indexed by
-  *                  SEGMENT (0 = head) and is NOT shifted on a move; it only
-  *                  grows, at the back, when the worm grows.
+  *                  SEGMENT (0 = head) and is NOT shifted on a move;  holds 
+  *                  1..Tune::SEGMENT_HP per living segment, and is NOT shifted on a move; it changes length
+  *                  only at the back: +1 when the worm grows, -1 when a starving worm sheds its last segment
+  *                  (payFromHealth). A single-cell worm is always tailless.
   *  I4  Types.      Cell types are never stored on the organism. They are derived
-  *                  from the segment index via Genome::typeAt(i, len).
+  *                  from the segment index via Genome::typeAt(i, len, tailless).
   *  I5  Grid sync.  After ANY change to body or hp, call World::retype().
   *                  retype() only writes cells that are IN the body, so any cell
   *                  the body vacates must be cleared by the caller with
@@ -58,7 +60,7 @@
   *                  moveWeight[Genome::STAY] is a choice, not a direction: it
   *                  never becomes a dir, a rel or an Intent.
   *  I10 Genome.     period 1..4, growInterval >= 1, targetLength >= 1,
-  *                  1 <= matureLength <= targetLength, growThreshold and
+  *                  1 <= matureLength <= targetLength, growThreshold, healThreshold, and
   *                  layThreshold <= 100, layInterval >= 1, eggEnergy >= 1,
   *                  agility and every moveWeight[] >= 0 and not NaN.
   *                  A zero period or interval divides by zero; period > 4 reads
@@ -77,9 +79,10 @@
   *                  I1, I3-I6, I8 (no shared cells), I9 (facing), I10 and I13-I17,
   *                  plus the deaths/starvations/births bookkeeping. Whenever you add
   *                  or change an invariant here, change validate() in the same commit.
-  *  I13 Energy pool. A living worm has 1 <= energy <= energyCapacity() (the sum of
+  *  I13 Energy pool. A living worm has 0 <= energy <= energyCapacity() (the sum of
   *                  Tune::CAPACITY over its segments); a dead worm has energy == 0.
-  *                  A worm whose energy reaches 0 dies in that same tick (starvation).
+  *                  A worm at 0 energy is alive: what it cannot pay is paid from its 
+  *                  health, and it starves only when its head's hp reaches 0.
   *                  agilityCarry holds only a fraction of one unit: 0..999 milli-energy
   *                  while alive, 0 when dead.
   *  I14 Food.       Every tile holds 0..Tune::FOOD_MAX food. Food belongs to the
@@ -131,11 +134,12 @@ struct EnergyFlows {
     int64_t outMove = 0;        // movement cost (World::metabolismPhase)
     int64_t outGrow = 0;        // growing segments (World::applyMove)
     int64_t outLay = 0;         // Tune::LAY_COST per egg (World::layEgg); the egg's own energy is moved
+    int64_t outHeal = 0;        // healing, Tune::HEAL_ENERGY_PER_HP per hp restored (World::healPhase)
     int64_t outSpill = 0;       // a dead worm's energy that fit nowhere: only when every tile is full
     int64_t outExternal = 0;    // hand edits that keep the ledger exact (tests, future tools)
 
     int64_t totalIn() const  { return inSpawn + inSeed + inProduction + inExternal; }
-    int64_t totalOut() const { return outUpkeep + outAgility + outMove + outGrow + outLay + outSpill + outExternal; }
+    int64_t totalOut() const { return outUpkeep + outAgility + outMove + outGrow + outLay + outHeal + outSpill + outExternal; }
 };
 
 /**
@@ -178,12 +182,10 @@ struct World {
     // Statistic only: how many segments worms have ever added (each paid World::growCost at the time).
     uint64_t segmentsGrown = 0;
 
-    // TEMPORARY (T5 diagnostic): growths that were due on a worm's first step (below target length,
-    // interval elapsed) but did not happen, by the rule that blocked them. Statistics only, not part of
-    // the ledger. Remove once the growth-reserve question is settled.
-    uint64_t growBlockedThreshold = 0;   // energy under growThreshold percent of capacity (reserve was fine)
-    uint64_t growBlockedReserve = 0;     // would keep less than GROW_RESERVE after paying (threshold was fine)
-    uint64_t growBlockedBoth = 0;        // both rules failed
+    // Statistics only, NOT part of the ledger: health is not energy (H1).
+    uint64_t hpStarved = 0;      // hp spent paying costs a worm could not pay from energy (payFromHealth)
+    uint64_t segmentsShed = 0;   // segments shed at 0 hp by starving worms (payFromHealth)
+    uint64_t hpHealed = 0;       // hp restored by healing (healPhase); its energy is booked in flows.outHeal
 
     // Statistic and bookkeeping: eggs ever laid. Always equals the number of organisms with a parent.
     uint64_t births = 0;
@@ -251,7 +253,7 @@ struct World {
      * @param o  The organism to stamp.
      * @param id Its organism id (index + 1). Must match its slot in orgs (I1).
      * @pre  o.body.size() == o.hp.size() (I3), otherwise out-of-range read.
-     * @post Every body cell has type = genome.typeAt(i, len), orgId = id, and
+     * @post Every body cell has type = genome.typeAt(i, len, o.tailless), orgId = id, and
      *       hp = clamp(o.hp[i], 0, 255).
      * Called by: spawn, applyMove, step (after non-lethal damage).
      * @warning Does not clear cells the body no longer occupies (I5).
@@ -322,8 +324,8 @@ struct World {
 
     /**
      * @brief The type of segment a worm would add to its body plan by growing one segment.
-     * @return The pattern type its old tail turns into (typeAt(len-1, len+1)) when len >= 2,
-     *         or its tail type when a single-cell worm grows its first segment.
+     * @return  It's tail type when it is tailless (a newborn or a worm that shed its tail) (the tail always comes back first);
+     *          otherwise the pattern type its old tail turns into (typeAt(len-1, len+1, false)).
      * @note Capacity rises by exactly Tune::CAPACITY of this type when the worm grows.
      * Pure; O(1). Called by: growCost, tests.
      * @pre o.body is non-empty.
@@ -404,6 +406,23 @@ struct World {
 
     /** @brief Number of T_MOVER segments in the worm's body (by the genome's types, I4). Pure; O(length). Called by: moveCost, decide, tests. */
     int moverCount(const Organism& o) const;
+
+    /**
+     * @brief Pay `amount` owed costs from health: 1 hp per unit, from the LAST segment toward the head.
+     *
+     * A segment that reaches 0 hp is shed: its cell is cleared (the tile keeps its food, I14), it is
+     * removed from body and hp, and segmentsShed is counted. The first segment a tailed worm sheds is
+     * its tail, which makes it tailless; it stays tailless from then on (I3).
+     * Every hp spent is counted in hpStarved.
+     * @return true if the debt was paid with the head still above 0 hp (the grid is then retyped);
+     *         false if the head reached 0: the caller must kill the worm (Starved) before anything
+     *         else reads it, since a 0-hp head breaks I3.
+     * Mutates: o.body, o.hp, o.tailless, grid (cleared cells, retype), hpStarved, segmentsShed.
+     * Draws no random numbers. Does not touch energy or the ledger (health is not energy).
+     * Called by: metabolismPhase, tests.
+     * @pre o is alive and amount >= 0.
+     */
+    bool payFromHealth(Organism& o, uint32_t id, int amount);
 
     /**
      * @brief Agility upkeep per tick, in milli-energy: agility * Tune::AGILITY_UPKEEP_MILLI,
@@ -546,19 +565,17 @@ struct World {
      * Growth is only possible on the worm's FIRST step of the tick (moved[id] == 0). On any later
      * step, the tile the head is leaving was entered earlier this tick, so it is recorded in
      * grazeCells for EAT.
-     * TEMPORARY (T5): a growth that was due but blocked is counted in growBlockedThreshold,
-     * growBlockedReserve or growBlockedBoth.
      * The worm GROWS if all of these hold: it is below its target length; tick - lastGrowTick >= growInterval;
      * it would still have at least Tune::GROW_RESERVE energy after paying growCost(o); and its energy is at
      * least growThreshold percent of its capacity. Growing keeps the tail cell, adds a
      * segment to hp at the BACK, takes growCost(o) from the worm's pool and counts it in
-     * energyOut (the energy is destroyed). Otherwise the tail cell is cleared and
-     * popped. Then retype() refreshes the grid. A worm that cannot move cannot grow.
+     * energyOut (the energy is destroyed). A tailless worm's growth adds its tail and clears tailless
+     * Otherwise the tail cell is cleared and popped. Then retype() refreshes the grid. A worm that cannot move cannot grow.
      *
      * @note The asymmetry (body grows at the front, hp at the back) is
      *       deliberate: body holds positions, hp is indexed by segment (I3).
      * Reads: tick, o.genome, o.energy. Writes: o.body, o.hp, o.energy, o.facing, grid,
-     * segmentsGrown, energyOut, o.lastGrowTick.
+     * segmentsGrown, energyOut, o.lastGrowTick, o.tailless.
      * Called by: step (APPLY). Calls: HexGrid::clearCell, retype, energyCapacity.
      * @warning Only valid for intents that won RESOLVE (see I8).
      */
@@ -575,22 +592,39 @@ struct World {
     void eatPhase();
 
     /**
-     * @brief METABOLISM phase: every living worm pays its upkeep; worms left with no energy starve.
+     * @brief METABOLISM phase: every living worm pays its costs, from energy first and then from health.
      *
-     * Each living worm owes upkeepCost + moveCost x (steps it took this tick) + its agility
-     * units, and pays min(that, energy). Agility units: agilityCarry + agilityCostMilli
-     * milli-energy is split into whole units, all paid this tick, and a remainder below
-     * 1000 that stays in agilityCarry, so nothing is ever deferred by more than a fraction.
-     * The payment is destroyed (added to energyOut), so the ledger stays exact. A worm
-     * whose energy is then 0 is killed and counted in `starvations`; a starved worm
-     * returns nothing to the tiles (it has nothing left).
+     * Each living worm owes upkeepCost + its whole agility units + moveCost x (steps it took this
+     * tick), and pays from energy in that order (upkeep, then agility, then movement) as far as its
+     * energy goes. Agility units: agilityCarry + agilityCostMilli milli-energy is split into whole
+     * units, all owed this tick, and a remainder below 1000 that stays in agilityCarry. What energy
+     * pays is destroyed and booked by category (outUpkeep, outAgility, outMove). Whatever is still
+     * unpaid is paid from health (payFromHealth): no energy, nothing booked. A worm whose head
+     * reaches 0 hp doing so is killed (Starved) and counted in `starvations`; it has no energy left,
+     * so it returns nothing to the tiles. A worm left at 0 energy with its debt paid lives on.
      * Runs AFTER eatPhase on purpose: a worm that lands on food can eat before it pays.
      * Draws no random numbers.
-     * Mutates: o.energy, o.agilityCarry, energyOut, starvations, and (via kill) the grid and organism.
-     * Reads: moved. Called by: step (after EAT, before ENVIRONMENT).
-     * Calls: upkeepCost, moveCost, agilityCostMilli, kill.
+     * Mutates: o.energy, o.agilityCarry, energyOut, and via payFromHealth / kill: body, hp,
+     * tailless, the grid, hpStarved, segmentsShed, starvations.
+     * Reads: moved. Called by: step (after EAT, before HEAL).
+     * Calls: upkeepCost, moveCost, agilityCostMilli, payFromHealth, kill.
      */
     void metabolismPhase();
+
+    /**
+     * @brief HEAL phase: each living worm whose total health is below its healThreshold percent of
+     *        full (Tune::SEGMENT_HP per segment) heals up to healRate hp.
+     *
+     * Points healed = min(healRate, hp missing, (energy - 1) / Tune::HEAL_ENERGY_PER_HP): healing never
+     * spends a worm's last unit of energy. Points go to the segments head first, toward the tail, each
+     * only up to SEGMENT_HP. The energy is destroyed (flows.outHeal) and the points counted in hpHealed.
+     * The threshold only decides whether a worm heals this tick, not how far: one tick's healing may
+     * carry it past the threshold, never past full. Shed segments are not restored; only growth
+     * replaces them.
+     * Draws no random numbers. Mutates: o.hp, o.energy, the grid hp mirror (retype), flows.outHeal, hpHealed.
+     * Called by: step (after METABOLISM, before LAY), tests.
+     */
+    void healPhase();
 
     /**
      * @brief LAY phase: every living worm that qualifies lays one egg next to its tail.
@@ -634,9 +668,11 @@ struct World {
      *             step, each round on the grid the previous round left. Growth only on a worm's
      *             first step; tiles passed through are recorded for grazing.
      * 3. EAT:         living heads eat from their tile (eatPhase).
-     * 4. METABOLISM:  every living worm pays upkeep (plus move cost if it moved); worms with 0 energy starve.
-     * 5. LAY:         qualifying worms lay one egg each next to their tail (layPhase).
-     * 6. ENVIRONMENT: new food appears on the ground (environmentPhase).
+     * 4. METABOLISM:  every living worm pays upkeep, agility and move costs from energy, the rest from
+     *                 health; a worm whose head's hp runs out starves (metabolismPhase).
+     * 5. HEAL:        worms below their heal threshold restore health with energy (healPhase).
+     * 6. LAY:         qualifying worms lay one egg each next to their last segment (layPhase).
+     * 7. ENVIRONMENT: food diffuses and new food appears on the ground (environmentPhase).     
      *
      * Losers do not move this tick. Update order does not affect the outcome
      * (aside from RNG draw order, which is deterministic).
@@ -665,9 +701,10 @@ struct World {
      *      genome.targetLength (I3); and for every segment: the cell is on the
      *      grid, no other segment owns it (I3/I8), it is adjacent to the
      *      previous segment (I3), and the grid agrees with the organism: type ==
-     *      typeAt(i, len) and not empty (I4), orgId == id (I5), hp > 0, and the
+     *      typeAt(i, len, tailless) and not empty (I4), orgId == id (I5), hp > 0, 
+     *      1 <= hp <= SEGMENT_HP, a single cell is never tailless (I3) and the
      *      hp mirror matches (I5/I6); finally its energy is within
-     *      1..energyCapacity (I13). A dead worm must hold no energy (I13)
+     *      0..energyCapacity (I13). A dead worm must hold no energy (I13)
      *   C. grid sweep: empty cells carry orgId 0 and hp 0, and every occupied
      *      cell belongs to a living worm's body (no orphan cells) (I5/I6); no
      *      tile holds more than Tune::FOOD_MAX food (I14)

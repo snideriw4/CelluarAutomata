@@ -42,6 +42,9 @@ Genome Genome::random(std::mt19937& rng) {
 	g.layThreshold = uint8_t(Tune::LAY_THRESHOLD_MIN + rng() % uint32_t(Tune::LAY_THRESHOLD_MAX - Tune::LAY_THRESHOLD_MIN + 1));
 	g.layInterval = uint16_t(Tune::LAY_INTERVAL_MIN + rng() % uint32_t(Tune::LAY_INTERVAL_MAX - Tune::LAY_INTERVAL_MIN + 1));
 	g.eggEnergy = uint16_t(Tune::EGG_ENERGY_MIN + rng() % uint32_t(Tune::EGG_ENERGY_MAX - Tune::EGG_ENERGY_MIN + 1));
+	// Health genes (H1), appended last so the draws above keep their order (I11).
+	g.healThreshold = uint8_t(Tune::HEAL_THRESHOLD_MIN + rng() % uint32_t(Tune::HEAL_THRESHOLD_MAX - Tune::HEAL_THRESHOLD_MIN + 1));
+	g.healRate = uint8_t(Tune::HEAL_RATE_MIN + rng() % uint32_t(Tune::HEAL_RATE_MAX - Tune::HEAL_RATE_MIN + 1));
 	return g;
 }
 
@@ -79,6 +82,7 @@ void Genome::mutate(std::mt19937& rng) {
 	stepInt(eggEnergy, Tune::EGG_ENERGY_LIMIT_MIN, Tune::EGG_ENERGY_LIMIT_MAX);
 	for (float& w : moveWeight)
 		stepFloat(w, Tune::MOVE_WEIGHT_MAX + Tune::MOVE_WEIGHT_BONUS, Tune::MOVE_WEIGHT_LIMIT_MIN, Tune::MOVE_WEIGHT_LIMIT_MAX);
-
+	stepInt(healThreshold, Tune::HEAL_THRESHOLD_LIMIT_MIN, Tune::HEAL_THRESHOLD_LIMIT_MAX);   // H1: appended last (I11)
+	stepInt(healRate, Tune::HEAL_RATE_LIMIT_MIN, Tune::HEAL_RATE_LIMIT_MAX);
 	matureLength = std::min(matureLength, targetLength);   // targetLength may have shrunk below it (I10)
 }

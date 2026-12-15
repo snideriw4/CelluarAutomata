@@ -51,6 +51,10 @@ namespace Tune {
     inline constexpr int   LAY_INTERVAL_MAX = 200;
     inline constexpr int   EGG_ENERGY_MIN = 5;      // eggEnergy range: energy the parent gives each egg
     inline constexpr int   EGG_ENERGY_MAX = 20;
+    inline constexpr int   HEAL_THRESHOLD_MIN = 40;   // healThreshold range: percent of full health below which a worm heals
+    inline constexpr int   HEAL_THRESHOLD_MAX = 100;
+    inline constexpr int   HEAL_RATE_MIN = 1;         // healRate range: most health points healed per tick
+    inline constexpr int   HEAL_RATE_MAX = 5;
 
     inline constexpr float MOVE_WEIGHT_BONUS = 3.0f;   // one move choice - forward, sideways, or stay - gets this bonus
 
@@ -92,9 +96,18 @@ namespace Tune {
 
     // ---- metabolism (World::metabolismPhase) ----
     // Every tick each living worm pays the sum of UPKEEP over its segments; the energy is
-    // destroyed (energyOut). A worm whose energy reaches 0 starves in that same tick.
+    // destroyed (energyOut). What it cannot pay from energy is paid from health (see the health section).
     //                                EMPTY HEAD MOVER STOR DEF OFF TAIL
     inline constexpr int UPKEEP[]   = {   0,  2,   2,   1,  2,  1,   0 };
+
+    // ---- health (World::payFromHealth, World::healPhase) ----
+    // Whatever METABOLISM cannot pay from energy is paid from health instead, 1 hp per unit owed, taken
+    // from the LAST segment forward. A segment at 0 hp is shed (its tile keeps its food); the first one
+    // shed is the tail, and a worm without its tail must regrow it before any new middle segment. The
+    // worm starves only when its head reaches 0 hp. Healing (healPhase, after METABOLISM) restores health
+    // at HEAL_ENERGY_PER_HP energy per point, so health borrowed by a starving worm is always repaid at
+    // a loss: health is a reserve, never a source of energy.
+    inline constexpr int HEAL_ENERGY_PER_HP = 2;
 
     // ---- movement (World::moveCost, paid in World::metabolismPhase) ----
     // A worm that moves this tick also pays
@@ -102,7 +115,7 @@ namespace Tune {
     // where length is its number of segments and movers is how many of them are T_MOVER.
     // The energy is destroyed (energyOut). A worm that does not move pays no move cost.
     inline constexpr int MOVE_COST_BASE     = 3;
-    inline constexpr int MOVE_DRAG_SEGMENTS = 3;   // every this-many segments add 1 to the cost
+    inline constexpr int MOVE_DRAG_SEGMENTS = 1;   // every this-many segments add 1 to the cost
     inline constexpr int MOVER_REDUCTION    = 3;   // each mover segment removes this much
     inline constexpr int MOVE_COST_MIN      = 1;
     // ---- extra steps (World::rollSteps, World::moveRounds) ----
@@ -154,6 +167,10 @@ namespace Tune {
     inline constexpr int   EGG_ENERGY_LIMIT_MAX = CAPACITY[T_HEAD];   // a newborn head cannot hold more
     inline constexpr float MOVE_WEIGHT_LIMIT_MIN = 0.0f;      // every moveWeight, stay included
     inline constexpr float MOVE_WEIGHT_LIMIT_MAX = 10.0f;
+    inline constexpr int   HEAL_THRESHOLD_LIMIT_MIN = 0;      // healThreshold, percent of full health (0 = never heals)
+    inline constexpr int   HEAL_THRESHOLD_LIMIT_MAX = 100;
+    inline constexpr int   HEAL_RATE_LIMIT_MIN = 0;           // healRate, hp per tick (0 = never heals)
+    inline constexpr int   HEAL_RATE_LIMIT_MAX = 50;
 
     // ---- laying (World::layPhase) ----
     // Laying an egg moves the egg's energy (the eggEnergy gene) from the parent to the child, and
@@ -248,4 +265,12 @@ namespace Tune {
     static_assert(LENGTH_LIMIT_MIN >= MATURE_LENGTH_MIN, "targetLength must be able to reach the mature-length floor");
     static_assert(EXTRA_STEP_CHANCE >= 0.0f && EXTRA_STEP_CHANCE <= 1.0f, "the extra-step chance is a probability");
     static_assert(1 + LENGTH_LIMIT_MAX <= 255, "a step budget (1 + movers) must fit a uint8_t");
+    static_assert(nested(HEAL_THRESHOLD_LIMIT_MIN, HEAL_THRESHOLD_MIN, HEAL_THRESHOLD_MAX, HEAL_THRESHOLD_LIMIT_MAX)
+        && HEAL_THRESHOLD_LIMIT_MIN >= 0 && HEAL_THRESHOLD_LIMIT_MAX <= 100,
+        "healThreshold: nested and a percentage (I10)");
+    static_assert(nested(HEAL_RATE_LIMIT_MIN, HEAL_RATE_MIN, HEAL_RATE_MAX, HEAL_RATE_LIMIT_MAX)
+        && HEAL_RATE_LIMIT_MIN >= 0 && HEAL_RATE_LIMIT_MAX <= 255,
+        "healRate: nested, never negative, and fits a uint8_t");
+    static_assert(HEAL_ENERGY_PER_HP >= 1,
+        "healing must cost at least the 1 energy per hp that health pays for, or starving and healing would create energy");
 }

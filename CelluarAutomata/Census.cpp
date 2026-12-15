@@ -18,11 +18,10 @@ namespace {
 
 Strategy classifyBody(const Organism& o) {
     const int len = int(o.body.size());
-    const int middle = len - 2;                          // segments between head and tail
-    if (middle < 1) return STRAT_NONE;
+    const int middle = o.tailless ? len - 1 : len - 2;   // segments after the head, minus the tail if it has one    if (middle < 1) return STRAT_NONE;
     int count[T_COUNT] = {};
     for (int i = 1; i <= middle; ++i) {
-        const uint8_t t = o.genome.typeAt(i, len);
+        const uint8_t t = o.genome.typeAt(i, len, o.tailless);
         if (t < T_COUNT) ++count[t];
     }
     const uint8_t types[4] = { T_MOVER, T_STORAGE, T_DEFENSE, T_OFFENSE };   // same order as Strategy
@@ -40,7 +39,7 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
     std::vector<uint32_t> founder(w.orgs.size() + 1, 0);       // index = organism id (I1)
     std::vector<uint32_t> livingInLineage(w.orgs.size() + 1, 0);
     std::vector<int> lengthCount;                                // index = body length
-    int atFloor = 0, adults = 0;
+    int atFloor = 0, adults = 0, tailless = 0;
 
     for (size_t k = 0; k < w.orgs.size(); ++k) {
         const Organism& o = w.orgs[k];
@@ -75,10 +74,15 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
         mealGap.push_back(double(w.tick - o.lastAteTick));
         ++c.strategy[classifyBody(o)];
         const int len = int(o.body.size());
-        for (int i = 1; i <= len - 2; ++i) {
-            const uint8_t t = g.typeAt(i, len);
+        const int middleEnd = o.tailless ? len - 1 : len - 2;    // last middle segment (no tail to skip if tailless)
+        for (int i = 1; i <= middleEnd; ++i) {
+            const uint8_t t = g.typeAt(i, len, o.tailless);
             if (t < T_COUNT) ++c.segments[t];
         }
+        int health = 0;
+        for (int h : o.hp) health += h;
+        c.meanHealth += double(health) / double(Tune::SEGMENT_HP * len);
+        if (o.tailless && len >= 2) ++tailless;               // lost its tail; lone heads never had one
         if (size_t(len) >= lengthCount.size()) lengthCount.resize(size_t(len) + 1, 0);
         ++lengthCount[size_t(len)];
         if (g.targetLength == Tune::LENGTH_LIMIT_MIN) ++atFloor;
@@ -88,6 +92,7 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
         c.agility += g.agility;             c.biteSize += g.biteSize;
         c.growThreshold += g.growThreshold; c.layThreshold += g.layThreshold;
         c.layInterval += g.layInterval;     c.eggEnergy += g.eggEnergy;
+        c.healThreshold += g.healThreshold; c.healRate += g.healRate;
         double weights = 0.0;
         for (float x : g.moveWeight) weights += x;
         c.stayShare += weights > 0.0 ? double(g.moveWeight[Genome::STAY]) / weights : 0.0;
@@ -97,7 +102,8 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
         const double n = double(c.alive);
         for (double* m : { &c.meanLength, &c.meanFullness, &c.meanAge, &c.meanGeneration,
                            &c.targetLength, &c.matureLength, &c.agility, &c.biteSize, &c.growThreshold,
-                           &c.layThreshold, &c.layInterval, &c.eggEnergy, &c.stayShare }) *m /= n;
+                           &c.layThreshold, &c.layInterval, &c.eggEnergy, &c.stayShare,
+                           &c.healThreshold, &c.healRate, &c.meanHealth }) *m /= n;
         uint32_t largest = 0;
         for (uint32_t count : livingInLineage)
             if (count > 0) { ++c.lineages; largest = std::max(largest, count); }
@@ -105,6 +111,7 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
 
         c.atFloorShare = double(atFloor) / n;
         c.adultShare = double(adults) / n;
+        c.taillessShare = double(tailless) / n;
         int best = 0;
         for (size_t L = 0; L < lengthCount.size(); ++L)
             if (lengthCount[L] > best) { best = lengthCount[L]; c.lengthMode = int(L); }   // strict >: ties keep the shorter
@@ -125,9 +132,9 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
     c.starvations = w.starvations;
     c.eaten = w.energyEaten;
     c.segmentsGrown = w.segmentsGrown;
-    c.growBlockedThreshold = w.growBlockedThreshold;      // TEMPORARY (T5)
-    c.growBlockedReserve = w.growBlockedReserve;
-    c.growBlockedBoth = w.growBlockedBoth;
+    c.hpStarved = w.hpStarved; 
+    c.segmentsShed = w.segmentsShed; 
+    c.hpHealed = w.hpHealed;
     c.flows = w.flows;
     return c;
 }

@@ -125,6 +125,14 @@ static std::vector<Column> makeColumns() {
         { "g_lay_int",      [](const Window& x) { return num(x.now.layInterval); } },
         { "g_egg",          [](const Window& x) { return num(x.now.eggEnergy); } },
         { "g_stay",         [](const Window& x) { return num(x.now.stayShare); } },
+        { "g_heal_thr",     [](const Window& x) { return num(x.now.healThreshold); } },
+        { "g_heal_rate",    [](const Window& x) { return num(x.now.healRate); } },
+        // health
+        { "health_mean",    [](const Window& x) { return num(x.now.meanHealth); } },
+        { "tailless",       [](const Window& x) { return num(x.now.taillessShare); } },
+        { "r_hp_starve",    [=](const Window& x) { return num(rate(x, int64_t(x.now.hpStarved), int64_t(x.prev.hpStarved))); } },
+        { "shed",           [](const Window& x) { return whole((long long)(x.now.segmentsShed - x.prev.segmentsShed)); } },
+        { "r_hp_heal",      [=](const Window& x) { return num(rate(x, int64_t(x.now.hpHealed), int64_t(x.prev.hpHealed))); } },
         // energy per tick over the window
         { "r_production",   [=](const Window& x) { return num(rate(x, x.now.flows.inProduction, x.prev.flows.inProduction)); } },
         { "r_eaten",        [=](const Window& x) { return num(rate(x, x.now.eaten, x.prev.eaten)); } },
@@ -132,14 +140,11 @@ static std::vector<Column> makeColumns() {
         { "r_agility",      [=](const Window& x) { return num(rate(x, x.now.flows.outAgility, x.prev.flows.outAgility)); } },
         { "r_move",         [=](const Window& x) { return num(rate(x, x.now.flows.outMove, x.prev.flows.outMove)); } },
         { "r_grow",         [=](const Window& x) { return num(rate(x, x.now.flows.outGrow, x.prev.flows.outGrow)); } },
+        { "r_heal",         [=](const Window& x) { return num(rate(x, x.now.flows.outHeal, x.prev.flows.outHeal)); } },
         { "r_lay",          [=](const Window& x) { return num(rate(x, x.now.flows.outLay, x.prev.flows.outLay)); } },
         { "r_spill",        [=](const Window& x) { return num(rate(x, x.now.flows.outSpill, x.prev.flows.outSpill)); } },
-    
-        // growth gate over the window (TEMPORARY, T5): segments grown, and due growths blocked by each rule
+        // growth gate over the window: segments grown
         { "grown",          [](const Window& x) { return whole((long long)(x.now.segmentsGrown - x.prev.segmentsGrown)); } },
-        { "blk_thr",        [](const Window& x) { return whole((long long)(x.now.growBlockedThreshold - x.prev.growBlockedThreshold)); } },
-        { "blk_res",        [](const Window& x) { return whole((long long)(x.now.growBlockedReserve - x.prev.growBlockedReserve)); } },
-        { "blk_both",       [](const Window& x) { return whole((long long)(x.now.growBlockedBoth - x.prev.growBlockedBoth)); } },
     };
 }
 
@@ -153,7 +158,7 @@ static bool parseArgs(int argc, char** argv, Config& cfg) {
         const int n = std::atoi(val.c_str());
         if (key == "width")     cfg.width = n;
         else if (key == "height")    cfg.height = n;
-        else if (key == "worms")     cfg.worms < 0 || cfg.warmup < 0 || cfg.inject < 0 || cfg.injectEvery < 0;
+        else if (key == "worms")     cfg.worms = n;
         else if (key == "warmup")      cfg.warmup = n;
         else if (key == "inject")      cfg.inject = n;
         else if (key == "injectEvery") cfg.injectEvery = n;
@@ -167,8 +172,9 @@ static bool parseArgs(int argc, char** argv, Config& cfg) {
         else if (key == "validate")  cfg.validate = n;
         else { std::printf("unknown key '%s'\n", key.c_str()); return false; }
     }
-    if (cfg.width < 1 || cfg.height < 1 || cfg.ticks < 1 || cfg.every < 1 || cfg.seeds < 1 || cfg.worms < 0) {
-        std::printf("width, height, ticks, every and seeds must be >= 1, worms >= 0\n");
+    if (cfg.width < 1 || cfg.height < 1 || cfg.ticks < 1 || cfg.every < 1 || cfg.seeds < 1
+        || cfg.worms < 0 || cfg.warmup < 0 || cfg.inject < 0 || cfg.injectEvery < 0) {
+        std::printf("width, height, ticks, every and seeds must be >= 1; worms, warmup, inject and injectEvery >= 0\n");
         return false;
     }
     return true;

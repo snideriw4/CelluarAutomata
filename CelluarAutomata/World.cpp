@@ -17,7 +17,7 @@ void World::clear() {
     flows = EnergyFlows{};
     foodAccum = 0; energyEaten = 0;
     segmentsGrown = 0; births = 0;
-    growBlockedThreshold = growBlockedReserve = growBlockedBoth = 0;   // TEMPORARY (T5)
+    hpStarved = segmentsShed = hpHealed = 0;
 }
 
 /** Integer hash (lowbias32) for the lineage drift: well mixed, draws no rng (I11). */
@@ -61,6 +61,7 @@ bool World::spawn(int cellIdx, const Genome& g) {
     o.facing = int(rng() % 6);
     o.body.push_back(cellIdx);
     o.hp.assign(1, Tune::SEGMENT_HP);
+    o.tailless = true;                      // born a lone head: no tail yet (I3)
     o.parentId = 0;                         // spawned, not laid: no parent, generation 0 (I16)
     o.generation = 0;
     o.birthTick = tick;
@@ -87,7 +88,7 @@ void World::spawnRandom(int count) {
 void World::retype(const Organism& o, uint32_t id) {
     int len = int(o.body.size());
     for (int i = 0; i < len; ++i) {
-        grid.type[o.body[i]] = o.genome.typeAt(i, len);
+        grid.type[o.body[i]] = o.genome.typeAt(i, len, o.tailless);
         grid.orgId[o.body[i]] = id;
         grid.hp[o.body[i]] = uint8_t(std::clamp(o.hp[i], 0, 255));
     }
@@ -95,13 +96,13 @@ void World::retype(const Organism& o, uint32_t id) {
 
 int World::attackPower(const Organism& o) const {
     int len = int(o.body.size()), sum = 0;
-    for (int i = 0; i < len; ++i) sum += Tune::ATTACK[o.genome.typeAt(i, len)];
+    for (int i = 0; i < len; ++i) sum += Tune::ATTACK[o.genome.typeAt(i, len, o.tailless)];
     return sum;
 }
 
 int World::defensePower(const Organism& o) const {
     int len = int(o.body.size()), sum = 0;
-    for (int i = 0; i < len; ++i) sum += Tune::DEFENSE[o.genome.typeAt(i, len)];
+    for (int i = 0; i < len; ++i) sum += Tune::DEFENSE[o.genome.typeAt(i, len, o.tailless)];
     return sum;
 }
 
@@ -165,8 +166,8 @@ void World::kill(Organism& o, DeathCause cause) {
 
 uint8_t World::growingSegmentType(const Organism& o) const {
     const int len = int(o.body.size());
-    if (len <= 1) return o.genome.tailType;                // first growth: the worm gains its tail
-    return o.genome.typeAt(len - 1, len + 1);              // the old tail becomes this pattern segment
+    if (o.tailless) return o.genome.tailType;              // no tail (a newborn or a shed one): the tail comes first
+    return o.genome.typeAt(len - 1, len + 1, false);       // the old tail becomes this pattern segment
 }
 
 int World::growCost(const Organism& o) const {
@@ -176,7 +177,7 @@ int World::growCost(const Organism& o) const {
 int World::energyCapacity(const Organism& o) const {
     const int len = int(o.body.size());
     int sum = 0;
-    for (int i = 0; i < len; ++i) sum += Tune::CAPACITY[o.genome.typeAt(i, len)];
+    for (int i = 0; i < len; ++i) sum += Tune::CAPACITY[o.genome.typeAt(i, len, o.tailless)];
     return sum;
 }
 
@@ -227,7 +228,7 @@ int World::takeBite(Organism& o, size_t tile, int most) {
 int World::upkeepCost(const Organism& o) const {
     const int len = int(o.body.size());
     int sum = 0;
-    for (int i = 0; i < len; ++i) sum += Tune::UPKEEP[o.genome.typeAt(i, len)];
+    for (int i = 0; i < len; ++i) sum += Tune::UPKEEP[o.genome.typeAt(i, len, o.tailless)];
     return sum;
 }
 
@@ -241,7 +242,7 @@ int World::moverCount(const Organism& o) const {
     const int len = int(o.body.size());
     int movers = 0;
     for (int i = 0; i < len; ++i)
-        if (o.genome.typeAt(i, len) == T_MOVER) ++movers;
+        if (o.genome.typeAt(i, len, o.tailless) == T_MOVER) ++movers;
     return movers;
 }
 
@@ -258,6 +259,7 @@ void World::layEgg(size_t parentIndex, int cell, int egg) {
     child.genome.mutate(rng);                    // draws 3..: mutation
     child.body.push_back(cell);
     child.hp.assign(1, Tune::SEGMENT_HP);
+    child.tailless = true;                       // born a lone head: no tail yet (I3)
     child.parentId = uint32_t(parentIndex + 1);
     child.generation = orgs[parentIndex].generation + 1;
     child.birthTick = tick;
@@ -476,17 +478,13 @@ void World::applyMove(Organism& o, uint32_t id, const Intent& in) {
     const bool keepsReserve = o.energy - cost >= Tune::GROW_RESERVE;                     // growth never strands the worm
     const bool fullEnough = o.energy * 100 >= int(o.genome.growThreshold) * energyCapacity(o);
     const bool grow = wantsToGrow && keepsReserve && fullEnough;
-    if (wantsToGrow && !grow) {                   // TEMPORARY (T5): which rule blocked a due growth
-        if (!keepsReserve && !fullEnough) ++growBlockedBoth;
-        else if (!fullEnough)             ++growBlockedThreshold;
-        else                              ++growBlockedReserve;
-    }
 
     if (!firstStep) grazeCells.emplace_back(id, o.body.front());   // leaving a tile it entered this tick
     o.body.push_front(in.target);
     o.facing = (o.facing + in.rel) % 6;
     if (grow) {
         o.hp.push_back(Tune::SEGMENT_HP);       // new segment appended at the tail end
+        o.tailless = false;                     // the new last segment is the tail (growingSegmentType)
         o.energy -= cost;                      // the worm pays for the new segment ...
         flows.outGrow += cost;
         ++segmentsGrown;
@@ -518,23 +516,70 @@ void World::metabolismPhase() {
         Organism& o = orgs[k];
         if (!o.alive) continue;
         const int steps = (k + 1 < moved.size()) ? int(moved[k + 1]) : 0;   // steps taken this tick
-        // Agility upkeep: whole units are paid now; only the fraction (< 1000 milli) is carried.
+        // Agility upkeep: whole units are owed now; only the fraction (< 1000 milli) is carried.
         const int agilityMilli = o.agilityCarry + agilityCostMilli(o);
         o.agilityCarry = agilityMilli % 1000;
-        // Pay upkeep, then agility, then movement. A worm that cannot pay everything pays what it
-        // has, in that order: the total is min(cost, energy), exactly as before. All of it is heat.
+        const int owedUpkeep = upkeepCost(o);
+        const int owedAgility = agilityMilli / 1000;
+        const int owedMove = moveCost(o) * steps;                             // every step pays
+        // Pay from energy in the order upkeep -> agility -> movement, as far as it goes. All of it is heat.
         int left = o.energy;
-        const int payUpkeep = std::min(upkeepCost(o), left);                  left -= payUpkeep;
-        const int payAgility = std::min(agilityMilli / 1000, left);            left -= payAgility;
-        const int payMove = std::min(moveCost(o) * steps, left);            left -= payMove;   // every step pays
+        const int payUpkeep = std::min(owedUpkeep, left);    left -= payUpkeep;
+        const int payAgility = std::min(owedAgility, left);  left -= payAgility;
+        const int payMove = std::min(owedMove, left);        left -= payMove;
         flows.outUpkeep += payUpkeep;
         flows.outAgility += payAgility;
         flows.outMove += payMove;
         o.energy = left;
-        if (o.energy <= 0) {                                           // nothing left: starvation
-            kill(o, DeathCause::Starved);                                                   // returns 0 energy to the tiles
+        // Whatever energy could not cover is paid from health; the worm starves only if its head runs out.
+        const int unpaid = (owedUpkeep - payUpkeep) + (owedAgility - payAgility) + (owedMove - payMove);
+        if (unpaid > 0 && !payFromHealth(o, uint32_t(k + 1), unpaid)) {
+            kill(o, DeathCause::Starved);                     // energy is 0: returns nothing to the tiles
             ++starvations;
         }
+    }
+}
+
+bool World::payFromHealth(Organism& o, uint32_t id, int amount) {
+    while (amount > 0) {
+        const size_t last = o.hp.size() - 1;
+        const int take = std::min(amount, o.hp[last]);
+        o.hp[last] -= take;
+        amount -= take;
+        hpStarved += uint64_t(take);
+        if (o.hp[last] > 0) break;                   // this segment still holds: the debt is paid
+        if (last == 0) return false;                 // the head is spent: the caller kills the worm (Starved)
+        grid.clearCell(o.body.back());               // shed the last segment; its tile keeps its food (I14)
+        o.body.pop_back();
+        o.hp.pop_back();
+        ++segmentsShed;
+        o.tailless = true;                           // the first segment shed is the tail; from then on it has none
+    }
+    retype(o, id);
+    return true;
+}
+
+void World::healPhase() {
+    for (size_t k = 0; k < orgs.size(); ++k) {
+        Organism& o = orgs[k];
+        if (!o.alive || o.genome.healRate == 0) continue;
+        const int full = Tune::SEGMENT_HP * int(o.hp.size());
+        int health = 0;
+        for (int h : o.hp) health += h;
+        if (health * 100 >= int(o.genome.healThreshold) * full) continue;              // healthy enough
+        const int affordable = std::max(0, o.energy - 1) / Tune::HEAL_ENERGY_PER_HP;   // never its last unit
+        int points = std::min({ int(o.genome.healRate), full - health, affordable });
+        if (points <= 0) continue;
+        o.energy -= points * Tune::HEAL_ENERGY_PER_HP;
+        flows.outHeal += int64_t(points) * Tune::HEAL_ENERGY_PER_HP;
+        hpHealed += uint64_t(points);
+        for (int& h : o.hp) {                        // head first, toward the tail
+            const int give = std::min(points, Tune::SEGMENT_HP - h);
+            h += give;
+            points -= give;
+            if (points == 0) break;
+        }
+        retype(o, uint32_t(k + 1));                  // refresh the grid's hp mirror (I5)
     }
 }
 
@@ -593,13 +638,16 @@ void World::step() {
     // 3. EAT: living heads take food from the tile they stand on.
     eatPhase();
 
-    // 4. METABOLISM: every living worm pays upkeep; worms with no energy left starve.
+    // 4. METABOLISM: every living worm pays its costs, from energy first and then from health.
     metabolismPhase();
 
-    // 5. LAY: worms that qualify lay one egg next to their tail.
+    // 5. HEAL: worms below their heal threshold buy back health with energy.
+    healPhase();
+
+    // 6. LAY: worms that qualify lay one egg next to their last segment.
     layPhase();
 
-    // 6. ENVIRONMENT: new food appears on the ground.
+    // 7. ENVIRONMENT: food diffuses and new food appears on the ground.
     environmentPhase();
 
     ++tick;
@@ -702,6 +750,10 @@ std::string World::validate() const {
             " segments, more than genome.targetLength " + std::to_string(int(g.targetLength));
         if (g.growThreshold > 100)
             return who + ": genome.growThreshold " + std::to_string(int(g.growThreshold)) + " is above 100 (I10)";
+        if (g.healThreshold > 100)
+            return who + ": genome.healThreshold " + std::to_string(int(g.healThreshold)) + " is above 100 (I10)";
+        if (o.body.size() == 1 && !o.tailless)
+            return who + " is a single cell not marked tailless (I3)";
         if (!(g.agility >= 0.0f))                 // also rejects NaN
             return who + ": genome.agility is negative or not a number (I10)";
         for (int i = 0; i < Genome::MOVE_OPTIONS; ++i)
@@ -729,7 +781,7 @@ std::string World::validate() const {
                     std::to_string(i - 1) + " at " + cellStr(prev) + " (I3)";
             }
 
-            const uint8_t expect = g.typeAt(i, len);
+            const uint8_t expect = g.typeAt(i, len, o.tailless);
             if (expect == T_EMPTY || expect >= T_COUNT)
                 return seg + ": genome gives invalid cell type " + std::to_string(int(expect)) + " (I4/I6)";
             if (grid.type[size_t(c)] != expect)
@@ -739,9 +791,9 @@ std::string World::validate() const {
             if (grid.orgId[size_t(c)] != id)
                 return seg + " at " + cellStr(c) + ": grid orgId is " +
                 std::to_string(grid.orgId[size_t(c)]) + ", expected " + std::to_string(id) + " (I5)";
-            if (o.hp[size_t(i)] <= 0)
+            if (o.hp[size_t(i)] <= 0 || o.hp[size_t(i)] > Tune::SEGMENT_HP)
                 return seg + ": hp is " + std::to_string(o.hp[size_t(i)]) +
-                " (a living worm's segments must have hp > 0)";
+                " (a living worm's segments must have hp > 0 and <= SEGMENT_HP) (I3)";
             if (grid.hp[size_t(c)] != uint8_t(std::clamp(o.hp[size_t(i)], 0, 255)))
                 return seg + " at " + cellStr(c) + ": grid hp mirror is " +
                 std::to_string(int(grid.hp[size_t(c)])) + " but segment hp is " +
@@ -752,8 +804,8 @@ std::string World::validate() const {
         // indexes Tune::CAPACITY by segment type, which is only safe once every type
         // has been validated above.
         const int capacity = energyCapacity(o);
-        if (o.energy < 1 || o.energy > capacity)
-            return who + ": energy " + std::to_string(o.energy) + " is outside 1.." +
+        if (o.energy < 0 || o.energy > capacity)
+            return who + ": energy " + std::to_string(o.energy) + " is outside 0.." +
             std::to_string(capacity) + " (I13)";
         if (o.agilityCarry < 0 || o.agilityCarry > 999)
             return who + ": agilityCarry " + std::to_string(o.agilityCarry) + " is outside 0..999 (I13)";
@@ -792,7 +844,7 @@ std::string World::validate() const {
     // ---- E. energy ledger (I15) ----
     const int64_t categories[] = { flows.inSpawn, flows.inSeed, flows.inProduction, flows.inExternal,
                                    flows.outUpkeep, flows.outAgility, flows.outMove, flows.outGrow,
-                                   flows.outLay, flows.outSpill, flows.outExternal };
+                                   flows.outLay, flows.outHeal, flows.outSpill, flows.outExternal };
     for (int64_t c : categories)
         if (c < 0)
             return "energy flow counters are negative (in " + std::to_string(energyIn()) +

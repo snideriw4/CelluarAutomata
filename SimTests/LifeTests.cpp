@@ -185,6 +185,10 @@ namespace th {
                  && classifyBody(bodyOf(sm, 1)) == STRAT_NONE
                  && classifyBody(bodyOf(makeGenome({ T_DEFENSE }, 9, Moves::Never), 6)) == STRAT_DEFENSE,
               "[S M] is Storage at length 3 (S) and 5 (S M S), Mixed at 4 (S M), None at 1-2; four defense segments are Defense");
+        Organism shed2 = bodyOf(sm, 2), shed3 = bodyOf(sm, 3);
+        shed2.tailless = shed3.tailless = true;
+        check(s, classifyBody(shed2) == STRAT_STORAGE && classifyBody(shed3) == STRAT_MIXED,
+            "a tailless body counts its last segment as a middle segment: H S is Storage, H S M is Mixed");
     }
 
     /**
@@ -244,7 +248,8 @@ namespace th {
         w.eatPhase();
         const Census c = takeCensus(w, 0, 50);
         check(s, c.mealGapMedian == 0.0 && c.births == w.births && c.deaths == w.deaths && c.starvations == w.starvations
-                 && c.eaten == w.energyEaten && w.energyEaten > 0 && c.segmentsGrown == w.segmentsGrown && c.growBlockedReserve == w.growBlockedReserve 
+                 && c.eaten == w.energyEaten && w.energyEaten > 0 && c.segmentsGrown == w.segmentsGrown && c.hpStarved == w.hpStarved 
+                 && c.segmentsShed == w.segmentsShed && c.hpHealed == w.hpHealed
                  && c.flows.totalIn() == w.energyIn() && c.flows.totalOut() == w.energyOut() && c.food == w.foodEnergy(),
               "eating resets the meal gap, and the census copies the cumulative counters and the ledger");
     }

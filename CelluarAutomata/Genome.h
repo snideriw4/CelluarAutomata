@@ -30,10 +30,13 @@
  * `eggEnergy` from the parent. A low matureLength lays young and small (r-selected);
  * matureLength == targetLength lays only when fully grown (K-selected).
  *
- *
+ * Health: costs a worm cannot pay are paid from its health (World::payFromHealth). While its total
+ * health is below `healThreshold` percent of full, it heals up to `healRate` hp per tick
+ * (World::healPhase), paying Tune::HEAL_ENERGY_PER_HP energy per point.
+ * 
  * @warning Must satisfy I10 (World.h): period 1..PATTERN_SLOTS, growInterval >= 1,
- *          targetLength >= 1, 1 <= matureLength <= targetLength, growThreshold
- *          and layThreshold <= 100, layInterval >= 1, eggEnergy >= 1, agility
+ *          targetLength >= 1, 1 <= matureLength <= targetLength, growThreshold, 
+ *          layThreshold and healThreshold <= 100, layInterval >= 1, eggEnergy >= 1, agility
  *          and every moveWeight[] >= 0 and not NaN.
  * @note A default-constructed Genome is valid. Its defaults are fixed values for
  *       tests and hand-made worms (agility 0, so they pay no agility upkeep);
@@ -62,23 +65,28 @@ struct Genome {
     uint16_t layInterval = 50;                // minimum ticks between eggs (>= 1)
     uint16_t eggEnergy = 10;                    // energy the parent gives each egg (>= 1)
     float    moveWeight[MOVE_OPTIONS] = { 1, 1, 1, 1, 1, 1, 1 };   // [0..5] directions relative to facing, [STAY] stay put
+    uint8_t  healThreshold = 50;                // heals only while total health is below this percent of full (0..100)
+    uint8_t  healRate = 0;                      // most hp healed per tick, paying Tune::HEAL_ENERGY_PER_HP each (0 = never heals)
 
     /**
      * @brief Cell type of segment `i` in a body of `len` segments.
-     * @param i   Segment index, 0 = head.
-     * @param len Current body length (organism.body.size()).
-     * @return A CellType value. Index 0 is always the head type, so a
-     *         single-cell worm is a head; otherwise the last index is the tail
-     *         type and everything between follows pattern[(i-1) % period].
-     * @warning Types depend on `len`, so they change when the worm grows (the
-     *          old tail index becomes a pattern segment). Call World::retype()
-     *          after any length change (see I4/I5).
-     * Called by: World::retype, attackPower, defensePower, energyCapacity,
-     * upkeepCost, moveCost, growingSegmentType, validate.
+     * @param i        Segment index, 0 = head.
+     * @param len      Current body length (organism.body.size()).
+     * @param tailless Organism::tailless: the worm has shed its tail and not regrown it.
+     * @return A CellType value. Index 0 is always the head type, so a single-cell worm is a
+     *         head. Otherwise the last index is the tail type, unless the worm is tailless, and
+     *         every other index follows pattern[(i-1) % period].
+     * @note Shedding the tail changes no other segment's type: the middle segments keep their
+     *       indices, and only the last one stops being the tail.
+     * @warning Types depend on `len`, so they change when the worm grows (the old tail index
+     *          becomes a pattern segment). Call World::retype() after any length change (I4/I5).
+     *          `tailless` has no default on purpose, so a caller cannot forget it.
+     * Called by: World::retype, attackPower, defensePower, energyCapacity, upkeepCost,
+     * moverCount, growingSegmentType, validate; classifyBody and takeCensus (Census.cpp).
      */
-    uint8_t typeAt(int i, int len) const {
+    uint8_t typeAt(int i, int len, bool tailless) const {
         if (i == 0) return headType;
-        if (i == len - 1) return tailType;
+        if (i == len - 1 && !tailless) return tailType;
         return pattern[(i - 1) % period];
     }
 
@@ -97,7 +105,7 @@ struct Genome {
      *         Tune::MATURE_LENGTH_MIN..targetLength, layThreshold in
      *         Tune::LAY_THRESHOLD_MIN..MAX, layInterval in Tune::LAY_INTERVAL_MIN..MAX
      *         and eggEnergy in Tune::EGG_ENERGY_MIN..MAX. Head and tail types keep their
-     *         defaults.
+     *         defaults then healThreshold in Tune::HEAL_THRESHOLD_MIN..MAX and healRate in Tune::HEAL_RATE_MIN..MAX
      * @note The order of the random draws is part of the simulation's behavior
      *       (I11). Add new genes at the END of random(), or every seeded run and
      *       regression golden changes.

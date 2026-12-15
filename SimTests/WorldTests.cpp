@@ -48,15 +48,23 @@ namespace th {
               "interior cells on even and odd rows have six distinct neighbors; stepping off the edge gives -1");
     }
 
-    /** I4: a body decodes as head, then the repeating middle pattern, then tail (length 1 is a head, length 2 head + tail). */
+    /**
+     * I4: a body decodes as head, then the repeating middle pattern, then tail (length 1 is a head, length 2
+     * head + tail). A tailless body is the same with its last segment decoded as a pattern segment, so
+     * shedding the tail changes no other segment's type.
+     */
     static void testTypeAt(Stats& s) {
         Genome g;
         g.period = 3;
         g.pattern[0] = T_MOVER; g.pattern[1] = T_STORAGE; g.pattern[2] = T_DEFENSE; g.pattern[3] = T_OFFENSE;
         const uint8_t expect[7] = { T_HEAD, T_MOVER, T_STORAGE, T_DEFENSE, T_MOVER, T_STORAGE, T_TAIL };
-        bool ok = g.typeAt(0, 1) == T_HEAD && g.typeAt(0, 2) == T_HEAD && g.typeAt(1, 2) == T_TAIL;
-        for (int i = 0; i < 7; ++i) ok = ok && g.typeAt(i, 7) == expect[i];
+        bool ok = g.typeAt(0, 1, false) == T_HEAD && g.typeAt(0, 2, false) == T_HEAD && g.typeAt(1, 2, false) == T_TAIL;
+        for (int i = 0; i < 7; ++i) ok = ok && g.typeAt(i, 7, false) == expect[i];
         check(s, ok, "typeAt: length 1 is a head, length 2 head + tail, longer bodies repeat pattern[0..period-1]; slots past the period are unused");
+
+        bool tailless = g.typeAt(0, 1, true) == T_HEAD && g.typeAt(1, 2, true) == T_MOVER;
+        for (int i = 0; i < 6; ++i) tailless = tailless && g.typeAt(i, 6, true) == expect[i];   // the 7-body minus its tail
+        check(s, tailless, "typeAt, tailless: the last segment decodes as its pattern type and every other segment keeps its type");
     }
 
     /**
@@ -139,6 +147,8 @@ namespace th {
         if (outside(g.layThreshold, Tune::LAY_THRESHOLD_LIMIT_MIN, Tune::LAY_THRESHOLD_LIMIT_MAX)) return "layThreshold " + std::to_string(int(g.layThreshold));
         if (outside(g.layInterval, Tune::LAY_INTERVAL_LIMIT_MIN, Tune::LAY_INTERVAL_LIMIT_MAX)) return "layInterval " + std::to_string(int(g.layInterval));
         if (outside(g.eggEnergy, Tune::EGG_ENERGY_LIMIT_MIN, Tune::EGG_ENERGY_LIMIT_MAX)) return "eggEnergy " + std::to_string(int(g.eggEnergy));
+        if (outside(g.healThreshold, Tune::HEAL_THRESHOLD_LIMIT_MIN, Tune::HEAL_THRESHOLD_LIMIT_MAX)) return "healThreshold " + std::to_string(int(g.healThreshold));
+        if (outside(g.healRate, Tune::HEAL_RATE_LIMIT_MIN, Tune::HEAL_RATE_LIMIT_MAX)) return "healRate " + std::to_string(int(g.healRate));
         for (int i = 0; i < Genome::MOVE_OPTIONS; ++i)
             if (outside(g.moveWeight[i], Tune::MOVE_WEIGHT_LIMIT_MIN, Tune::MOVE_WEIGHT_LIMIT_MAX)) return "moveWeight " + std::to_string(i);
         return "";
@@ -163,6 +173,7 @@ namespace th {
         edge.layThreshold = Tune::LAY_THRESHOLD_LIMIT_MIN; edge.biteSize = Tune::BITE_LIMIT_MIN;
         edge.agility = Tune::AGILITY_LIMIT_MAX; edge.layInterval = uint16_t(Tune::LAY_INTERVAL_LIMIT_MAX);
         edge.eggEnergy = uint16_t(Tune::EGG_ENERGY_LIMIT_MAX);
+        edge.healThreshold = uint8_t(Tune::HEAL_THRESHOLD_LIMIT_MAX); edge.healRate = uint8_t(Tune::HEAL_RATE_LIMIT_MIN);
         for (float& x : edge.moveWeight) x = Tune::MOVE_WEIGHT_LIMIT_MAX;
         if (problem.empty()) problem = genomeProblem(edge);
         for (int n = 0; n < 1000 && problem.empty(); ++n) { edge.mutate(rng); problem = genomeProblem(edge); }
@@ -239,7 +250,8 @@ namespace th {
         for (size_t i = 0; i < w.grid.type.size(); ++i)
             gridEmpty = gridEmpty && w.grid.type[i] == T_EMPTY && w.grid.orgId[i] == 0 && w.grid.hp[i] == 0 && w.grid.food[i] == 0;
         const bool zeroed = w.tick == 0 && w.contests == 0 && w.deaths == 0 && w.starvations == 0 && w.births == 0
-            && w.energyIn() == 0 && w.energyOut() == 0 && w.foodAccum == 0 && w.energyEaten == 0 && w.segmentsGrown == 0;
+            && w.energyIn() == 0 && w.energyOut() == 0 && w.foodAccum == 0 && w.energyEaten == 0 && w.segmentsGrown == 0
+            && w.hpStarved == 0 && w.segmentsShed == 0 && w.hpHealed == 0;
         check(s, w.orgs.empty() && gridEmpty && zeroed, "clear removes every worm, segment and unit of food and resets every counter and the ledger");
         check(s, w.grid.fertility == landscape && w.validate().empty(), "clear keeps the fertility map, and the cleared world is valid", w.validate());
     }

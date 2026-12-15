@@ -15,7 +15,7 @@
 /** @brief How an organism died (Organism::deathCause). Alive while it lives (I16). */
 enum class DeathCause : uint8_t {
     Alive = 0,      // not dead
-    Starved,        // energy reached 0 in METABOLISM
+    Starved,        // could not pay METABOLISM and its head's hp, spent on the debt, reached 0
     Combat,         // head hp reached 0 from contest damage
     External,       // killed from outside the rules: tests, tools
 };
@@ -30,10 +30,12 @@ enum class DeathCause : uint8_t {
 struct Organism {
     Genome genome;
     std::deque<int> body;     // grid indices (positions), head first; shifted on every move (I3)
-    std::vector<int> hp;      // hit points per SEGMENT (hp[0] = head), same length as body (I3)
+    std::vector<int> hp;      // hit points per SEGMENT (hp[0] = head), 1..Tune::SEGMENT_HP, same length as body (I3)
+    bool tailless = false;    // has no tail segment: true from birth (a lone head) until its first growth, and again 
+                              // after shedding (payFromHealth); always true for a single cell (I3). The next growth adds the tail.
     int facing = 0;           // absolute direction of the last move, 0..5 (I9); random for a newborn
     bool alive = true;        // false once killed; the slot stays in World::orgs (I1)
-    int energy = 0;           // energy pool in integer units: 1..World::energyCapacity() while alive,
+    int energy = 0;           // energy pool in integer units: 0..World::energyCapacity() while alive,
                               // 0 when dead (I13); see the energy ledger (I15)
     int agilityCarry = 0;     // unpaid FRACTION of agility upkeep, in milli-energy: 0..999 while alive,
                               // 0 when dead (I13). Not energy and not part of the ledger.

@@ -162,6 +162,7 @@ namespace th {
         Organism& o = w.orgs[k];
         o.facing = facing;
         for (int c : rest) { o.body.push_back(c); o.hp.push_back(Tune::SEGMENT_HP); }
+        o.tailless = rest.empty();                     // a built body has its tail; a lone head has none (I3)
         w.retype(o, uint32_t(k + 1));
         return k;
     }
@@ -180,7 +181,9 @@ namespace th {
             && a.targetLength == b.targetLength && a.growInterval == b.growInterval
             && a.growThreshold == b.growThreshold && a.agility == b.agility && a.biteSize == b.biteSize
             && a.matureLength == b.matureLength && a.layThreshold == b.layThreshold
-            && a.layInterval == b.layInterval && a.eggEnergy == b.eggEnergy;
+            && a.layInterval == b.layInterval && a.eggEnergy == b.eggEnergy
+            && a.layInterval == b.layInterval && a.eggEnergy == b.eggEnergy
+            && a.healThreshold == b.healThreshold && a.healRate == b.healRate;
         for (int i = 0; i < Genome::PATTERN_SLOTS; ++i) same = same && a.pattern[i] == b.pattern[i];
         for (int i = 0; i < Genome::MOVE_OPTIONS; ++i) same = same && a.moveWeight[i] == b.moveWeight[i];
         return same;

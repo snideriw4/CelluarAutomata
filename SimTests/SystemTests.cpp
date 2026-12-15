@@ -126,6 +126,11 @@ namespace th {
                 w.grid.type[c] = (w.grid.type[c] == T_OFFENSE) ? uint8_t(T_STORAGE) : uint8_t(T_OFFENSE); } },
             { "stale hp mirror",                 "hp mirror",                [&](World& w) { w.grid.hp[size_t(w.orgs[K].body[0])] ^= 1; } },
             { "segment at 0 hp",                 "hp > 0",                   [&](World& w) { w.orgs[K].hp[2] = 0; } },
+            { "segment hp above SEGMENT_HP",     "hp > 0",                   [&](World& w) { w.orgs[K].hp[1] = Tune::SEGMENT_HP + 1; w.retype(w.orgs[K], uint32_t(K + 1)); } },
+            { "single cell not marked tailless", "not marked tailless",      [&](World& w) { Organism& o = w.orgs[K];
+                while (o.body.size() > 1) { w.grid.clearCell(o.body.back()); o.body.pop_back(); o.hp.pop_back(); }
+                o.tailless = false; w.retype(o, uint32_t(K + 1)); } },
+            { "tailless flag without shedding",  "genome expects",           [&](World& w) { w.orgs[K].tailless = true; } },
             { "orphan occupied cell",            "no living organism owns",  [&](World& w) { w.grid.type[size_t(emptyCell)] = T_MOVER; } },
             { "stale orgId on empty cell",       "stale orgId/hp",           [&](World& w) { w.grid.orgId[size_t(emptyCell)] = 3; } },
             { "stale hp on empty cell",          "stale orgId/hp",           [&](World& w) { w.grid.hp[size_t(emptyCell)] = 5; } },
@@ -146,6 +151,7 @@ namespace th {
             { "genome.growInterval = 0",         "growInterval",             [&](World& w) { w.orgs[K].genome.growInterval = 0; } },
             { "genome.targetLength = 0",         "targetLength is 0",        [&](World& w) { w.orgs[K].genome.targetLength = 0; } },
             { "genome.growThreshold above 100",  "growThreshold",            [&](World& w) { w.orgs[K].genome.growThreshold = 101; } },
+            { "genome.healThreshold above 100",  "healThreshold",            [&](World& w) { w.orgs[K].genome.healThreshold = 101; } },
             { "genome.matureLength = 0",         "matureLength",             [&](World& w) { w.orgs[K].genome.matureLength = 0; } },
             { "matureLength above targetLength", "matureLength",             [&](World& w) { w.orgs[K].genome.matureLength = uint8_t(w.orgs[K].genome.targetLength + 1); } },
             { "genome.layThreshold above 100",   "layThreshold",             [&](World& w) { w.orgs[K].genome.layThreshold = 101; } },
@@ -171,8 +177,8 @@ namespace th {
             { "starvations exceed deaths",       "starvations counter",      [&](World& w) { w.starvations = w.deaths + 1; } },
             { "starved count mismatch",          "organisms starved",        [&](World& w) { w.kill(w.orgs[K]); ++w.starvations; } },
             // ---- energy pools, food and the ledger (I13-I15) ----
-            { "living worm at 0 energy",         "outside 1..",              [&](World& w) { w.orgs[K].energy = 0; } },
-            { "energy above capacity",           "outside 1..",              [&](World& w) { w.orgs[K].energy = w.energyCapacity(w.orgs[K]) + 1; } },
+            { "living worm with negative energy","outside 0..",              [&](World& w) { w.orgs[K].energy = -1; } },
+            { "energy above capacity",           "outside 0..",              [&](World& w) { w.orgs[K].energy = w.energyCapacity(w.orgs[K]) + 1; } },
             { "dead worm still holds energy",    "dead but still holds energy", [&](World& w) { w.kill(w.orgs[K]); w.orgs[K].energy = 5; } },
             { "agility carry negative",          "agilityCarry",             [&](World& w) { w.orgs[K].agilityCarry = -1; } },
             { "agility carry holds a whole unit","agilityCarry",             [&](World& w) { w.orgs[K].agilityCarry = 1000; } },
