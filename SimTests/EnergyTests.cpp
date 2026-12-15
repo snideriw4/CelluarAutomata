@@ -167,10 +167,11 @@ namespace th {
             const bool grew = o.body.size() == 2;
             const bool ok = grew == c.grows && o.body.front() != head && w.validate().empty()
                 && (grew ? o.energy == before - cost && w.flows.outGrow == cost && w.segmentsGrown == 1 && o.lastGrowTick == c.tick
-                    : o.energy == before && w.segmentsGrown == 0 && o.lastGrowTick == c.lastGrow);
+                    && o.hp == std::vector<int>{ Tune::SEGMENT_HP, Tune::GROW_HP }
+            : o.energy == before && w.segmentsGrown == 0 && o.lastGrowTick == c.lastGrow);
             if (!ok) bad += std::string(c.name) + (grew ? " (grew)" : " (did not grow)") + "; ";
         }
-        check(s, bad.empty(), "growth needs : below target, its own interval elapsed, energy >= threshold, GROW_RESERVE left after paying growCost", bad);
+        check(s, bad.empty(), "growth needs: below target, its own interval elapsed, energy >= threshold, GROW_RESERVE left after paying growCost; the new segment starts at GROW_HP", bad);
     }
 
     /** Growth is priced by the segment it adds: the tail when a single cell grows, otherwise the pattern type the old tail turns into; capacity rises by exactly that type's CAPACITY. */

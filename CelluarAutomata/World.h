@@ -568,9 +568,10 @@ struct World {
      * The worm GROWS if all of these hold: it is below its target length; tick - lastGrowTick >= growInterval;
      * it would still have at least Tune::GROW_RESERVE energy after paying growCost(o); and its energy is at
      * least growThreshold percent of its capacity. Growing keeps the tail cell, adds a
-     * segment to hp at the BACK, takes growCost(o) from the worm's pool and counts it in
-     * energyOut (the energy is destroyed). A tailless worm's growth adds its tail and clears tailless
-     * Otherwise the tail cell is cleared and popped. Then retype() refreshes the grid. A worm that cannot move cannot grow.
+     * segment to hp at the BACK starting at Tune::GROW_HP (healing fills the rest), takes growCost(o)
+     * from the worm's pool and counts it in energyOut (the energy is destroyed). A tailless worm's
+     * growth adds its tail and clears tailless. Otherwise the tail cell is cleared and popped. 
+     * Then retype() refreshes the grid. A worm that cannot move cannot grow.
      *
      * @note The asymmetry (body grows at the front, hp at the back) is
      *       deliberate: body holds positions, hp is indexed by segment (I3).

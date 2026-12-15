@@ -36,12 +36,12 @@ struct Config {
     int injectEvery = 0;               // ... every this many ticks (0 = never), like pressing S in the app
     int ticks = 20000;                 // ticks per run (a run also stops at extinction)
     int every = 500;                   // ticks per census row
-    int seeds = 5;                     // runs per map, seeds firstSeed, firstSeed+1, ...
+    int seeds = 3;                     // runs per map, seeds firstSeed, firstSeed+1, ...
     uint32_t firstSeed = 1000;
     int infantAge = 50;                // deaths younger than this many ticks are infant deaths
     std::string map = "all";           // a preset name, or "all"
-    std::string out = "calibration_premind.csv";
-    int validate = 500;                  // run World::validate() every this many ticks; 0 = never
+    std::string out = "calibration_HP1.csv";
+    int validate = 0;                  // run World::validate() every this many ticks; 0 = never
 };
 
 /** @brief What a column function sees: this census, the previous one, the window length, and the run's identity. */

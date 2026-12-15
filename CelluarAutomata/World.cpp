@@ -483,7 +483,7 @@ void World::applyMove(Organism& o, uint32_t id, const Intent& in) {
     o.body.push_front(in.target);
     o.facing = (o.facing + in.rel) % 6;
     if (grow) {
-        o.hp.push_back(Tune::SEGMENT_HP);       // new segment appended at the tail end
+        o.hp.push_back(Tune::GROW_HP);          // new segment appended at the tail end, mostly empty (HP1)
         o.tailless = false;                     // the new last segment is the tail (growingSegmentType)
         o.energy -= cost;                      // the worm pays for the new segment ...
         flows.outGrow += cost;
