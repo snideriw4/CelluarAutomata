@@ -250,7 +250,8 @@ namespace th {
         check(s, c.mealGapMedian == 0.0 && c.births == w.births && c.deaths == w.deaths && c.starvations == w.starvations
                  && c.eaten == w.energyEaten && w.energyEaten > 0 && c.segmentsGrown == w.segmentsGrown && c.hpStarved == w.hpStarved 
                  && c.segmentsShed == w.segmentsShed && c.hpHealed == w.hpHealed
-                 && c.flows.totalIn() == w.energyIn() && c.flows.totalOut() == w.energyOut() && c.food == w.foodEnergy(),
+                 && c.flows.totalIn() == w.energyIn() && c.flows.totalOut() == w.energyOut() && c.food == w.foodEnergy()
+                 && c.stepsRefused == w.stepsRefused && c.strandedTicks == w.strandedTicks,
               "eating resets the meal gap, and the census copies the cumulative counters and the ledger");
     }
 

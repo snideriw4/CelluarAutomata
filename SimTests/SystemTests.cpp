@@ -137,6 +137,7 @@ namespace th {
             { "grid array wrong size",           "w*h elements",             [&](World& w) { w.grid.hp.pop_back(); } },
             { "facing out of range",             "facing",                   [&](World& w) { w.orgs[K].facing = 9; } },
             { "body longer than targetLength",   "more than genome.target",  [&](World& w) { w.orgs[K].genome.targetLength = 2; w.orgs[K].genome.matureLength = 1; } },
+            { "movement paid from health",       "I18",                      [&](World& w) { w.movesOnCredit = 1; } },
             // ---- life and death (I1, I2) ----
             { "killed worm, grid not cleared",   "no living organism owns",  [&](World& w) {
                 const size_t c = size_t(w.orgs[K].body[1]);

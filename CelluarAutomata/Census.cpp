@@ -136,6 +136,8 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
     c.hpStarved = w.hpStarved; 
     c.segmentsShed = w.segmentsShed; 
     c.hpHealed = w.hpHealed;
+    c.stepsRefused = w.stepsRefused;
+    c.strandedTicks = w.strandedTicks;
     c.flows = w.flows;
     return c;
 }

@@ -296,10 +296,10 @@ namespace th {
 
     /**
      * What energy cannot pay comes out of health, 1 hp per unit. A worm still pays from energy in the
-     * fixed order (upkeep, then agility, then movement), each category booking only what energy paid;
-     * the rest is taken from its last segment (here a single cell, so its head), counted in hpStarved,
-     * and a worm left at 0 energy lives on. It starves only when its head's hp reaches exactly 0:
-     * recorded as Starved this tick, counted in starvations, its tile freed, nothing left on the ground.
+     * fixed order (upkeep, then agility, then movement; movement is always affordable by I18), each 
+     * category booking only what energy paid; the rest is taken from its last segment (here a single cell, 
+     * so its head), counted in hpStarved, and a worm left at 0 energy lives on. It starves only when its head's hp 
+     * reaches exactly 0: recorded as Starved this tick, counted in starvations, its tile freed, nothing left on the ground.
      */
     static void testShortfallFromHealth(Stats& s) {
         struct Split { int upkeep, agility, move, shortfall; };
@@ -308,10 +308,10 @@ namespace th {
             { "energy == upkeep, did not move: pays it all, ends at 0 energy", [](World& w, Organism& o) {
                 setEnergy(w, o, w.upkeepCost(o));
                 return Split{ w.upkeepCost(o), 0, 0, 0 }; } },
-            { "energy == upkeep, moved one step: the move comes out of health", [](World& w, Organism& o) {
-                setEnergy(w, o, w.upkeepCost(o));
+            { "energy == upkeep + move, moved one step: pays both, ends at 0 energy", [](World& w, Organism& o) {
+                setEnergy(w, o, w.upkeepCost(o) + w.moveCost(o));
                 w.moved[1] = 1;
-                return Split{ w.upkeepCost(o), 0, 0, w.moveCost(o) }; } },
+                return Split{ w.upkeepCost(o), 0, w.moveCost(o), 0 }; } },
             { "owes 2 agility units, energy == upkeep + 1: one unit from health", [](World& w, Organism& o) {
                 o.genome.agility = 2000.0f / float(Tune::AGILITY_UPKEEP_MILLI);
                 setEnergy(w, o, w.upkeepCost(o) + 1);
@@ -332,7 +332,7 @@ namespace th {
             const bool ok = o.alive && o.energy == 0 && o.hp[0] == Tune::SEGMENT_HP - expect.shortfall
                 && w.hpStarved == uint64_t(expect.shortfall) && w.starvations == 0 && w.deaths == 0
                 && w.flows.outUpkeep - before.outUpkeep == expect.upkeep && w.flows.outAgility - before.outAgility == expect.agility
-                && w.flows.outMove - before.outMove == expect.move && w.validate().empty();
+                && w.flows.outMove - before.outMove == expect.move && w.movesOnCredit == 0 && w.validate().empty();
             if (!ok) bad += std::string(c.name) + "; ";
         }
         check(s, bad.empty(), "energy pays upkeep, then agility, then movement; the shortfall comes out of health 1:1 and a worm at 0 energy lives on", bad);
@@ -351,6 +351,72 @@ namespace th {
                 && w.deaths == 1 && o.agilityCarry == 0 && w.grid.type[55] == T_EMPTY && w.grid.food[55] == 0 && w.validate().empty();
         }
         check(s, dies && lives, "a worm whose head's hp reaches exactly 0 starves (Starved, tile freed, nothing left); with 1 hp to spare it lives");
+    }
+
+    /**
+     * HP2 (I18): a worm takes step k of a tick only if its energy covers tickBill(o, k), the whole bill
+     * (upkeep + agility units + k x moveCost). A refused step is counted in stepsRefused, a refused first
+     * step also in strandedTicks, and the worm stays put. Whatever it does take, METABOLISM then pays from
+     * energy alone: no health is spent and movesOnCredit stays 0.
+     */
+    static void testStepsNeedEnergy(Stats& s) {
+        struct Case { const char* name; int budget, billSteps, spare, steps; uint64_t refused, stranded; };
+        const Case cases[] = {
+            { "energy for one step, budget 1",                1, 1,  0, 1, 0, 0 },
+            { "one short of one step: stranded",              1, 1, -1, 0, 1, 1 },
+            { "energy for two steps, budget 2",               2, 2,  0, 2, 0, 0 },
+            { "one short of two steps: takes one",            2, 2, -1, 1, 1, 0 },
+            { "one short of one step, budget 3: all refused", 3, 1, -1, 0, 3, 1 },
+        };
+        std::string bad;
+        for (const Case& c : cases) {
+            World w(20, 9);
+            placeWorm(w, w.grid.idx(4, 4), 0, makeGenome({ T_MOVER }, 1, Moves::Straight));   // a lone head that never grows
+            Organism& o = w.orgs[0];
+            const int energy = w.tickBill(o, c.billSteps) + c.spare;
+            setEnergy(w, o, energy);
+            setBudget(w, { c.budget });
+            w.moveRounds();
+            const bool moved = w.moved[1] == c.steps && w.stepsRefused == c.refused && w.strandedTicks == c.stranded;
+            w.metabolismPhase();
+            const bool paid = o.alive && o.hp[0] == Tune::SEGMENT_HP && w.hpStarved == 0 && w.movesOnCredit == 0
+                && o.energy == energy - w.upkeepCost(o) - c.steps * w.moveCost(o) && w.validate().empty();
+            if (!moved || !paid) bad += std::string(c.name) + (moved ? " (payment)" : " (steps)") + "; ";
+        }
+        check(s, bad.empty(), "a step is taken only if energy covers the tick's whole bill; refused steps are counted and nothing is paid from health", bad);
+    }
+
+    /**
+     * HP2 (I18): growth may not leave the step it happens on unpayable. A worm grows only if, after paying
+     * growCost, its energy still covers tickBill(o, 1, growingSegmentType(o)), the bill priced with the grown
+     * body. Set up so that GROW_RESERVE and the threshold pass and only this rule decides: a long body with no
+     * movers, whose grown bill is larger than GROW_RESERVE.
+     */
+    static void testGrowthKeepsTheStepPaid(Stats& s) {
+        auto make = [](World& w) -> Organism& {
+            const int p = w.grid.idx(12, 4);
+            Genome g = makeGenome({ T_STORAGE }, 12, Moves::Straight);
+            g.growThreshold = 0;
+            placeWorm(w, p, 0, g, lineFrom(w, p, 3, 8));                              // H S S S S S S S T
+            w.tick = 5;                                                                // growth interval elapsed
+            return w.orgs[0];
+            };
+        World probe(20, 9);
+        Organism& q = make(probe);
+        const int cost = probe.growCost(q), billAfter = probe.tickBill(q, 1, probe.growingSegmentType(q));
+        const bool setup = billAfter > Tune::GROW_RESERVE && cost + billAfter <= probe.energyCapacity(q);
+        bool ok = setup;
+        for (int spare = -1; spare <= 0 && setup; ++spare) {
+            World w(20, 9);
+            Organism& o = make(w);
+            setEnergy(w, o, cost + billAfter + spare);
+            stepStraight(w);
+            const bool grew = o.body.size() == 10;
+            ok = ok && grew == (spare == 0) && w.validate().empty()
+                && (!grew || o.energy >= w.tickBill(o, 1));                           // the grown body can still pay
+        }
+        check(s, ok, "growth is refused when, after paying for it, the worm could not pay this step's bill with the grown body",
+            setup ? std::string() : "setup: the grown bill must exceed GROW_RESERVE and fit in capacity (tuning changed?)");
     }
 
     /**
@@ -539,6 +605,8 @@ namespace th {
         testMetabolismCharges(s);
         testAgilityCarry(s);
         testShortfallFromHealth(s);
+        testStepsNeedEnergy(s);
+        testGrowthKeepsTheStepPaid(s);
         testSheddingFromTheTail(s);
         testTaillessRegrowsItsTail(s);
         testHealing(s);

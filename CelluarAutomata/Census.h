@@ -71,6 +71,7 @@ struct Census {
     int64_t eaten = 0;
     uint64_t segmentsGrown = 0;
     uint64_t hpStarved = 0, segmentsShed = 0, hpHealed = 0;
+    uint64_t stepsRefused = 0, strandedTicks = 0;
     EnergyFlows flows;
 };
 

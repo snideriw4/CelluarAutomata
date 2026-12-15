@@ -44,8 +44,9 @@
   *  I6  Truth.      Occupancy: grid.type != T_EMPTY. Segment order and health:
   *                  Organism::body / Organism::hp. grid.hp is a render-only
   *                  mirror; never use it for simulation logic.
-  *  I7  Phases.     DECIDE (including the step-budget roll) may mutate only the RNG
-  *                  and scratch buffers. RESOLVE may mutate only scratch buffers
+  *  I7  Phases.     DECIDE (including the step-budget roll and the step-affordability
+  *                  check) may mutate only the RNG, scratch buffers and the refused-step
+  *                  statistics. RESOLVE may mutate only scratch buffers
   *                  and stats. Only APPLY, EAT, METABOLISM, LAY and
   *                  ENVIRONMENT change world state.
   *  I8  Targets.    decide() only targets cells that are EMPTY in the snapshot,
@@ -76,7 +77,7 @@
   *                  identical across standard libraries, so a seed replays
   *                  identically only for the same compiler + library build.
   *  I12 Validation. World::validate() is the executable form of this list. It checks
-  *                  I1, I3-I6, I8 (no shared cells), I9 (facing), I10 and I13-I17,
+  *                  I1, I3-I6, I8 (no shared cells), I9 (facing), I10 and I13-I18,
   *                  plus the deaths/starvations/births bookkeeping. Whenever you add
   *                  or change an invariant here, change validate() in the same commit.
   *  I13 Energy pool. A living worm has 0 <= energy <= energyCapacity() (the sum of
@@ -110,7 +111,12 @@
   *                  and fertility is a share of the fixed production, never a rate of
   *                  its own. Raising some tiles therefore lowers the rest. The sum must
   *                  fit in 32 bits (one random draw picks a tile). Only setFertility
-  *                  writes it.* 
+  *                  writes it.
+  *  I18 Credit.     Movement is never paid from health: movesOnCredit == 0. A worm takes
+  *                  step k of a tick only if its energy covers tickBill(o, k) (upkeep +
+  *                  agility units + k x moveCost), and it grows only if, after paying, its
+  *                  energy still covers tickBill for that step with the grown body. Health
+  *                  may pay upkeep and agility only.
   * =============================================================================
   */
 /**
@@ -186,6 +192,10 @@ struct World {
     uint64_t hpStarved = 0;      // hp spent paying costs a worm could not pay from energy (payFromHealth)
     uint64_t segmentsShed = 0;   // segments shed at 0 hp by starving worms (payFromHealth)
     uint64_t hpHealed = 0;       // hp restored by healing (healPhase); its energy is booked in flows.outHeal
+
+    uint64_t stepsRefused = 0;   // budgeted steps refused because energy could not cover the tick's bill (HP2)
+    uint64_t strandedTicks = 0;  // worm-ticks in which a worm could not afford even its first step (HP2)
+    uint64_t movesOnCredit = 0;  // move cost left unpaid by energy; must stay 0 (I18)
 
     // Statistic and bookkeeping: eggs ever laid. Always equals the number of organisms with a parent.
     uint64_t births = 0;
@@ -404,6 +414,20 @@ struct World {
      */
     int moveCost(const Organism& o) const;
 
+    /** @brief The move cost formula of moveCost() for a body of `length` segments with `movers` T_MOVER segments. Pure. Called by: moveCost, tickBill. */
+    static int moveCostFor(int length, int movers);
+
+    /**
+     * @brief The energy a worm must hold to take `steps` steps this tick and pay its whole bill from energy:
+     *        upkeepCost + the whole agility units METABOLISM will owe (agilityCarry + agilityCostMilli, / 1000)
+     *        + steps x moveCost.
+     * @param added A segment type the body is about to gain (growingSegmentType) to price the bill as if
+     *              it had already grown, or T_EMPTY (default) for the body as it is.
+     * Pure; reads o.agilityCarry without changing it. Called by: moveRounds (step check),
+     * applyMove (growth check), tests. Calls: upkeepCost, agilityCostMilli, moverCount, moveCostFor.
+     */
+    int tickBill(const Organism& o, int steps, uint8_t added = T_EMPTY) const;
+
     /** @brief Number of T_MOVER segments in the worm's body (by the genome's types, I4). Pure; O(length). Called by: moveCost, decide, tests. */
     int moverCount(const Organism& o) const;
 
@@ -537,8 +561,12 @@ struct World {
      *        decides (from the grid as it is now), then resolvePhase, then the winners move
      *        (applyMove), then applyDamage. A round is spent whether the worm moved, lost, stayed or was
      *        boxed in; a worm that dies in a round takes no later steps.
+     *        Before deciding, a worm must afford the step (HP2, I18): energy >= tickBill(o, moved + 1).
+     *        A worm that cannot is refused for the round without deciding (counted in stepsRefused, and
+     *        in strandedTicks if it is round 1); it draws no random numbers and enters no contest, but
+     *        its body still blocks the cells it holds.
      * Mutates: everything APPLY does, plus moved (the number of steps each worm took this tick),
-     *          grazeCells, intents, winners, damage, contests, rng.
+     *          grazeCells, intents, winners, damage, contests, rng, stepsRefused, strandedTicks.
      * Called by: step, tests (after setting stepBudget/maxSteps by hand).
      */
     void moveRounds();
@@ -566,7 +594,9 @@ struct World {
      * step, the tile the head is leaving was entered earlier this tick, so it is recorded in
      * grazeCells for EAT.
      * The worm GROWS if all of these hold: it is below its target length; tick - lastGrowTick >= growInterval;
-     * it would still have at least Tune::GROW_RESERVE energy after paying growCost(o); and its energy is at
+     * it would still have at least Tune::GROW_RESERVE energy after paying growCost(o); its energy is at
+     * least growThreshold percent of its capacity; and after paying it can still cover this step's whole
+     * bill with the grown body, tickBill(o, 1, growingSegmentType(o)) (HP2, I18).
      * least growThreshold percent of its capacity. Growing keeps the tail cell, adds a
      * segment to hp at the BACK starting at Tune::GROW_HP (healing fills the rest), takes growCost(o)
      * from the worm's pool and counts it in energyOut (the energy is destroyed). A tailless worm's
@@ -600,7 +630,8 @@ struct World {
      * energy goes. Agility units: agilityCarry + agilityCostMilli milli-energy is split into whole
      * units, all owed this tick, and a remainder below 1000 that stays in agilityCarry. What energy
      * pays is destroyed and booked by category (outUpkeep, outAgility, outMove). Whatever is still
-     * unpaid is paid from health (payFromHealth): no energy, nothing booked. A worm whose head
+     * unpaid is paid from health (payFromHealth): no energy, nothing booked. Only upkeep and agility
+     * can go unpaid here; any unpaid move cost is added to movesOnCredit, which must stay 0 (I18). A worm whose head
      * reaches 0 hp doing so is killed (Starved) and counted in `starvations`; it has no energy left,
      * so it returns nothing to the tiles. A worm left at 0 energy with its debt paid lives on.
      * Runs AFTER eatPhase on purpose: a worm that lands on food can eat before it pays.

@@ -40,7 +40,7 @@ struct Config {
     uint32_t firstSeed = 1000;
     int infantAge = 50;                // deaths younger than this many ticks are infant deaths
     std::string map = "all";           // a preset name, or "all"
-    std::string out = "calibration_HP1.csv";
+    std::string out = "calibration_HP2.csv";
     int validate = 0;                  // run World::validate() every this many ticks; 0 = never
 };
 
@@ -132,6 +132,8 @@ static std::vector<Column> makeColumns() {
         { "tailless",       [](const Window& x) { return num(x.now.taillessShare); } },
         { "r_hp_starve",    [=](const Window& x) { return num(rate(x, int64_t(x.now.hpStarved), int64_t(x.prev.hpStarved))); } },
         { "shed",           [](const Window& x) { return whole((long long)(x.now.segmentsShed - x.prev.segmentsShed)); } },
+        { "stranded",       [=](const Window& x) { return num(x.now.alive > 0 ? rate(x, int64_t(x.now.strandedTicks), int64_t(x.prev.strandedTicks)) / x.now.alive : 0.0); } },
+        { "r_refused",      [=](const Window& x) { return num(rate(x, int64_t(x.now.stepsRefused), int64_t(x.prev.stepsRefused))); } },
         { "r_hp_heal",      [=](const Window& x) { return num(rate(x, int64_t(x.now.hpHealed), int64_t(x.prev.hpHealed))); } },
         // energy per tick over the window
         { "r_production",   [=](const Window& x) { return num(rate(x, x.now.flows.inProduction, x.prev.flows.inProduction)); } },

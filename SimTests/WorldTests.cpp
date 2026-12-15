@@ -251,7 +251,7 @@ namespace th {
             gridEmpty = gridEmpty && w.grid.type[i] == T_EMPTY && w.grid.orgId[i] == 0 && w.grid.hp[i] == 0 && w.grid.food[i] == 0;
         const bool zeroed = w.tick == 0 && w.contests == 0 && w.deaths == 0 && w.starvations == 0 && w.births == 0
             && w.energyIn() == 0 && w.energyOut() == 0 && w.foodAccum == 0 && w.energyEaten == 0 && w.segmentsGrown == 0
-            && w.hpStarved == 0 && w.segmentsShed == 0 && w.hpHealed == 0;
+            && w.hpStarved == 0 && w.segmentsShed == 0 && w.hpHealed == 0 && w.stepsRefused == 0 && w.strandedTicks == 0 && w.movesOnCredit == 0;
         check(s, w.orgs.empty() && gridEmpty && zeroed, "clear removes every worm, segment and unit of food and resets every counter and the ledger");
         check(s, w.grid.fertility == landscape && w.validate().empty(), "clear keeps the fertility map, and the cleared world is valid", w.validate());
     }
@@ -347,7 +347,8 @@ namespace th {
         Genome g = makeGenome({ T_MOVER }, 3, Moves::Straight);                    // at its target length: no growth
         g.biteSize = 10;
         placeWorm(w, p, 0, g, lineFrom(w, p, 3, 2));
-        setEnergy(w, w.orgs[0], 5);
+        const int start = w.tickBill(w.orgs[0], 3);                                 // exactly enough for three steps (HP2)
+        setEnergy(w, w.orgs[0], start);
         const std::vector<int> path = lineFrom(w, p, 0, 3);
         setFood(w, size_t(p), 30);
         for (int c : path) setFood(w, size_t(c), 30);
@@ -355,7 +356,7 @@ namespace th {
         w.moveRounds();
         w.eatPhase();
         check(s, w.grid.food[size_t(p)] == 30 && w.grid.food[size_t(path[0])] == 25 && w.grid.food[size_t(path[1])] == 25
-                 && w.grid.food[size_t(path[2])] == 20 && w.orgs[0].energy == 5 + 5 + 5 + 10 && w.orgs[0].lastAteTick == w.tick
+                 && w.grid.food[size_t(path[2])] == 20 && w.orgs[0].energy == start + 5 + 5 + 10 && w.orgs[0].lastAteTick == w.tick
                  && w.validate().empty(),
               "two tiles passed give 5 each, the final tile 10, the starting tile nothing; it counts as a meal", w.validate());
         const int64_t moveBefore = w.flows.outMove;

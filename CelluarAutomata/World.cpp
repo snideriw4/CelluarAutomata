@@ -18,6 +18,7 @@ void World::clear() {
     foodAccum = 0; energyEaten = 0;
     segmentsGrown = 0; births = 0;
     hpStarved = segmentsShed = hpHealed = 0;
+    stepsRefused = strandedTicks = movesOnCredit = 0;
 }
 
 /** Integer hash (lowbias32) for the lineage drift: well mixed, draws no rng (I11). */
@@ -232,10 +233,21 @@ int World::upkeepCost(const Organism& o) const {
     return sum;
 }
 
-int World::moveCost(const Organism& o) const {
-    const int len = int(o.body.size());
+int World::moveCostFor(int length, int movers) {
     return std::max(Tune::MOVE_COST_MIN,
-        Tune::MOVE_COST_BASE + len / Tune::MOVE_DRAG_SEGMENTS - Tune::MOVER_REDUCTION * moverCount(o));
+        Tune::MOVE_COST_BASE + length / Tune::MOVE_DRAG_SEGMENTS - Tune::MOVER_REDUCTION * movers);
+}
+
+int World::moveCost(const Organism& o) const {
+    return moveCostFor(int(o.body.size()), moverCount(o));
+}
+
+int World::tickBill(const Organism& o, int steps, uint8_t added) const {
+    const bool grows = added != T_EMPTY;
+    const int upkeep = upkeepCost(o) + (grows ? Tune::UPKEEP[added] : 0);
+    const int agilityUnits = (o.agilityCarry + agilityCostMilli(o)) / 1000;     // what METABOLISM will owe, carry unchanged
+    const int move = moveCostFor(int(o.body.size()) + (grows ? 1 : 0), moverCount(o) + (added == T_MOVER ? 1 : 0));
+    return upkeep + agilityUnits + move * steps;
 }
 
 int World::moverCount(const Organism& o) const {
@@ -445,10 +457,18 @@ void World::moveRounds() {
     for (int round = 1; round <= maxSteps; ++round) {
         intents.clear();
         for (size_t i = 0; i < orgs.size(); ++i) {
+            if (!orgs[i].alive || i + 1 >= stepBudget.size() || stepBudget[i + 1] < round) continue;
+            const uint32_t id = uint32_t(i + 1);
+            // HP2: a step is taken only if energy covers this whole tick's bill including it, so
+            // movement is never paid from health (I18). Energy cannot rise between rounds, so a
+            // refused worm stays refused for the rest of the tick.
+            if (orgs[i].energy < tickBill(orgs[i], int(moved[id]) + 1)) {
+                ++stepsRefused;
+                if (round == 1) ++strandedTicks;         // could not afford even its first step
+                continue;
+            }
             Intent in;
-            if (orgs[i].alive && i + 1 < stepBudget.size() && stepBudget[i + 1] >= round
-                && decide(orgs[i], uint32_t(i + 1), in))
-                intents.push_back(in);
+            if (decide(orgs[i], id, in)) intents.push_back(in);
         }
         resolvePhase();
         for (const Intent& in : winners) {
@@ -477,7 +497,9 @@ void World::applyMove(Organism& o, uint32_t id, const Intent& in) {
     const int cost = growCost(o);               // priced BEFORE the body changes length
     const bool keepsReserve = o.energy - cost >= Tune::GROW_RESERVE;                     // growth never strands the worm
     const bool fullEnough = o.energy * 100 >= int(o.genome.growThreshold) * energyCapacity(o);
-    const bool grow = wantsToGrow && keepsReserve && fullEnough;
+    // HP2: growth may not leave this step unpayable with the grown body (I18).
+    const bool keepsStepPaid = wantsToGrow && o.energy - cost >= tickBill(o, 1, growingSegmentType(o));
+    const bool grow = wantsToGrow && keepsReserve && fullEnough && keepsStepPaid;
 
     if (!firstStep) grazeCells.emplace_back(id, o.body.front());   // leaving a tile it entered this tick
     o.body.push_front(in.target);
@@ -531,7 +553,8 @@ void World::metabolismPhase() {
         flows.outAgility += payAgility;
         flows.outMove += payMove;
         o.energy = left;
-        // Whatever energy could not cover is paid from health; the worm starves only if its head runs out.
+        movesOnCredit += uint64_t(owedMove - payMove);       // always 0 (I18): moveRounds and applyMove guarantee it
+                                                             // Whatever energy could not cover is paid from health; the worm starves only if its head runs out.
         const int unpaid = (owedUpkeep - payUpkeep) + (owedAgility - payAgility) + (owedMove - payMove);
         if (unpaid > 0 && !payFromHealth(o, uint32_t(k + 1), unpaid)) {
             kill(o, DeathCause::Starved);                     // energy is 0: returns nothing to the tiles
@@ -853,6 +876,8 @@ std::string World::validate() const {
     if (held != energyIn() - energyOut())
         return "energy ledger broken: the world holds " + std::to_string(held) +
         " but energyIn - energyOut is " + std::to_string(energyIn() - energyOut()) + " (I15)";
+    if (movesOnCredit != 0)
+        return "movement was paid from health: movesOnCredit is " + std::to_string(movesOnCredit) + " (I18)";
 
     // ---- F. food production carry-over (I14) ----
     const int64_t dropUnit = int64_t(Tune::FOOD_DROP) * 1000;
