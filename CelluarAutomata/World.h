@@ -31,8 +31,8 @@
   *                  body[0] is the head, and body[i] is a hex neighbor of
   *                  body[i-1]. `body` holds grid POSITIONS and is shifted on
   *                  every move (push_front / pop_back). `hp` is indexed by
-  *                  SEGMENT (0 = head) and is NOT shifted on a move;  holds 
-  *                  1..Tune::SEGMENT_HP per living segment, and is NOT shifted on a move; it changes length
+  *                  SEGMENT (0 = head), holds 1..Tune::SEGMENT_HP per living segment, 
+  *                  and is NOT shifted on a move; it changes length
   *                  only at the back: +1 when the worm grows, -1 when a starving worm sheds its last segment
   *                  (payFromHealth). A single-cell worm is always tailless.
   *  I4  Types.      Cell types are never stored on the organism. They are derived
@@ -324,7 +324,7 @@ struct World {
 
     /**
      * @brief The type of segment a worm would add to its body plan by growing one segment.
-     * @return  It's tail type when it is tailless (a newborn or a worm that shed its tail) (the tail always comes back first);
+     * @return  Its tail type when it is tailless (a newborn or a worm that shed its tail) (the tail always comes back first);
      *          otherwise the pattern type its old tail turns into (typeAt(len-1, len+1, false)).
      * @note Capacity rises by exactly Tune::CAPACITY of this type when the worm grows.
      * Pure; O(1). Called by: growCost, tests.
@@ -702,7 +702,7 @@ struct World {
      *      grid, no other segment owns it (I3/I8), it is adjacent to the
      *      previous segment (I3), and the grid agrees with the organism: type ==
      *      typeAt(i, len, tailless) and not empty (I4), orgId == id (I5), hp > 0, 
-     *      1 <= hp <= SEGMENT_HP, a single cell is never tailless (I3) and the
+     *      1 <= hp <= SEGMENT_HP, a single cell is always tailless (I3) and the
      *      hp mirror matches (I5/I6); finally its energy is within
      *      0..energyCapacity (I13). A dead worm must hold no energy (I13)
      *   C. grid sweep: empty cells carry orgId 0 and hp 0, and every occupied

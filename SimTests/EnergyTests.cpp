@@ -136,8 +136,7 @@ namespace th {
      * tick - lastGrowTick >= growInterval (its own clock, not a global multiple); its energy is at least
      * growThreshold percent of capacity; and it keeps at least GROW_RESERVE after paying. A worm that grows
      * pays exactly growCost (booked as growth) and restarts its clock; one that does not still moves, pays
-     * nothing and keeps its clock. A growth that was due but blocked is counted under the rule(s) that
-     * blocked it (TEMPORARY T5 diagnostic); a growth that was not due is not counted at all.
+     * nothing and keeps its clock.
      */
     static void testGrowthGate(Stats& s) {
         using Energy = int (*)(int cost, int cap);
@@ -386,7 +385,7 @@ namespace th {
             if (paid) {
                 ok = ok && w.validate().empty();
                 if (c.shed >= 1) ok = ok && w.grid.type[size_t(rest[2])] == T_EMPTY;
-                if (c.tailless) ok = ok && w.grid.type[size_t(o.body.back())] == T_MOVER;
+                if (c.tailless && o.body.size() >= 2) ok = ok && w.grid.type[size_t(o.body.back())] == T_MOVER;
             }
             if (!ok) bad += std::string(c.name) + "; ";
         }

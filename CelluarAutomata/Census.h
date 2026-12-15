@@ -13,8 +13,8 @@
 
  /**
   * @brief Coarse strategy of a worm's BODY: the type of every segment but the head and, if it has one, the tail
-  *        that makes up MORE than half of the middle segments it actually has (typeAt(1..length-2)); 
-  *        Mixed if no type does; None if it has no middle segments yet (length 1 or 2). 
+  *        that makes up MORE than half of the middle segments it has grown and kept; 
+  *        Mixed if no type does; None if it has no middle segments (a lone head, or head + tail). 
   *        Only expressed segments count: a length-3 worm with pattern [Storage, Mover] is Storage.
   *        A tailless worm with [H, S, M] is Mixed.
   */

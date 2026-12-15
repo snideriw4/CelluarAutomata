@@ -182,7 +182,6 @@ namespace th {
             && a.growThreshold == b.growThreshold && a.agility == b.agility && a.biteSize == b.biteSize
             && a.matureLength == b.matureLength && a.layThreshold == b.layThreshold
             && a.layInterval == b.layInterval && a.eggEnergy == b.eggEnergy
-            && a.layInterval == b.layInterval && a.eggEnergy == b.eggEnergy
             && a.healThreshold == b.healThreshold && a.healRate == b.healRate;
         for (int i = 0; i < Genome::PATTERN_SLOTS; ++i) same = same && a.pattern[i] == b.pattern[i];
         for (int i = 0; i < Genome::MOVE_OPTIONS; ++i) same = same && a.moveWeight[i] == b.moveWeight[i];
@@ -213,7 +212,7 @@ namespace th {
     // Each defined in its own .cpp and called from main.cpp in this order.
     void runWorldTests(Stats& s);       // WorldTests.cpp:  geometry, genomes, spawning, movement, contests
     void runGroundTests(Stats& s);      // GroundTests.cpp: food production, diffusion, fertility, maps
-    void runEnergyTests(Stats& s);      // EnergyTests.cpp: eating, growth, metabolism, starvation, death, energy view
+    void runEnergyTests(Stats& s);      // EnergyTests.cpp: eating, growth, metabolism, health and starvation, death, energy view
     void runLifeTests(Stats& s);        // LifeTests.cpp:   laying, lineage (hues, generations), census
     void runSystemTests(Stats& s);      // SystemTests.cpp: validator soak, corruption catalogue, goldens
 

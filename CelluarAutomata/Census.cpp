@@ -18,7 +18,8 @@ namespace {
 
 Strategy classifyBody(const Organism& o) {
     const int len = int(o.body.size());
-    const int middle = o.tailless ? len - 1 : len - 2;   // segments after the head, minus the tail if it has one    if (middle < 1) return STRAT_NONE;
+    const int middle = o.tailless ? len - 1 : len - 2;   // segments after the head, minus the tail if it has one    
+    if (middle < 1) return STRAT_NONE;
     int count[T_COUNT] = {};
     for (int i = 1; i <= middle; ++i) {
         const uint8_t t = o.genome.typeAt(i, len, o.tailless);

@@ -104,8 +104,9 @@ struct Genome {
      *         Tune::GROW_THRESHOLD_MIN..MAX; then, in this order, matureLength in
      *         Tune::MATURE_LENGTH_MIN..targetLength, layThreshold in
      *         Tune::LAY_THRESHOLD_MIN..MAX, layInterval in Tune::LAY_INTERVAL_MIN..MAX
-     *         and eggEnergy in Tune::EGG_ENERGY_MIN..MAX. Head and tail types keep their
-     *         defaults then healThreshold in Tune::HEAL_THRESHOLD_MIN..MAX and healRate in Tune::HEAL_RATE_MIN..MAX
+     *         and eggEnergy in Tune::EGG_ENERGY_MIN..MAX then healThreshold in 
+     *         Tune::HEAL_THRESHOLD_MIN..MAX and healRate in Tune::HEAL_RATE_MIN..MAX. 
+     *         Head and tail types keep their defaults.
      * @note The order of the random draws is part of the simulation's behavior
      *       (I11). Add new genes at the END of random(), or every seeded run and
      *       regression golden changes.
