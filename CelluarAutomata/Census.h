@@ -31,6 +31,7 @@ struct Census {
     int alive = 0;
     size_t organisms = 0;                 // slots in World::orgs, dead included
     double meanLength = 0, meanFullness = 0, meanAge = 0, meanGeneration = 0;
+    double ageP90 = 0, ageMax = 0;        // HP3: the old tail of the living population
     uint32_t maxGeneration = 0;
 
     // ---- survival (living) ----
@@ -57,7 +58,7 @@ struct Census {
     // ---- gene means (living) ----
     double targetLength = 0, matureLength = 0, agility = 0, biteSize = 0, growThreshold = 0;
     double layThreshold = 0, layInterval = 0, eggEnergy = 0, stayShare = 0;   // stayShare: moveWeight[STAY] / sum
-    double healThreshold = 0, healRate = 0;
+    double healThreshold = 0, healRate = 0, maintenance = 0;
 
     // ---- health (living) ----
     double meanHealth = 0;               // 0..1: mean of (sum of hp) / (SEGMENT_HP * length)

@@ -149,6 +149,7 @@ namespace th {
         if (outside(g.eggEnergy, Tune::EGG_ENERGY_LIMIT_MIN, Tune::EGG_ENERGY_LIMIT_MAX)) return "eggEnergy " + std::to_string(int(g.eggEnergy));
         if (outside(g.healThreshold, Tune::HEAL_THRESHOLD_LIMIT_MIN, Tune::HEAL_THRESHOLD_LIMIT_MAX)) return "healThreshold " + std::to_string(int(g.healThreshold));
         if (outside(g.healRate, Tune::HEAL_RATE_LIMIT_MIN, Tune::HEAL_RATE_LIMIT_MAX)) return "healRate " + std::to_string(int(g.healRate));
+        if (outside(g.maintenance, Tune::MAINTENANCE_LIMIT_MIN, Tune::MAINTENANCE_LIMIT_MAX)) return "maintenance " + std::to_string(g.maintenance);
         for (int i = 0; i < Genome::MOVE_OPTIONS; ++i)
             if (outside(g.moveWeight[i], Tune::MOVE_WEIGHT_LIMIT_MIN, Tune::MOVE_WEIGHT_LIMIT_MAX)) return "moveWeight " + std::to_string(i);
         return "";
@@ -174,6 +175,7 @@ namespace th {
         edge.agility = Tune::AGILITY_LIMIT_MAX; edge.layInterval = uint16_t(Tune::LAY_INTERVAL_LIMIT_MAX);
         edge.eggEnergy = uint16_t(Tune::EGG_ENERGY_LIMIT_MAX);
         edge.healThreshold = uint8_t(Tune::HEAL_THRESHOLD_LIMIT_MAX); edge.healRate = uint8_t(Tune::HEAL_RATE_LIMIT_MIN);
+        edge.maintenance = Tune::MAINTENANCE_LIMIT_MAX;
         for (float& x : edge.moveWeight) x = Tune::MOVE_WEIGHT_LIMIT_MAX;
         if (problem.empty()) problem = genomeProblem(edge);
         for (int n = 0; n < 1000 && problem.empty(); ++n) { edge.mutate(rng); problem = genomeProblem(edge); }

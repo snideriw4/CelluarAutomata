@@ -39,6 +39,8 @@ struct Organism {
                               // 0 when dead (I13); see the energy ledger (I15)
     int agilityCarry = 0;     // unpaid FRACTION of agility upkeep, in milli-energy: 0..999 while alive,
                               // 0 when dead (I13). Not energy and not part of the ledger.
+    int ageCarry = 0;         // unpaid FRACTION of the ageing + maintenance cost, in milli-energy: 0..999 while
+                              // alive, 0 when dead (I13). Like agilityCarry: a decimal holder, never a bank.
     uint32_t parentId = 0;    // id of the worm that laid this one (I1); 0 = no parent (spawned)
     uint32_t generation = 0;  // 0 for spawned worms; a child is its parent's generation + 1 (I16)
     uint64_t birthTick = 0;   // World::tick when this worm was created

@@ -55,6 +55,8 @@ namespace Tune {
     inline constexpr int   HEAL_THRESHOLD_MAX = 100;
     inline constexpr int   HEAL_RATE_MIN = 1;         // healRate range: most health points healed per tick
     inline constexpr int   HEAL_RATE_MAX = 5;
+    inline constexpr float MAINTENANCE_MIN = 0.0f;   // maintenance range: 0 = ages at the base rate, 1 = half as fast
+    inline constexpr float MAINTENANCE_MAX = 1.0f;
 
     inline constexpr float MOVE_WEIGHT_BONUS = 3.0f;   // one move choice - forward, sideways, or stay - gets this bonus
 
@@ -138,6 +140,23 @@ namespace Tune {
     // the carry is a decimal holder, never a bank. The energy is destroyed (energyOut).
     inline constexpr int AGILITY_UPKEEP_MILLI = 300;   // 0.3 energy per tick per unit of agility
 
+    // ---- ageing (World::ageFactor, ageCostMilli, effectiveAgility; paid in World::metabolismPhase) ----
+    // A worm's age is tick - birthTick, and it ages on its own clock: doubling time
+    // D = AGE_DOUBLING x (1 + maintenance gene). Every tick it pays, in milli-energy:
+    //   ageing surcharge   upkeepCost x 1000 x (2^(age/D) - 1)     0 at birth, +1 upkeep at age D, +3 at 2D, ...
+    //   maintenance        upkeepCost x 10 x MAINTENANCE_UPKEEP_PERCENT x maintenance
+    // Both scale with the body (more segments, more to wear out and to repair). Maintenance is the
+    // disposable-soma trade-off: it costs every tick and slows ageing, so it pays only for worms that
+    // live long enough. Like agility, whole units are paid each tick and only the fraction is carried
+    // (Organism::ageCarry, 0..999). Paid after upkeep and before agility; health may pay it; the
+    // energy is destroyed (flows.outAge). Contest strength fades too, at AGILITY_DECAY_SLOWDOWN times
+    // the ageing clock: effective agility = agility x 2^(-age / (AGILITY_DECAY_SLOWDOWN x D)), and
+    // agility upkeep is charged on the effective value.
+    inline constexpr int AGE_DOUBLING = 100;               // PLACEHOLDER: ticks per extra upkeep's worth of surcharge doubling
+    inline constexpr int MAINTENANCE_UPKEEP_PERCENT = 25;  // PLACEHOLDER: maintenance 1 costs 25% more upkeep and doubles D
+    inline constexpr int AGILITY_DECAY_SLOWDOWN = 2;       // agility halves over 2D while the surcharge reaches +3 upkeep
+    inline constexpr int AGE_COST_MILLI_CAP = 1000000000;  // overflow guard; no worm can pay anywhere near this
+
     // ---- mutation (Genome::mutate, applied to each egg's copy of its parent's genome) ----
     // Each gene (and each pattern slot and move weight separately) mutates independently with
     // probability MUTATION_RATE. An integer gene moves by a nonzero step of up to
@@ -177,6 +196,8 @@ namespace Tune {
     inline constexpr int   HEAL_THRESHOLD_LIMIT_MAX = 100;
     inline constexpr int   HEAL_RATE_LIMIT_MIN = 0;           // healRate, hp per tick (0 = never heals)
     inline constexpr int   HEAL_RATE_LIMIT_MAX = 50;
+    inline constexpr float MAINTENANCE_LIMIT_MIN = 0.0f;     // maintenance (0 = base ageing rate)
+    inline constexpr float MAINTENANCE_LIMIT_MAX = 4.0f;     // ages 5x slower, costs +100% upkeep
 
     // ---- laying (World::layPhase) ----
     // Laying an egg moves the egg's energy (the eggEnergy gene) from the parent to the child, and
@@ -231,6 +252,19 @@ namespace Tune {
     static_assert(nested(MOVE_WEIGHT_LIMIT_MIN, MOVE_WEIGHT_MIN, MOVE_WEIGHT_MAX + MOVE_WEIGHT_BONUS, MOVE_WEIGHT_LIMIT_MAX)
         && MOVE_WEIGHT_LIMIT_MIN >= 0.0f && MOVE_WEIGHT_BONUS >= 0.0f,
         "moveWeight: nested (bonus included) and never negative (I10)");
+    static_assert(nested(MAINTENANCE_LIMIT_MIN, MAINTENANCE_MIN, MAINTENANCE_MAX, MAINTENANCE_LIMIT_MAX)
+        && MAINTENANCE_LIMIT_MIN >= 0.0f, "maintenance: nested and never negative (a negative value would age faster than the base)");
+    // ---- ageing (HP3) ----
+    static_assert(AGE_DOUBLING >= 1 && MAINTENANCE_UPKEEP_PERCENT >= 0 && AGILITY_DECAY_SLOWDOWN >= 1,
+        "ageing parameters must be positive");
+    static_assert(double(UPKEEP[T_HEAD] + 1) * 1000.0 * 10.0 * MAINTENANCE_UPKEEP_PERCENT * MAINTENANCE_LIMIT_MAX < 1.0e9,
+        "maintenance cost must stay far from int overflow");
+    // Ageing must never pay: the agility upkeep an old worm saves must not exceed the ageing surcharge
+    // it pays. The saving grows at most like AGILITY_LIMIT_MAX x AGILITY_UPKEEP_MILLI x ln2 x age/(SLOWDOWN x D)
+    // at small ages and is bounded after; the surcharge grows at least like UPKEEP[T_HEAD] x 1000 x ln2 x age/D
+    // and keeps accelerating. So comparing the starting slopes covers every age and every body.
+    static_assert(double(AGILITY_LIMIT_MAX)* AGILITY_UPKEEP_MILLI <= double(AGILITY_DECAY_SLOWDOWN) * UPKEEP[T_HEAD] * 1000.0,
+        "agility must fade slowly enough that its lower upkeep never outweighs the ageing surcharge");
     static_assert(AGILITY_UPKEEP_MILLI >= 0 && AGILITY_LIMIT_MAX * float(AGILITY_UPKEEP_MILLI) < 1.0e6f,
         "agility upkeep must be non-negative and small enough to stay far from int overflow at AGILITY_LIMIT_MAX");
     static_assert(NEWBORN_ENERGY <= CAPACITY[T_HEAD], "a newborn is one head cell and its energy must fit in the capacity");

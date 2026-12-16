@@ -36,7 +36,7 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
     c.tick = w.tick;
     c.organisms = w.orgs.size();
 
-    std::vector<double> runway, mealGap, lifespan;
+    std::vector<double> runway, mealGap, lifespan, ages;
     std::vector<uint32_t> founder(w.orgs.size() + 1, 0);       // index = organism id (I1)
     std::vector<uint32_t> livingInLineage(w.orgs.size() + 1, 0);
     std::vector<int> lengthCount;                                // index = body length
@@ -67,10 +67,11 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
         c.meanLength += double(o.body.size());
         c.meanFullness += capacity > 0 ? double(o.energy) / double(capacity) : 0.0;
         c.meanAge += double(w.tick - o.birthTick);
+        ages.push_back(double(w.tick - o.birthTick));
         c.meanGeneration += double(o.generation);
         c.maxGeneration = std::max(c.maxGeneration, o.generation);
 
-        const double burn = double(w.upkeepCost(o) + w.moveCost(o)) + double(w.agilityCostMilli(o)) / 1000.0;
+        const double burn = double(w.upkeepCost(o) + w.moveCost(o)) + double(w.agilityCostMilli(o) + w.ageCostMilli(o)) / 1000.0;
         runway.push_back(burn > 0.0 ? double(o.energy) / burn : 1.0e9);
         mealGap.push_back(double(w.tick - o.lastAteTick));
         ++c.strategy[classifyBody(o)];
@@ -94,6 +95,7 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
         c.growThreshold += g.growThreshold; c.layThreshold += g.layThreshold;
         c.layInterval += g.layInterval;     c.eggEnergy += g.eggEnergy;
         c.healThreshold += g.healThreshold; c.healRate += g.healRate;
+        c.maintenance += g.maintenance;
         double weights = 0.0;
         for (float x : g.moveWeight) weights += x;
         c.stayShare += weights > 0.0 ? double(g.moveWeight[Genome::STAY]) / weights : 0.0;
@@ -104,7 +106,7 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
         for (double* m : { &c.meanLength, &c.meanFullness, &c.meanAge, &c.meanGeneration,
                            &c.targetLength, &c.matureLength, &c.agility, &c.biteSize, &c.growThreshold,
                            &c.layThreshold, &c.layInterval, &c.eggEnergy, &c.stayShare,
-                           &c.healThreshold, &c.healRate, &c.meanHealth }) *m /= n;
+                           &c.healThreshold, &c.healRate, &c.meanHealth, &c.maintenance }) *m /= n;
         uint32_t largest = 0;
         for (uint32_t count : livingInLineage)
             if (count > 0) { ++c.lineages; largest = std::max(largest, count); }
@@ -121,6 +123,9 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
     std::sort(runway.begin(), runway.end());
     std::sort(mealGap.begin(), mealGap.end());
     std::sort(lifespan.begin(), lifespan.end());
+    std::sort(ages.begin(), ages.end());
+    c.ageP90 = percentile(ages, 0.90);
+    c.ageMax = ages.empty() ? 0.0 : ages.back();
     c.runwayP10 = percentile(runway, 0.10);
     c.runwayMedian = percentile(runway, 0.50);
     c.mealGapMedian = percentile(mealGap, 0.50);

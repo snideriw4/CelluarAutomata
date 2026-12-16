@@ -182,7 +182,8 @@ namespace th {
             && a.growThreshold == b.growThreshold && a.agility == b.agility && a.biteSize == b.biteSize
             && a.matureLength == b.matureLength && a.layThreshold == b.layThreshold
             && a.layInterval == b.layInterval && a.eggEnergy == b.eggEnergy
-            && a.healThreshold == b.healThreshold && a.healRate == b.healRate;
+            && a.healThreshold == b.healThreshold && a.healRate == b.healRate
+            && a.maintenance == b.maintenance;
         for (int i = 0; i < Genome::PATTERN_SLOTS; ++i) same = same && a.pattern[i] == b.pattern[i];
         for (int i = 0; i < Genome::MOVE_OPTIONS; ++i) same = same && a.moveWeight[i] == b.moveWeight[i];
         return same;

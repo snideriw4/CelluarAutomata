@@ -84,8 +84,8 @@
   *                  Tune::CAPACITY over its segments); a dead worm has energy == 0.
   *                  A worm at 0 energy is alive: what it cannot pay is paid from its 
   *                  health, and it starves only when its head's hp reaches 0.
-  *                  agilityCarry holds only a fraction of one unit: 0..999 milli-energy
-  *                  while alive, 0 when dead.
+  *                  agilityCarry and ageCarry each hold only a fraction of one unit: 
+  *                  0..999 milli-energy while alive, 0 when dead.
   *  I14 Food.       Every tile holds 0..Tune::FOOD_MAX food. Food belongs to the
   *                  tile: HexGrid::clearCell never touches it, and a tile with food
   *                  is still T_EMPTY for movement. Food diffuses between neighboring
@@ -144,6 +144,7 @@ struct EnergyFlows {
     // destroyed
     int64_t outUpkeep = 0;      // segment upkeep (World::metabolismPhase)
     int64_t outAgility = 0;     // agility upkeep, whole units paid (World::metabolismPhase)
+    int64_t outAge = 0;         // ageing surcharge + maintenance, whole units paid (World::metabolismPhase, HP3)
     int64_t outMove = 0;        // movement cost (World::metabolismPhase)
     int64_t outGrow = 0;        // growing segments (World::applyMove)
     int64_t outLay = 0;         // Tune::LAY_COST per egg (World::layEgg); the egg's own energy is moved
@@ -436,12 +437,11 @@ struct World {
 
     /**
      * @brief The energy a worm must hold to take `steps` steps this tick and pay its whole bill from energy:
-     *        upkeepCost + the whole agility units METABOLISM will owe (agilityCarry + agilityCostMilli, / 1000)
-     *        + steps x moveCost.
+     *        upkeepCost + the whole ageing units and agility units METABOLISM will owe (each carry + its milli cost, / 1000) + steps x moveCost.
      * @param added A segment type the body is about to gain (growingSegmentType) to price the bill as if
      *              it had already grown, or T_EMPTY (default) for the body as it is.
-     * Pure; reads o.agilityCarry without changing it. Called by: moveRounds (step check),
-     * applyMove (growth check), tests. Calls: upkeepCost, agilityCostMilli, moverCount, moveCostFor.
+     * Pure; reads o.agilityCarry and o.ageCarry without changing them. Called by: moveRounds (step check),
+     * applyMove (growth check), tests. Calls: upkeepCost, agilityCostMilli, ageCostMilliFor, moverCount, moveCostFor.
      */
     int tickBill(const Organism& o, int steps, uint8_t added = T_EMPTY) const;
 
@@ -466,12 +466,41 @@ struct World {
     bool payFromHealth(Organism& o, uint32_t id, int amount);
 
     /**
-     * @brief Agility upkeep per tick, in milli-energy: agility * Tune::AGILITY_UPKEEP_MILLI,
-     *        rounded to the nearest milli-energy. Paid every tick, moving or not.
-     * Pure; O(1). Called by: metabolismPhase, tests.
+     * @brief Agility upkeep per tick, in milli-energy: effectiveAgility(o) * Tune::AGILITY_UPKEEP_MILLI,
+     *        rounded to the nearest milli-energy. Paid every tick, moving or not, on the agility the
+     *        worm can still use (HP3).
+     * Pure; O(1). Called by: metabolismPhase, tickBill, takeCensus, tests.
      * @pre genome.agility >= 0 and not NaN (I10).
      */
     int agilityCostMilli(const Organism& o) const;
+
+    /**
+     * @brief The worm's ageing factor 2^(age / D), with age = tick - birthTick and its doubling time
+     *        D = Tune::AGE_DOUBLING x (1 + genome.maintenance). 1 at birth, 2 at age D, 4 at 2D.
+     *        The exponent is clamped at 60 so the value stays finite.
+     * Pure. Called by: ageCostMilliFor, effectiveAgility, tests.
+     * @pre genome.maintenance >= 0 and not NaN (I10).
+     */
+    double ageFactor(const Organism& o) const;
+
+    /**
+     * @brief Ageing + maintenance cost per tick in milli-energy, for a body whose upkeepCost is `upkeep`:
+     *        upkeep x 1000 x (ageFactor - 1) + upkeep x 10 x Tune::MAINTENANCE_UPKEEP_PERCENT x maintenance,
+     *        rounded, capped at Tune::AGE_COST_MILLI_CAP. 0 for a newborn with maintenance 0.
+     * Pure. Called by: ageCostMilli, tickBill (priced on a grown body's upkeep), tests.
+     */
+    int ageCostMilliFor(const Organism& o, int upkeep) const;
+
+    /** @brief ageCostMilliFor(o, upkeepCost(o)): this tick's ageing + maintenance cost. Pure. Called by: metabolismPhase, takeCensus, tests. */
+    int ageCostMilli(const Organism& o) const;
+
+    /**
+     * @brief Contest strength after ageing: genome.agility x 2^(-age / (Tune::AGILITY_DECAY_SLOWDOWN x D)),
+     *        i.e. agility / ageFactor^(1 / AGILITY_DECAY_SLOWDOWN). Equal to the gene at birth; halves at
+     *        age AGILITY_DECAY_SLOWDOWN x D.
+     * Pure. Called by: decide (contest score), agilityCostMilli, tests.
+     */
+    float effectiveAgility(const Organism& o) const;
 
     /**
      * @brief Create one egg for orgs[parentIndex] on `cell`, carrying `egg` energy.
@@ -642,13 +671,14 @@ struct World {
     /**
      * @brief METABOLISM phase: every living worm pays its costs, from energy first and then from health.
      *
-     * Each living worm owes upkeepCost + its whole agility units + moveCost x (steps it took this
-     * tick), and pays from energy in that order (upkeep, then agility, then movement) as far as its
-     * energy goes. Agility units: agilityCarry + agilityCostMilli milli-energy is split into whole
-     * units, all owed this tick, and a remainder below 1000 that stays in agilityCarry. What energy
-     * pays is destroyed and booked by category (outUpkeep, outAgility, outMove). Whatever is still
-     * unpaid is paid from health (payFromHealth): no energy, nothing booked. Only upkeep and agility
-     * can go unpaid here; any unpaid move cost is added to movesOnCredit, which must stay 0 (I18). A worm whose head
+     * Each living worm owes upkeepCost + its whole ageing units + its whole agility units + moveCost x
+     * (steps it took this tick), and pays from energy in that order (upkeep, ageing, agility, movement)
+     * as far as its energy goes. Ageing and agility units: carry + milli cost (ageCostMilli,
+     * agilityCostMilli) is split into whole units, all owed this tick, and a remainder below 1000 that
+     * stays in the carry (ageCarry, agilityCarry). What energy pays is destroyed and booked by category
+     * (outUpkeep, outAge, outAgility, outMove). Whatever is still unpaid is paid from health
+     * (payFromHealth): no energy, nothing booked. Only upkeep, ageing and agility can go unpaid here;     
+     * any unpaid move cost is added to movesOnCredit, which must stay 0 (I18). A worm whose head
      * reaches 0 hp doing so is killed (Starved) and counted in `starvations`; it has no energy left,
      * so it returns nothing to the tiles. A worm left at 0 energy with its debt paid lives on.
      * Runs AFTER eatPhase on purpose: a worm that lands on food can eat before it pays.

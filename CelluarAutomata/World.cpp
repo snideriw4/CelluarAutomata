@@ -167,6 +167,7 @@ void World::kill(Organism& o, DeathCause cause) {
     o.deathTick = tick;
     o.deathCause = cause;
     o.agilityCarry = 0;                      // an unpaid fraction is not energy; nothing to account for
+    o.ageCarry = 0;
     ++deaths;
 }
 
@@ -251,8 +252,9 @@ int World::tickBill(const Organism& o, int steps, uint8_t added) const {
     const bool grows = added != T_EMPTY;
     const int upkeep = upkeepCost(o) + (grows ? Tune::UPKEEP[added] : 0);
     const int agilityUnits = (o.agilityCarry + agilityCostMilli(o)) / 1000;     // what METABOLISM will owe, carry unchanged
+    const int ageUnits = (o.ageCarry + ageCostMilliFor(o, upkeep)) / 1000;      // likewise, priced on the (grown) body's upkeep
     const int move = moveCostFor(int(o.body.size()) + (grows ? 1 : 0), moverCount(o) + (added == T_MOVER ? 1 : 0));
-    return upkeep + agilityUnits + move * steps;
+    return upkeep + ageUnits + agilityUnits + move * steps;
 }
 
 int World::moverCount(const Organism& o) const {
@@ -264,7 +266,28 @@ int World::moverCount(const Organism& o) const {
 }
 
 int World::agilityCostMilli(const Organism& o) const {
-    return int(std::lround(o.genome.agility * float(Tune::AGILITY_UPKEEP_MILLI)));
+    return int(std::lround(effectiveAgility(o) * float(Tune::AGILITY_UPKEEP_MILLI)));   // HP3: paid on what it can still use
+}
+
+double World::ageFactor(const Organism& o) const {
+    const double doubling = double(Tune::AGE_DOUBLING) * (1.0 + double(o.genome.maintenance));
+    const double halvings = std::min(double(tick - o.birthTick) / doubling, 60.0);   // clamp: 2^60 is already unpayable
+    return std::exp2(halvings);
+}
+
+int World::ageCostMilliFor(const Organism& o, int upkeep) const {
+    const double surcharge = double(upkeep) * 1000.0 * (ageFactor(o) - 1.0);
+    const double maintenance = double(upkeep) * 10.0 * Tune::MAINTENANCE_UPKEEP_PERCENT * double(o.genome.maintenance);
+    const double milli = std::min(surcharge + maintenance, double(Tune::AGE_COST_MILLI_CAP));
+    return int(std::llround(milli));
+}
+
+int World::ageCostMilli(const Organism& o) const {
+    return ageCostMilliFor(o, upkeepCost(o));
+}
+
+float World::effectiveAgility(const Organism& o) const {
+    return float(double(o.genome.agility) / std::pow(ageFactor(o), 1.0 / Tune::AGILITY_DECAY_SLOWDOWN));
 }
 
 // ------------------------ Laying --------------------------
@@ -411,7 +434,7 @@ bool World::decide(const Organism& o, uint32_t id, Intent& out) {
     out.id = id;
     out.rel = rel;
     out.target = target[rel];
-    out.score = g.agility
+    out.score = effectiveAgility(o)                  // HP3: contest strength fades with age
         + Tune::SIZE_BONUS / float(o.body.size())   // smaller worms get a bonus
         + Tune::JITTER * u01(rng);
     return true;
@@ -549,21 +572,26 @@ void World::metabolismPhase() {
         // Agility upkeep: whole units are owed now; only the fraction (< 1000 milli) is carried.
         const int agilityMilli = o.agilityCarry + agilityCostMilli(o);
         o.agilityCarry = agilityMilli % 1000;
+        const int ageMilli = o.ageCarry + ageCostMilli(o);                  // HP3: ageing + maintenance, same carry rule
+        o.ageCarry = ageMilli % 1000;
         const int owedUpkeep = upkeepCost(o);
+        const int owedAge = ageMilli / 1000;
         const int owedAgility = agilityMilli / 1000;
         const int owedMove = moveCost(o) * steps;                             // every step pays
         // Pay from energy in the order upkeep -> agility -> movement, as far as it goes. All of it is heat.
         int left = o.energy;
         const int payUpkeep = std::min(owedUpkeep, left);    left -= payUpkeep;
+        const int payAge = std::min(owedAge, left);          left -= payAge;
         const int payAgility = std::min(owedAgility, left);  left -= payAgility;
         const int payMove = std::min(owedMove, left);        left -= payMove;
         flows.outUpkeep += payUpkeep;
+        flows.outAge += payAge;
         flows.outAgility += payAgility;
         flows.outMove += payMove;
         o.energy = left;
         movesOnCredit += uint64_t(owedMove - payMove);       // always 0 (I18): moveRounds and applyMove guarantee it
                                                              // Whatever energy could not cover is paid from health; the worm starves only if its head runs out.
-        const int unpaid = (owedUpkeep - payUpkeep) + (owedAgility - payAgility) + (owedMove - payMove);
+        const int unpaid = (owedUpkeep - payUpkeep) + (owedAge - payAge) + (owedAgility - payAgility) + (owedMove - payMove);
         if (unpaid > 0 && !payFromHealth(o, id, unpaid)) {
             kill(o, DeathCause::Starved);                     // energy is 0: returns nothing to the tiles
             ++starvations;
@@ -745,8 +773,9 @@ std::string World::validate() const {
                 return who + " is dead but still has body/hp entries (I1/I3)";
             if (o.energy != 0)
                 return who + " is dead but still holds energy " + std::to_string(o.energy) + " (I13)";
-            if (o.agilityCarry != 0)
-                return who + " is dead but still has agilityCarry " + std::to_string(o.agilityCarry) + " (I13)";
+            if (o.agilityCarry != 0 || o.ageCarry != 0)
+                return who + " is dead but still has agilityCarry " + std::to_string(o.agilityCarry) +
+                " / ageCarry " + std::to_string(o.ageCarry) + " (I13)";
             if (o.deathCause == DeathCause::Alive || o.deathTick < o.birthTick || o.deathTick > tick)
                 return who + " is dead but has an invalid death record (deathTick " + std::to_string(o.deathTick) +
                 ", cause " + std::to_string(int(o.deathCause)) + ") (I16)";
@@ -791,6 +820,8 @@ std::string World::validate() const {
             return who + " is a single cell not marked tailless (I3)";
         if (!(g.agility >= 0.0f))                 // also rejects NaN
             return who + ": genome.agility is negative or not a number (I10)";
+        if (!(g.maintenance >= 0.0f))             // also rejects NaN
+            return who + ": genome.maintenance is negative or not a number (I10)";
         for (int i = 0; i < Genome::MOVE_OPTIONS; ++i)
             if (!(g.moveWeight[i] >= 0.0f))      // also rejects NaN
                 return who + ": genome.moveWeight[" + std::to_string(i) + "] is negative or not a number (I10)";
@@ -844,6 +875,8 @@ std::string World::validate() const {
             std::to_string(capacity) + " (I13)";
         if (o.agilityCarry < 0 || o.agilityCarry > 999)
             return who + ": agilityCarry " + std::to_string(o.agilityCarry) + " is outside 0..999 (I13)";
+        if (o.ageCarry < 0 || o.ageCarry > 999)
+            return who + ": ageCarry " + std::to_string(o.ageCarry) + " is outside 0..999 (I13)";
     }
 
     // ---- B2. living list (I19), before anything that sums energy over it ----
@@ -892,7 +925,7 @@ std::string World::validate() const {
 
     // ---- E. energy ledger (I15) ----
     const int64_t categories[] = { flows.inSpawn, flows.inSeed, flows.inProduction, flows.inExternal,
-                                   flows.outUpkeep, flows.outAgility, flows.outMove, flows.outGrow,
+                                   flows.outUpkeep, flows.outAge, flows.outAgility, flows.outMove, flows.outGrow,
                                    flows.outLay, flows.outHeal, flows.outSpill, flows.outExternal };
     for (int64_t c : categories)
         if (c < 0)

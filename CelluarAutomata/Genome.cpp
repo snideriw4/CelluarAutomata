@@ -45,6 +45,7 @@ Genome Genome::random(std::mt19937& rng) {
 	// Health genes (H1), appended last so the draws above keep their order (I11).
 	g.healThreshold = uint8_t(Tune::HEAL_THRESHOLD_MIN + rng() % uint32_t(Tune::HEAL_THRESHOLD_MAX - Tune::HEAL_THRESHOLD_MIN + 1));
 	g.healRate = uint8_t(Tune::HEAL_RATE_MIN + rng() % uint32_t(Tune::HEAL_RATE_MAX - Tune::HEAL_RATE_MIN + 1));
+	g.maintenance = Tune::MAINTENANCE_MIN + (Tune::MAINTENANCE_MAX - Tune::MAINTENANCE_MIN) * u01(rng);   // HP3: appended last (I11)
 	return g;
 }
 
@@ -84,5 +85,6 @@ void Genome::mutate(std::mt19937& rng) {
 		stepFloat(w, Tune::MOVE_WEIGHT_MAX + Tune::MOVE_WEIGHT_BONUS, Tune::MOVE_WEIGHT_LIMIT_MIN, Tune::MOVE_WEIGHT_LIMIT_MAX);
 	stepInt(healThreshold, Tune::HEAL_THRESHOLD_LIMIT_MIN, Tune::HEAL_THRESHOLD_LIMIT_MAX);   // H1: appended last (I11)
 	stepInt(healRate, Tune::HEAL_RATE_LIMIT_MIN, Tune::HEAL_RATE_LIMIT_MAX);
+	stepFloat(maintenance, Tune::MAINTENANCE_MAX, Tune::MAINTENANCE_LIMIT_MIN, Tune::MAINTENANCE_LIMIT_MAX);   // HP3: appended last (I11)
 	matureLength = std::min(matureLength, targetLength);   // targetLength may have shrunk below it (I10)
 }

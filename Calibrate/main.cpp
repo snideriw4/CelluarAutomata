@@ -90,6 +90,8 @@ static std::vector<Column> makeColumns() {
         { "len_mean",       [](const Window& x) { return num(x.now.meanLength); } },
         { "fullness_mean",  [](const Window& x) { return num(x.now.meanFullness); } },
         { "age_mean",       [](const Window& x) { return num(x.now.meanAge); } },
+        { "age_p90",        [](const Window& x) { return num(x.now.ageP90); } },
+        { "age_max",        [](const Window& x) { return num(x.now.ageMax); } },
         { "gen_mean",       [](const Window& x) { return num(x.now.meanGeneration); } },
         { "gen_max",        [](const Window& x) { return whole(x.now.maxGeneration); } },
         // survival
@@ -127,6 +129,7 @@ static std::vector<Column> makeColumns() {
         { "g_stay",         [](const Window& x) { return num(x.now.stayShare); } },
         { "g_heal_thr",     [](const Window& x) { return num(x.now.healThreshold); } },
         { "g_heal_rate",    [](const Window& x) { return num(x.now.healRate); } },
+        { "g_maint",        [](const Window& x) { return num(x.now.maintenance); } },
         // health
         { "health_mean",    [](const Window& x) { return num(x.now.meanHealth); } },
         { "tailless",       [](const Window& x) { return num(x.now.taillessShare); } },
@@ -139,6 +142,7 @@ static std::vector<Column> makeColumns() {
         { "r_production",   [=](const Window& x) { return num(rate(x, x.now.flows.inProduction, x.prev.flows.inProduction)); } },
         { "r_eaten",        [=](const Window& x) { return num(rate(x, x.now.eaten, x.prev.eaten)); } },
         { "r_upkeep",       [=](const Window& x) { return num(rate(x, x.now.flows.outUpkeep, x.prev.flows.outUpkeep)); } },
+        { "r_age",          [=](const Window& x) { return num(rate(x, x.now.flows.outAge, x.prev.flows.outAge)); } },
         { "r_agility",      [=](const Window& x) { return num(rate(x, x.now.flows.outAgility, x.prev.flows.outAgility)); } },
         { "r_move",         [=](const Window& x) { return num(rate(x, x.now.flows.outMove, x.prev.flows.outMove)); } },
         { "r_grow",         [=](const Window& x) { return num(rate(x, x.now.flows.outGrow, x.prev.flows.outGrow)); } },

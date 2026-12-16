@@ -33,11 +33,13 @@
  * Health: costs a worm cannot pay are paid from its health (World::payFromHealth). While its total
  * health is below `healThreshold` percent of full, it heals up to `healRate` hp per tick
  * (World::healPhase), paying Tune::HEAL_ENERGY_PER_HP energy per point.
+ * Ageing: a worm ages on doubling time Tune::AGE_DOUBLING x (1 + maintenance); 
+ * maintenance costs upkeep every tick (World::ageCostMilli).
  * 
  * @warning Must satisfy I10 (World.h): period 1..PATTERN_SLOTS, growInterval >= 1,
  *          targetLength >= 1, 1 <= matureLength <= targetLength, growThreshold, 
- *          layThreshold and healThreshold <= 100, layInterval >= 1, eggEnergy >= 1, agility
- *          and every moveWeight[] >= 0 and not NaN.
+ *          layThreshold and healThreshold <= 100, layInterval >= 1, eggEnergy >= 1, 
+ *          maintenance >= 0, agility and every moveWeight[] >= 0 and not NaN.
  * @note A default-constructed Genome is valid. Its defaults are fixed values for
  *       tests and hand-made worms (agility 0, so they pay no agility upkeep);
  *       random() draws from the ranges in Tuning.h.
@@ -60,13 +62,14 @@ struct Genome {
     uint8_t  growThreshold = 50;                // growth needs energy >= this percent of capacity (and the growth cost affordable)
     float    agility = 0.0f;                    // contest strength when two heads want the same cell
     uint16_t biteSize = 20;                     // most energy the head can eat from its tile in one tick (0 = cannot eat)
-    uint8_t  matureLength = 1;                 // may lay eggs once the body has this many segments (1..targetLength)
-    uint8_t  layThreshold = 80;               // may lay eggs with energy >= this percent of capacity
-    uint16_t layInterval = 50;                // minimum ticks between eggs (>= 1)
+    uint8_t  matureLength = 1;                  // may lay eggs once the body has this many segments (1..targetLength)
+    uint8_t  layThreshold = 80;                 // may lay eggs with energy >= this percent of capacity
+    uint16_t layInterval = 50;                  // minimum ticks between eggs (>= 1)
     uint16_t eggEnergy = 10;                    // energy the parent gives each egg (>= 1)
     float    moveWeight[MOVE_OPTIONS] = { 1, 1, 1, 1, 1, 1, 1 };   // [0..5] directions relative to facing, [STAY] stay put
     uint8_t  healThreshold = 50;                // heals only while total health is below this percent of full (0..100)
     uint8_t  healRate = 0;                      // most hp healed per tick, paying Tune::HEAL_ENERGY_PER_HP each (0 = never heals)
+    float    maintenance = 0.0f;                // ages on doubling time AGE_DOUBLING x (1 + maintenance), at a per-tick cost (HP3)
 
     /**
      * @brief Cell type of segment `i` in a body of `len` segments.
@@ -103,9 +106,9 @@ struct Genome {
      *         biteSize in Tune::BITE_MIN..MAX; growThreshold in
      *         Tune::GROW_THRESHOLD_MIN..MAX; then, in this order, matureLength in
      *         Tune::MATURE_LENGTH_MIN..targetLength, layThreshold in
-     *         Tune::LAY_THRESHOLD_MIN..MAX, layInterval in Tune::LAY_INTERVAL_MIN..MAX
-     *         and eggEnergy in Tune::EGG_ENERGY_MIN..MAX then healThreshold in 
-     *         Tune::HEAL_THRESHOLD_MIN..MAX and healRate in Tune::HEAL_RATE_MIN..MAX. 
+     *         Tune::LAY_THRESHOLD_MIN..MAX, layInterval in Tune::LAY_INTERVAL_MIN..MAX,
+     *         maintenance in Tune::MAINTENANCE_MIN..MAX, eggEnergy in Tune::EGG_ENERGY_MIN..MAX 
+     *         then healThreshold in Tune::HEAL_THRESHOLD_MIN..MAX and healRate in Tune::HEAL_RATE_MIN..MAX.
      *         Head and tail types keep their defaults.
      * @note The order of the random draws is part of the simulation's behavior
      *       (I11). Add new genes at the END of random(), or every seeded run and

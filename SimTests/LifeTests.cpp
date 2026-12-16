@@ -224,7 +224,7 @@ namespace th {
 
     /**
      * Census survival statistics: the death window counts only deaths at or after sinceTick, with
-     * lifespan and infant status from age at death; runway is energy / (upkeep + move cost + agility);
+     * lifespan and infant status from age at death; runway is energy / (upkeep + move cost + agility + ageing);
      * the meal gap is ticks since the last bite (since birth if it never ate) and eating resets it; the
      * cumulative counters and the ledger are copied so the runner can subtract two censuses.
      */
@@ -237,7 +237,7 @@ namespace th {
         w.kill(w.orgs[0]);                                           // External, at tick 10, age 10
         w.tick = 30;
         const Organism& o = w.orgs[1];
-        const double runway = double(o.energy) / double(w.upkeepCost(o) + w.moveCost(o));
+        const double runway = double(o.energy) / (double(w.upkeepCost(o) + w.moveCost(o)) + double(w.ageCostMilli(o)) / 1000.0);   // HP3: ageing burns too
         const Census in = takeCensus(w, 5, 50), out = takeCensus(w, 11, 50);
         check(s, in.windowDeaths == 1 && in.windowInfant == 1 && in.windowLifespanMedian == 10.0 && in.windowStarved == 0
                  && out.windowDeaths == 0 && std::fabs(in.runwayMedian - runway) < 1e-9 && in.mealGapMedian == 30.0,

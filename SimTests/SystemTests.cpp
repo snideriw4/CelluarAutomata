@@ -154,6 +154,8 @@ namespace th {
             { "genome.growInterval = 0",         "growInterval",             [&](World& w) { w.orgs[K].genome.growInterval = 0; } },
             { "genome.targetLength = 0",         "targetLength is 0",        [&](World& w) { w.orgs[K].genome.targetLength = 0; } },
             { "genome.growThreshold above 100",  "growThreshold",            [&](World& w) { w.orgs[K].genome.growThreshold = 101; } },
+            { "ageCarry of a whole unit",        "ageCarry",                 [&](World& w) { w.orgs[K].ageCarry = 1000; } },
+            { "genome.maintenance negative",     "maintenance",              [&](World& w) { w.orgs[K].genome.maintenance = -1.0f; } },
             { "genome.healThreshold above 100",  "healThreshold",            [&](World& w) { w.orgs[K].genome.healThreshold = 101; } },
             { "genome.matureLength = 0",         "matureLength",             [&](World& w) { w.orgs[K].genome.matureLength = 0; } },
             { "matureLength above targetLength", "matureLength",             [&](World& w) { w.orgs[K].genome.matureLength = uint8_t(w.orgs[K].genome.targetLength + 1); } },
