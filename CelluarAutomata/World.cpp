@@ -19,6 +19,7 @@ void World::clear() {
     segmentsGrown = 0; births = 0;
     hpStarved = segmentsShed = hpHealed = 0;
     stepsRefused = strandedTicks = movesOnCredit = 0;
+    wormTicks = 0;
 }
 
 /** Integer hash (lowbias32) for the lineage drift: well mixed, draws no rng (I11). */
@@ -691,6 +692,7 @@ void World::environmentPhase() {
 void World::step() {
     // 0. Drop the worms that died last tick from the living list (I19).
     pruneLiving();
+    wormTicks += living.size();                  // every worm alive now gets this tick's rounds
 
     // 1. ROLL: step budgets (1 + one per successful mover roll).
     rollSteps();

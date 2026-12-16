@@ -32,10 +32,10 @@ struct Config {
     int width = 225, height = 150;     // the app's world size
     int worms = 100;                    // spawnRandom count at the start
     int warmup = 500;                  // ticks of food growth with no worms before spawning (the app's idle time)
-    int inject = 0;                    // spawnRandom this many more worms ...
-    int injectEvery = 0;               // ... every this many ticks (0 = never), like pressing S in the app
+    int inject = 10;                    // spawnRandom this many more worms ...
+    int injectEvery = 100;               // ... every this many ticks (0 = never), like pressing S in the app
     int ticks = 20000;                 // ticks per run (a run also stops at extinction)
-    int every = 500;                   // ticks per census row
+    int every = 250;                   // ticks per census row
     int seeds = 3;                     // runs per map, seeds firstSeed, firstSeed+1, ...
     uint32_t firstSeed = 1000;
     int infantAge = 50;                // deaths younger than this many ticks are infant deaths
@@ -135,7 +135,8 @@ static std::vector<Column> makeColumns() {
         { "tailless",       [](const Window& x) { return num(x.now.taillessShare); } },
         { "r_hp_starve",    [=](const Window& x) { return num(rate(x, int64_t(x.now.hpStarved), int64_t(x.prev.hpStarved))); } },
         { "shed",           [](const Window& x) { return whole((long long)(x.now.segmentsShed - x.prev.segmentsShed)); } },
-        { "stranded",       [=](const Window& x) { return num(x.now.alive > 0 ? rate(x, int64_t(x.now.strandedTicks), int64_t(x.prev.strandedTicks)) / x.now.alive : 0.0); } },
+        { "stranded",       [](const Window& x) { const uint64_t n = x.now.wormTicks - x.prev.wormTicks;
+                                                  return num(n > 0 ? double(x.now.strandedTicks - x.prev.strandedTicks) / double(n) : 0.0); } },
         { "r_refused",      [=](const Window& x) { return num(rate(x, int64_t(x.now.stepsRefused), int64_t(x.prev.stepsRefused))); } },
         { "r_hp_heal",      [=](const Window& x) { return num(rate(x, int64_t(x.now.hpHealed), int64_t(x.prev.hpHealed))); } },
         // energy per tick over the window

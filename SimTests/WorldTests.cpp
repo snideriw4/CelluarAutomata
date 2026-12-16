@@ -269,7 +269,7 @@ namespace th {
         for (size_t i = 0; i < w.grid.type.size(); ++i)
             gridEmpty = gridEmpty && w.grid.type[i] == T_EMPTY && w.grid.orgId[i] == 0 && w.grid.hp[i] == 0 && w.grid.food[i] == 0;
         const bool zeroed = w.tick == 0 && w.contests == 0 && w.deaths == 0 && w.starvations == 0 && w.births == 0
-            && w.energyIn() == 0 && w.energyOut() == 0 && w.foodAccum == 0 && w.energyEaten == 0 && w.segmentsGrown == 0
+            && w.energyIn() == 0 && w.energyOut() == 0 && w.foodAccum == 0 && w.energyEaten == 0 && w.segmentsGrown == 0 && w.wormTicks == 0
             && w.hpStarved == 0 && w.segmentsShed == 0 && w.hpHealed == 0 && w.stepsRefused == 0 && w.strandedTicks == 0 && w.movesOnCredit == 0;
         check(s, w.orgs.empty() && w.living.empty() && gridEmpty && zeroed, "clear removes every worm, segment and unit of food and resets every counter and the ledger");
         check(s, w.grid.fertility == landscape && w.validate().empty(), "clear keeps the fertility map, and the cleared world is valid", w.validate());

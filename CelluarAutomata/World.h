@@ -209,6 +209,9 @@ struct World {
     uint64_t strandedTicks = 0;  // worm-ticks in which a worm could not afford even its first step (HP2)
     uint64_t movesOnCredit = 0;  // move cost left unpaid by energy; must stay 0 (I18)
 
+    uint64_t wormTicks = 0;      // living worms summed over ticks (counted at the start of each step): the
+                                 // exact denominator for per-worm rates such as the stranded share
+
     // Statistic and bookkeeping: eggs ever laid. Always equals the number of organisms with a parent.
     uint64_t births = 0;
 
