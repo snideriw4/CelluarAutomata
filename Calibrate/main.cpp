@@ -5,7 +5,9 @@
  *
  * Settings: the defaults in Config below, overridable with key=value arguments, e.g.
  *     Calibrate ticks=5000 every=250 seeds=2 map=Islands out=islands.csv validate=100
- * Keys: width height worms ticks every seeds firstSeed infantAge map out validate.
+ * Keys: width height worms warmup inject injectEvery rescueBelow ticks every seeds firstSeed infantAge map out validate.
+ * Injection: every injectEvery ticks, spawnRandom(inject) more worms; with rescueBelow > 0, only while fewer
+ * than rescueBelow worms are alive (a rescue for a dying population that leaves healthy ones alone).
  * map=all runs every preset.
  *
  * Every column is declared once in makeColumns() as a name plus a function, so the header and the
@@ -34,13 +36,14 @@ struct Config {
     int warmup = 500;                  // ticks of food growth with no worms before spawning (the app's idle time)
     int inject = 10;                    // spawnRandom this many more worms ...
     int injectEvery = 100;               // ... every this many ticks (0 = never), like pressing S in the app
+    int rescueBelow = 20;               // ... but only while fewer than this many worms are alive (0 = always inject)
     int ticks = 20000;                 // ticks per run (a run also stops at extinction)
     int every = 250;                   // ticks per census row
     int seeds = 3;                     // runs per map, seeds firstSeed, firstSeed+1, ...
     uint32_t firstSeed = 1000;
     int infantAge = 50;                // deaths younger than this many ticks are infant deaths
     std::string map = "all";           // a preset name, or "all"
-    std::string out = "calibration_HP3.csv";
+    std::string out = "calibration_rescuemode.csv";
     int validate = 0;                  // run World::validate() every this many ticks; 0 = never
 };
 
@@ -51,6 +54,7 @@ struct Window {
     double ticks;                      // window length (> 0)
     const std::string& map;
     uint32_t seed;
+    long long injected;                // worms injected during this window (runner-side, not in the census)
 };
 
 /** @brief One CSV column: its header name and how to compute its value. */
@@ -75,6 +79,7 @@ static std::vector<Column> makeColumns() {
         // identity
         { "map",            [](const Window& x) { return x.map; } },
         { "seed",           [](const Window& x) { return whole(x.seed); } },
+        { "injected",       [](const Window& x) { return whole(x.injected); } },
         { "tick",           [](const Window& x) { return whole((long long)x.now.tick); } },
         // population
         { "alive",          [](const Window& x) { return whole(x.now.alive); } },
@@ -169,6 +174,7 @@ static bool parseArgs(int argc, char** argv, Config& cfg) {
         else if (key == "warmup")      cfg.warmup = n;
         else if (key == "inject")      cfg.inject = n;
         else if (key == "injectEvery") cfg.injectEvery = n;
+        else if (key == "rescueBelow") cfg.rescueBelow = n;
         else if (key == "ticks")     cfg.ticks = n;
         else if (key == "every")     cfg.every = n;
         else if (key == "seeds")     cfg.seeds = n;
@@ -180,8 +186,8 @@ static bool parseArgs(int argc, char** argv, Config& cfg) {
         else { std::printf("unknown key '%s'\n", key.c_str()); return false; }
     }
     if (cfg.width < 1 || cfg.height < 1 || cfg.ticks < 1 || cfg.every < 1 || cfg.seeds < 1
-        || cfg.worms < 0 || cfg.warmup < 0 || cfg.inject < 0 || cfg.injectEvery < 0) {
-        std::printf("width, height, ticks, every and seeds must be >= 1; worms, warmup, inject and injectEvery >= 0\n");
+        || cfg.worms < 0 || cfg.warmup < 0 || cfg.inject < 0 || cfg.injectEvery < 0 || cfg.rescueBelow < 0) {
+        std::printf("width, height, ticks, every and seeds must be >= 1; worms, warmup, inject, injectEvery and rescueBelow >= 0\n");
         return false;
     }
     return true;
@@ -214,10 +220,15 @@ static bool runOne(const Config& cfg, const Fert::Map& map, uint32_t seed,
     const bool injecting = cfg.inject > 0 && cfg.injectEvery > 0;
     int peakAlive = w.aliveCount();
     uint64_t peakTick = w.tick;
-    long long totalInfant = 0;
+    long long totalInfant = 0, injectedInWindow = 0, injectedTotal = 0;
     bool ok = true;
     for (int t = 1; t <= cfg.ticks; ++t) {
-        if (injecting && t % cfg.injectEvery == 0) w.spawnRandom(cfg.inject);
+        if (injecting && t % cfg.injectEvery == 0
+            && (cfg.rescueBelow == 0 || w.aliveCount() < cfg.rescueBelow)) {   // rescue mode: only a dying population
+            const int before = w.aliveCount();
+            w.spawnRandom(cfg.inject);                           // may place fewer if the map is full
+            injectedInWindow += w.aliveCount() - before;
+        }
         w.step();
         const int alive = w.aliveCount();
         if (alive > peakAlive) { peakAlive = alive; peakTick = w.tick; }
@@ -233,7 +244,9 @@ static bool runOne(const Config& cfg, const Fert::Map& map, uint32_t seed,
         const bool extinct = alive == 0 && !injecting;           // with injection, more worms are coming
         if (t % cfg.every == 0 || extinct || t == cfg.ticks) {
             const Census now = takeCensus(w, prev.tick, uint64_t(cfg.infantAge));
-            const Window window{ now, prev, double(now.tick - prev.tick), map.name, seed };
+            const Window window{ now, prev, double(now.tick - prev.tick), map.name, seed, injectedInWindow };
+            injectedTotal += injectedInWindow;
+            injectedInWindow = 0;
             writeLine(csv, cols, &window);
             totalInfant += now.windowInfant;
             prev = now;
@@ -246,7 +259,7 @@ static bool runOne(const Config& cfg, const Fert::Map& map, uint32_t seed,
     const double n = c.alive > 0 ? double(c.alive) : 1.0;
     std::printf("  %-8s seed %-5u tick %6llu  alive %5d (peak %5d @%6llu)  births %6llu  deaths %6llu "
         "(starved %llu, combat %llu, infant %lld)  lineages %3d (top %3.0f%%)  gen %4u  "
-        "M/S/D/O/X/- %3.0f/%3.0f/%3.0f/%3.0f/%3.0f/%3.0f%%  %s  %.1fs\n",
+        "M/S/D/O/X/- %3.0f/%3.0f/%3.0f/%3.0f/%3.0f/%3.0f%%  injected %lld  %s  %.1fs\n",
         map.name.c_str(), seed, (unsigned long long)c.tick, c.alive, peakAlive, (unsigned long long)peakTick,
         (unsigned long long)c.births, (unsigned long long)c.deaths,
         (unsigned long long)c.starvations, (unsigned long long)(c.deaths - c.starvations), totalInfant,
@@ -254,15 +267,15 @@ static bool runOne(const Config& cfg, const Fert::Map& map, uint32_t seed,
         100.0 * c.strategy[STRAT_MOVER] / n, 100.0 * c.strategy[STRAT_STORAGE] / n,
         100.0 * c.strategy[STRAT_DEFENSE] / n, 100.0 * c.strategy[STRAT_OFFENSE] / n,
         100.0 * c.strategy[STRAT_MIXED] / n, 100.0 * c.strategy[STRAT_NONE] / n,
-        c.alive == 0 ? "EXTINCT" : "       ", secs);
+        injectedTotal, c.alive == 0 ? "EXTINCT" : "       ", secs);
     return ok;
 }
 
 int main(int argc, char** argv) {
     Config cfg;
     if (!parseArgs(argc, argv, cfg)) {
-        std::printf("usage: Calibrate [width=] [height=] [worms=] [ticks=] [every=] [seeds=] [firstSeed=] "
-            "[infantAge=] [map=Name|all] [out=file.csv] [validate=N]\n");
+        std::printf("usage: Calibrate [width=] [height=] [worms=] [warmup=] [inject=] [injectEvery=] [rescueBelow=] "
+            "[ticks=] [every=] [seeds=] [firstSeed=] [infantAge=] [map=Name|all] [out=file.csv] [validate=N]\n");
         return 1;
     }
 
