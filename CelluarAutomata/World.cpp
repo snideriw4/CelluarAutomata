@@ -12,7 +12,7 @@
 #include <cstdint>     // UINT32_MAX
 
 void World::clear() { 
-    grid.clear(); orgs.clear(); tick = 0; 
+    grid.clear(); orgs.clear(); living.clear(); tick = 0;
     contests = deaths = 0; starvations = 0;
     flows = EnergyFlows{};
     foodAccum = 0; energyEaten = 0;
@@ -50,9 +50,13 @@ std::vector<float> World::lineageHueById() const {
 
 uint32_t World::maxLivingGeneration() const {
     uint32_t best = 0;
-    for (const Organism& o : orgs)
-        if (o.alive) best = std::max(best, o.generation);
+    for (uint32_t id : living)
+        if (orgs[id - 1].alive) best = std::max(best, orgs[id - 1].generation);
     return best;
+}
+
+void World::pruneLiving() {
+    std::erase_if(living, [this](uint32_t id) { return !orgs[id - 1].alive; });   // keeps the ascending order
 }
 
 bool World::spawn(int cellIdx, const Genome& g) {
@@ -73,6 +77,7 @@ bool World::spawn(int cellIdx, const Genome& g) {
     o.energy = Tune::NEWBORN_ENERGY;
     flows.inSpawn += Tune::NEWBORN_ENERGY;
     orgs.push_back(o);
+    living.push_back(uint32_t(orgs.size()));   // the newest id is the largest: the list stays ascending (I19)
     retype(orgs.back(), uint32_t(orgs.size()));
     return true;
 }
@@ -184,19 +189,19 @@ int World::energyCapacity(const Organism& o) const {
 
 int64_t World::wormEnergy() const {
     int64_t sum = 0;
-    for (const Organism& o : orgs)
-        if (o.alive) sum += o.energy;
+    for (uint32_t id : living)
+        if (orgs[id - 1].alive) sum += orgs[id - 1].energy;
     return sum;
 }
 
 std::vector<uint8_t> World::energyFillById() const {
     std::vector<uint8_t> fill(orgs.size() + 1, 0);
-    for (size_t k = 0; k < orgs.size(); ++k) {
-        const Organism& o = orgs[k];
+    for (uint32_t id : living) {
+        const Organism& o = orgs[id - 1];
         if (!o.alive) continue;
         const int capacity = energyCapacity(o);
         if (capacity <= 0) continue;
-        fill[k + 1] = uint8_t(std::clamp((255 * o.energy + capacity / 2) / capacity, 0, 255));   // rounded
+        fill[id] = uint8_t(std::clamp((255 * o.energy + capacity / 2) / capacity, 0, 255));   // rounded
     }
     return fill;
 }
@@ -288,6 +293,7 @@ void World::layEgg(size_t parentIndex, int cell, int egg) {
     ++births;
 
     orgs.push_back(child);                       // may reallocate orgs (I2)
+    living.push_back(uint32_t(orgs.size()));     // the newest id is the largest: the list stays ascending (I19)
     retype(orgs.back(), uint32_t(orgs.size()));
 }
 
@@ -440,13 +446,13 @@ void World::rollSteps() {
     stepBudget.assign(orgs.size() + 1, 0);
     maxSteps = 0;
     std::uniform_real_distribution<float> u01(0.0f, 1.0f);
-    for (size_t i = 0; i < orgs.size(); ++i) {
-        if (!orgs[i].alive) continue;
+    for (uint32_t id : living) {
+        if (!orgs[id - 1].alive) continue;
         int steps = 1;
-        const int movers = moverCount(orgs[i]);
+        const int movers = moverCount(orgs[id - 1]);
         for (int m = 0; m < movers; ++m)                  // each mover rolls on its own
             if (u01(rng) < Tune::EXTRA_STEP_CHANCE) ++steps;
-        stepBudget[i + 1] = uint8_t(steps);
+        stepBudget[id] = uint8_t(steps);
         maxSteps = std::max(maxSteps, steps);
     }
 }
@@ -456,9 +462,9 @@ void World::moveRounds() {
     grazeCells.clear();
     for (int round = 1; round <= maxSteps; ++round) {
         intents.clear();
-        for (size_t i = 0; i < orgs.size(); ++i) {
-            if (!orgs[i].alive || i + 1 >= stepBudget.size() || stepBudget[i + 1] < round) continue;
-            const uint32_t id = uint32_t(i + 1);
+        for (uint32_t id : living) {
+            const size_t i = id - 1;
+            if (!orgs[i].alive || id >= stepBudget.size() || stepBudget[id] < round) continue;
             // HP2: a step is taken only if energy covers this whole tick's bill including it, so
             // movement is never paid from health (I18). Energy cannot rise between rounds, so a
             // refused worm stays refused for the rest of the tick.
@@ -480,11 +486,12 @@ void World::moveRounds() {
 }
 
 void World::applyDamage() {
-    for (size_t i = 0; i < orgs.size(); ++i) {
-        if (!orgs[i].alive || i + 1 >= damage.size() || damage[i + 1] <= 0) continue;
-        orgs[i].hp[0] -= damage[i + 1];
+    for (uint32_t id : living) {
+        const size_t i = id - 1;
+        if (!orgs[i].alive || id >= damage.size() || damage[id] <= 0) continue;
+        orgs[i].hp[0] -= damage[id];
         if (orgs[i].hp[0] <= 0) kill(orgs[i], DeathCause::Combat);      // head destroyed = organism dies (for now)
-        else                    retype(orgs[i], uint32_t(i + 1));
+        else                    retype(orgs[i], id);
     }
 }
 
@@ -527,17 +534,18 @@ void World::eatPhase() {
     }
     grazeCells.clear();
     // Then the full bite at the head.
-    for (Organism& o : orgs) {
+    for (uint32_t id : living) {
+        Organism& o = orgs[id - 1];
         if (!o.alive) continue;
         if (takeBite(o, size_t(o.body.front()), int(o.genome.biteSize)) > 0) o.lastAteTick = tick;
     }
 }
 
 void World::metabolismPhase() {
-    for (size_t k = 0; k < orgs.size(); ++k) {
-        Organism& o = orgs[k];
+    for (uint32_t id : living) {
+        Organism& o = orgs[id - 1];
         if (!o.alive) continue;
-        const int steps = (k + 1 < moved.size()) ? int(moved[k + 1]) : 0;   // steps taken this tick
+        const int steps = (id < moved.size()) ? int(moved[id]) : 0;           // steps taken this tick
         // Agility upkeep: whole units are owed now; only the fraction (< 1000 milli) is carried.
         const int agilityMilli = o.agilityCarry + agilityCostMilli(o);
         o.agilityCarry = agilityMilli % 1000;
@@ -556,7 +564,7 @@ void World::metabolismPhase() {
         movesOnCredit += uint64_t(owedMove - payMove);       // always 0 (I18): moveRounds and applyMove guarantee it
                                                              // Whatever energy could not cover is paid from health; the worm starves only if its head runs out.
         const int unpaid = (owedUpkeep - payUpkeep) + (owedAgility - payAgility) + (owedMove - payMove);
-        if (unpaid > 0 && !payFromHealth(o, uint32_t(k + 1), unpaid)) {
+        if (unpaid > 0 && !payFromHealth(o, id, unpaid)) {
             kill(o, DeathCause::Starved);                     // energy is 0: returns nothing to the tiles
             ++starvations;
         }
@@ -583,8 +591,8 @@ bool World::payFromHealth(Organism& o, uint32_t id, int amount) {
 }
 
 void World::healPhase() {
-    for (size_t k = 0; k < orgs.size(); ++k) {
-        Organism& o = orgs[k];
+    for (uint32_t id : living) {
+        Organism& o = orgs[id - 1];
         if (!o.alive || o.genome.healRate == 0) continue;
         const int full = Tune::SEGMENT_HP * int(o.hp.size());
         int health = 0;
@@ -602,13 +610,14 @@ void World::healPhase() {
             points -= give;
             if (points == 0) break;
         }
-        retype(o, uint32_t(k + 1));                  // refresh the grid's hp mirror (I5)
+        retype(o, id);                               // refresh the grid's hp mirror (I5)
     }
 }
 
 void World::layPhase() {
-    const size_t parents = orgs.size();          // eggs laid this tick are not parents this tick
-    for (size_t k = 0; k < parents; ++k) {
+    const size_t parents = living.size();        // eggs laid this tick are appended to living: not parents this tick
+    for (size_t n = 0; n < parents; ++n) {
+        const size_t k = living[n] - 1;          // by index: layEgg appends to living (and orgs) inside the loop
         if (!orgs[k].alive) continue;
         const Organism& p = orgs[k];             // only used BEFORE layEgg appends to orgs (I2)
         const Genome& g = p.genome;
@@ -652,6 +661,9 @@ void World::environmentPhase() {
 }
 
 void World::step() {
+    // 0. Drop the worms that died last tick from the living list (I19).
+    pruneLiving();
+
     // 1. ROLL: step budgets (1 + one per successful mover roll).
     rollSteps();
 
@@ -832,6 +844,20 @@ std::string World::validate() const {
             std::to_string(capacity) + " (I13)";
         if (o.agilityCarry < 0 || o.agilityCarry > 999)
             return who + ": agilityCarry " + std::to_string(o.agilityCarry) + " is outside 0..999 (I13)";
+    }
+
+    // ---- B2. living list (I19), before anything that sums energy over it ----
+    for (size_t n = 0; n < living.size(); ++n) {
+        const uint32_t id = living[n];
+        if (id < 1 || id > orgs.size() || (n > 0 && id <= living[n - 1]))
+            return "living list entry " + std::to_string(n) + " (id " + std::to_string(id) +
+            ") is out of range or out of ascending order (I19)";
+    }
+    for (size_t k = 0, n = 0; k < orgs.size(); ++k) {
+        if (!orgs[k].alive) continue;
+        while (n < living.size() && living[n] < k + 1) ++n;
+        if (n == living.size() || living[n] != k + 1)
+            return "organism " + std::to_string(k + 1) + " is alive but missing from the living list (I19)";
     }
 
     // ---- C. grid sweep ----

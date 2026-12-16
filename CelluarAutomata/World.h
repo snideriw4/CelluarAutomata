@@ -117,6 +117,13 @@
   *                  agility units + k x moveCost), and it grows only if, after paying, its
   *                  energy still covers tickBill for that step with the grown body. Health
   *                  may pay upkeep and agility only.
+  *  I19 Living.     World::living holds organism ids in strictly ascending order and
+  *                  contains every living organism. It may also hold worms that died
+  *                  since the last pruneLiving() (start of each step), so every loop
+  *                  over it still checks `alive`. Only spawn() and layEgg() add to it
+  *                  (the new id is always the largest), only pruneLiving() removes.
+  *                  Walking it visits living worms in the same order as walking orgs,
+  *                  so it changes no result (and no random draw).
   * =============================================================================
   */
 /**
@@ -161,6 +168,10 @@ struct EnergyFlows {
 struct World {
     HexGrid grid;
     std::vector<Organism> orgs;
+    // Ids of every living organism, ascending, plus any that died since the last pruneLiving() (I19).
+    // Per-tick loops walk this instead of all of orgs, whose dead entries are never removed (I1).
+    // TEMPORARY: replaced by real compaction of orgs in the data overhaul.
+    std::vector<uint32_t> living;
     std::mt19937 rng{ 12345 };
     uint64_t tick = 0;
 
@@ -221,12 +232,18 @@ struct World {
      */
     void clear();
 
-    /** @brief Number of organisms with alive == true. O(orgs). HUD only. */
+    /** @brief Number of organisms with alive == true. O(living list). HUD, tests. */
     int aliveCount() const {
         int n = 0;
-        for (const auto& o : orgs) n += o.alive ? 1 : 0;
+        for (uint32_t id : living) n += orgs[id - 1].alive ? 1 : 0;
         return n;
     }
+
+    /**
+     * @brief Remove dead worms from `living`, keeping it ascending (I19). O(living).
+     * Called by: step (first thing, so worms killed last tick drop out), tests.
+     */
+    void pruneLiving();
 
     // ---- spawning, bookkeeping and energy helpers ----
 

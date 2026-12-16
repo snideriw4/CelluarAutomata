@@ -143,6 +143,8 @@ namespace th {
                 const size_t c = size_t(w.orgs[K].body[1]);
                 w.kill(w.orgs[K]);
                 w.grid.type[c] = T_HEAD; w.grid.orgId[c] = uint32_t(K + 1); w.grid.hp[c] = 5; } },
+            { "living list out of order",        "I19",                      [&](World& w) { std::swap(w.living[0], w.living[1]); } },
+            { "living worm missing from list",   "missing from the living",  [&](World& w) { std::erase(w.living, uint32_t(K + 1)); } },
             { "marked dead without kill()",      "dead but still has",       [&](World& w) { w.orgs[K].alive = false; } },
             { "alive with empty body",           "empty body",               [&](World& w) { w.orgs[K].body.clear(); w.orgs[K].hp.clear(); } },
             { "deaths counter wrong",            "deaths counter",           [&](World& w) { ++w.deaths; } },
