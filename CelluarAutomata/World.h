@@ -153,7 +153,7 @@ struct EnergyFlows {
     int64_t outExternal = 0;    // hand edits that keep the ledger exact (tests, future tools)
 
     int64_t totalIn() const  { return inSpawn + inSeed + inProduction + inExternal; }
-    int64_t totalOut() const { return outUpkeep + outAgility + outMove + outGrow + outLay + outHeal + outSpill + outExternal; }
+    int64_t totalOut() const { return outUpkeep + outAgility + outAge + outMove + outGrow + outLay + outHeal + outSpill + outExternal; }
 };
 
 /**
