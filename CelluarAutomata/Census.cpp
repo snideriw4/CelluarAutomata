@@ -87,7 +87,7 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
         if (o.tailless && len >= 2) ++tailless;               // lost its tail; lone heads never had one
         if (size_t(len) >= lengthCount.size()) lengthCount.resize(size_t(len) + 1, 0);
         ++lengthCount[size_t(len)];
-        if (g.targetLength == Tune::LENGTH_LIMIT_MIN) ++atFloor;
+        if (g.targetLength == Tune::LENGTH.limit[0]) ++atFloor;
         if (len >= int(g.matureLength)) ++adults;
 
         c.targetLength += g.targetLength;   c.matureLength += g.matureLength;

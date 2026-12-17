@@ -48,7 +48,7 @@ struct Census {
     // ---- body composition (living) ----
     int segments[T_COUNT] = {};          // middle segments by CellType, over all living worms (head/tail excluded)
     int lengthMode = 0;                  // most common body length; ties go to the shorter
-    double atFloorShare = 0;             // 0..1: targetLength gene == Tune::LENGTH_LIMIT_MIN
+    double atFloorShare = 0;             // 0..1: targetLength gene == Tune::LENGTH.limit[0]
     double adultShare = 0;               // 0..1: body length >= its matureLength (can lay)
 
     // ---- lineages (living, grouped by generation-0 founder) ----

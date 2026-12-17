@@ -211,7 +211,7 @@ namespace th {
               "an empty world is all zeros; three fresh single cells are 3 None lineages of length 1 with averaged gene means");
 
         World w(10, 10);
-        placeWorm(w, 11, 0, makeGenome({ T_STORAGE }, Tune::LENGTH_LIMIT_MIN, Moves::Never), lineFrom(w, 11, 0, 2));   // H S T, at the floor
+        placeWorm(w, 11, 0, makeGenome({ T_STORAGE }, Tune::LENGTH.limit[0], Moves::Never), lineFrom(w, 11, 0, 2));   // H S T, at the floor
         placeWorm(w, 44, 0, makeGenome({ T_MOVER, T_DEFENSE }, 6, Moves::Never), lineFrom(w, 44, 0, 3));              // H M D T
         placeWorm(w, 77, 0, makeGenome({ T_OFFENSE }, 6, Moves::Never), lineFrom(w, 77, 0, 2));                       // H O T, not yet mature
         w.orgs[2].genome.matureLength = 4;

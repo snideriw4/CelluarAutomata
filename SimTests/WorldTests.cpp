@@ -70,21 +70,21 @@ namespace th {
     /**
      * Genome::random: every gene lies in its starting range (Tuning.h *_MIN..*_MAX) and, over enough
      * draws, reaches both ends; exactly one forward, sideways or stay weight gets the dominance bonus;
-     * matureLength spans MATURE_LENGTH_MIN..targetLength; and random worms form a valid world.
+     * matureLength spans Tune::MATURE_LENGTH.start[0]..targetLength; and random worms form a valid world.
      */
     static void testRandomGenomes(Stats& s) {
         struct Range { const char* name; int (*get)(const Genome&); int lo, hi; int seenLo, seenHi; };
         Range ranges[] = {
-            { "targetLength",  +[](const Genome& g) { return int(g.targetLength); },  Tune::LENGTH_MIN,         Tune::LENGTH_MAX,         1 << 30, -1 },
-            { "growInterval",  +[](const Genome& g) { return int(g.growInterval); },  Tune::GROW_INTERVAL_MIN,  Tune::GROW_INTERVAL_MAX,  1 << 30, -1 },
-            { "growThreshold", +[](const Genome& g) { return int(g.growThreshold); }, Tune::GROW_THRESHOLD_MIN, Tune::GROW_THRESHOLD_MAX, 1 << 30, -1 },
-            { "biteSize",      +[](const Genome& g) { return int(g.biteSize); },      Tune::BITE_MIN,           Tune::BITE_MAX,           1 << 30, -1 },
-            { "layThreshold",  +[](const Genome& g) { return int(g.layThreshold); },  Tune::LAY_THRESHOLD_MIN,  Tune::LAY_THRESHOLD_MAX,  1 << 30, -1 },
-            { "layInterval",   +[](const Genome& g) { return int(g.layInterval); },   Tune::LAY_INTERVAL_MIN,   Tune::LAY_INTERVAL_MAX,   1 << 30, -1 },
-            { "eggEnergy",     +[](const Genome& g) { return int(g.eggEnergy); },     Tune::EGG_ENERGY_MIN,     Tune::EGG_ENERGY_MAX,     1 << 30, -1 },
+            { "targetLength",  +[](const Genome& g) { return int(g.targetLength); },  Tune::LENGTH.start[0],         Tune::LENGTH.start[1],         1 << 30, -1 },
+            { "growInterval",  +[](const Genome& g) { return int(g.growInterval); },  Tune::GROW_INTERVAL.start[0],  Tune::GROW_INTERVAL.start[1],  1 << 30, -1 },
+            { "growThreshold", +[](const Genome& g) { return int(g.growThreshold); }, Tune::GROW_THRESHOLD.start[0], Tune::GROW_THRESHOLD.start[1], 1 << 30, -1 },
+            { "biteSize",      +[](const Genome& g) { return int(g.biteSize); },      Tune::BITE.start[0],           Tune::BITE.start[1],           1 << 30, -1 },
+            { "layThreshold",  +[](const Genome& g) { return int(g.layThreshold); },  Tune::LAY_THRESHOLD.start[0],  Tune::LAY_THRESHOLD.start[1],  1 << 30, -1 },
+            { "layInterval",   +[](const Genome& g) { return int(g.layInterval); },   Tune::LAY_INTERVAL.start[0],   Tune::LAY_INTERVAL.start[1],   1 << 30, -1 },
+            { "eggEnergy",     +[](const Genome& g) { return int(g.eggEnergy); },     Tune::EGG_ENERGY.start[0],     Tune::EGG_ENERGY.start[1],     1 << 30, -1 },
         };
         // The dominance bonus is only recognizable if a bonused weight cannot fall inside the normal range.
-        const bool bonusVisible = Tune::MOVE_WEIGHT_MIN + Tune::MOVE_WEIGHT_BONUS > Tune::MOVE_WEIGHT_MAX;
+        const bool bonusVisible = Tune::MOVE_WEIGHT.start[0] + Tune::MOVE_WEIGHT_BONUS > Tune::MOVE_WEIGHT.start[1];
         const int N = 1500;
         std::mt19937 rng(2024);
         std::string inRange;                               // first problem found, if any
@@ -96,17 +96,17 @@ namespace th {
             if (g.period < 1 || g.period > Genome::PATTERN_SLOTS) inRange = "period";
             for (int i = 0; i < Genome::PATTERN_SLOTS; ++i)
                 if (g.pattern[i] < T_MOVER || g.pattern[i] > T_OFFENSE) inRange = "pattern";
-            if (g.agility < Tune::AGILITY_MIN || g.agility > Tune::AGILITY_MAX) inRange = "agility";
+            if (g.agility < Tune::AGILITY.start[0] || g.agility > Tune::AGILITY.start[1]) inRange = "agility";
             int bonused = 0, bonusIndex = -1;
             for (int i = 0; i < Genome::MOVE_OPTIONS; ++i) {
                 const float wgt = g.moveWeight[i];
-                if (wgt < Tune::MOVE_WEIGHT_MIN || wgt > Tune::MOVE_WEIGHT_MAX + Tune::MOVE_WEIGHT_BONUS) inRange = "moveWeight";
-                if (wgt > Tune::MOVE_WEIGHT_MAX) { ++bonused; bonusIndex = i; }
+                if (wgt < Tune::MOVE_WEIGHT.start[0] || wgt > Tune::MOVE_WEIGHT.start[1] + Tune::MOVE_WEIGHT_BONUS) inRange = "moveWeight";
+                if (wgt > Tune::MOVE_WEIGHT.start[1]) { ++bonused; bonusIndex = i; }
             }
             if (bonusVisible && (bonused != 1 || bonusIndex == 3)) inRange = "dominance bonus (exactly one, never backward)";
             if (bonusIndex == Genome::STAY) ++stayDominant;
             stayLo = std::min(stayLo, g.moveWeight[Genome::STAY]);
-            const int matureMin = std::min(Tune::MATURE_LENGTH_MIN, int(g.targetLength));
+            const int matureMin = std::min(Tune::MATURE_LENGTH.start[0], int(g.targetLength));
             if (g.matureLength < matureMin || g.matureLength > g.targetLength) inRange = "matureLength";
             if (g.matureLength == matureMin) ++matureAtMin;
             if (g.matureLength == g.targetLength) ++matureAtTarget;
@@ -118,8 +118,8 @@ namespace th {
         for (const Range& r : ranges)
             if (r.seenLo != r.lo || r.seenHi != r.hi)
                 coverage += std::string(r.name) + " saw " + std::to_string(r.seenLo) + ".." + std::to_string(r.seenHi) + "; ";
-        const float span = Tune::MOVE_WEIGHT_MAX + Tune::MOVE_WEIGHT_BONUS - Tune::MOVE_WEIGHT_MIN;
-        if (span > 0.0f && stayLo >= Tune::MOVE_WEIGHT_MIN + 0.02f * span) coverage += "the stay weight never came near MOVE_WEIGHT_MIN; ";
+        const float span = Tune::MOVE_WEIGHT.start[1] + Tune::MOVE_WEIGHT_BONUS - Tune::MOVE_WEIGHT.start[0];
+        if (span > 0.0f && stayLo >= Tune::MOVE_WEIGHT.start[0] + 0.02f * span) coverage += "the stay weight never came near Tune::MOVE_WEIGHT.start[0]; ";
         if (matureAtMin == 0 || matureAtTarget == 0) coverage += "matureLength never reached one of its ends; ";
         check(s, coverage.empty(), "the integer genes, the stay weight and matureLength each cover their whole starting range", coverage);
 
@@ -138,20 +138,20 @@ namespace th {
         if (g.period < 1 || g.period > Genome::PATTERN_SLOTS) return "period " + std::to_string(int(g.period));
         for (int i = 0; i < Genome::PATTERN_SLOTS; ++i)
             if (g.pattern[i] < T_MOVER || g.pattern[i] > T_OFFENSE) return "pattern slot " + std::to_string(i);
-        if (outside(g.targetLength, Tune::LENGTH_LIMIT_MIN, Tune::LENGTH_LIMIT_MAX)) return "targetLength " + std::to_string(int(g.targetLength));
-        if (outside(g.matureLength, Tune::MATURE_LENGTH_LIMIT_MIN, g.targetLength)) return "matureLength " + std::to_string(int(g.matureLength));
-        if (outside(g.growInterval, Tune::GROW_INTERVAL_LIMIT_MIN, Tune::GROW_INTERVAL_LIMIT_MAX)) return "growInterval " + std::to_string(int(g.growInterval));
-        if (outside(g.growThreshold, Tune::GROW_THRESHOLD_LIMIT_MIN, Tune::GROW_THRESHOLD_LIMIT_MAX)) return "growThreshold " + std::to_string(int(g.growThreshold));
-        if (outside(g.agility, Tune::AGILITY_LIMIT_MIN, Tune::AGILITY_LIMIT_MAX)) return "agility " + std::to_string(g.agility);
-        if (outside(g.biteSize, Tune::BITE_LIMIT_MIN, Tune::BITE_LIMIT_MAX)) return "biteSize " + std::to_string(int(g.biteSize));
-        if (outside(g.layThreshold, Tune::LAY_THRESHOLD_LIMIT_MIN, Tune::LAY_THRESHOLD_LIMIT_MAX)) return "layThreshold " + std::to_string(int(g.layThreshold));
-        if (outside(g.layInterval, Tune::LAY_INTERVAL_LIMIT_MIN, Tune::LAY_INTERVAL_LIMIT_MAX)) return "layInterval " + std::to_string(int(g.layInterval));
-        if (outside(g.eggEnergy, Tune::EGG_ENERGY_LIMIT_MIN, Tune::EGG_ENERGY_LIMIT_MAX)) return "eggEnergy " + std::to_string(int(g.eggEnergy));
-        if (outside(g.healThreshold, Tune::HEAL_THRESHOLD_LIMIT_MIN, Tune::HEAL_THRESHOLD_LIMIT_MAX)) return "healThreshold " + std::to_string(int(g.healThreshold));
-        if (outside(g.healRate, Tune::HEAL_RATE_LIMIT_MIN, Tune::HEAL_RATE_LIMIT_MAX)) return "healRate " + std::to_string(int(g.healRate));
-        if (outside(g.maintenance, Tune::MAINTENANCE_LIMIT_MIN, Tune::MAINTENANCE_LIMIT_MAX)) return "maintenance " + std::to_string(g.maintenance);
+        if (outside(g.targetLength, Tune::LENGTH.limit[0], Tune::LENGTH.limit[1])) return "targetLength " + std::to_string(int(g.targetLength));
+        if (outside(g.matureLength, Tune::MATURE_LENGTH.limit[0], g.targetLength)) return "matureLength " + std::to_string(int(g.matureLength));
+        if (outside(g.growInterval, Tune::GROW_INTERVAL.limit[0], Tune::GROW_INTERVAL.limit[1])) return "growInterval " + std::to_string(int(g.growInterval));
+        if (outside(g.growThreshold, Tune::GROW_THRESHOLD.limit[0], Tune::GROW_THRESHOLD.limit[1])) return "growThreshold " + std::to_string(int(g.growThreshold));
+        if (outside(g.agility, Tune::AGILITY.limit[0], Tune::AGILITY.limit[1])) return "agility " + std::to_string(g.agility);
+        if (outside(g.biteSize, Tune::BITE.limit[0], Tune::BITE.limit[1])) return "biteSize " + std::to_string(int(g.biteSize));
+        if (outside(g.layThreshold, Tune::LAY_THRESHOLD.limit[0], Tune::LAY_THRESHOLD.limit[1])) return "layThreshold " + std::to_string(int(g.layThreshold));
+        if (outside(g.layInterval, Tune::LAY_INTERVAL.limit[0], Tune::LAY_INTERVAL.limit[1])) return "layInterval " + std::to_string(int(g.layInterval));
+        if (outside(g.eggEnergy, Tune::EGG_ENERGY.limit[0], Tune::EGG_ENERGY.limit[1])) return "eggEnergy " + std::to_string(int(g.eggEnergy));
+        if (outside(g.healThreshold, Tune::HEAL_THRESHOLD.limit[0], Tune::HEAL_THRESHOLD.limit[1])) return "healThreshold " + std::to_string(int(g.healThreshold));
+        if (outside(g.healRate, Tune::HEAL_RATE.limit[0], Tune::HEAL_RATE.limit[1])) return "healRate " + std::to_string(int(g.healRate));
+        if (outside(g.maintenance, Tune::MAINTENANCE.limit[0], Tune::MAINTENANCE.limit[1])) return "maintenance " + std::to_string(g.maintenance);
         for (int i = 0; i < Genome::MOVE_OPTIONS; ++i)
-            if (outside(g.moveWeight[i], Tune::MOVE_WEIGHT_LIMIT_MIN, Tune::MOVE_WEIGHT_LIMIT_MAX)) return "moveWeight " + std::to_string(i);
+            if (outside(g.moveWeight[i], Tune::MOVE_WEIGHT.limit[0], Tune::MOVE_WEIGHT.limit[1])) return "moveWeight " + std::to_string(i);
         return "";
     }
 
@@ -169,14 +169,14 @@ namespace th {
             for (int gen = 0; gen < 20 && problem.empty(); ++gen) { g.mutate(rng); problem = genomeProblem(g); }
         }
         Genome edge;                                       // every gene at a limit, so every clamp is exercised
-        edge.period = 1; edge.targetLength = Tune::LENGTH_LIMIT_MIN; edge.matureLength = Tune::MATURE_LENGTH_LIMIT_MIN;
-        edge.growInterval = Tune::GROW_INTERVAL_LIMIT_MIN; edge.growThreshold = Tune::GROW_THRESHOLD_LIMIT_MAX;
-        edge.layThreshold = Tune::LAY_THRESHOLD_LIMIT_MIN; edge.biteSize = Tune::BITE_LIMIT_MIN;
-        edge.agility = Tune::AGILITY_LIMIT_MAX; edge.layInterval = uint16_t(Tune::LAY_INTERVAL_LIMIT_MAX);
-        edge.eggEnergy = uint16_t(Tune::EGG_ENERGY_LIMIT_MAX);
-        edge.healThreshold = uint8_t(Tune::HEAL_THRESHOLD_LIMIT_MAX); edge.healRate = uint8_t(Tune::HEAL_RATE_LIMIT_MIN);
-        edge.maintenance = Tune::MAINTENANCE_LIMIT_MAX;
-        for (float& x : edge.moveWeight) x = Tune::MOVE_WEIGHT_LIMIT_MAX;
+        edge.period = 1; edge.targetLength = Tune::LENGTH.limit[0]; edge.matureLength = Tune::MATURE_LENGTH.limit[0];
+        edge.growInterval = Tune::GROW_INTERVAL.limit[0]; edge.growThreshold = Tune::GROW_THRESHOLD.limit[1];
+        edge.layThreshold = Tune::LAY_THRESHOLD.limit[0]; edge.biteSize = Tune::BITE.limit[0];
+        edge.agility = Tune::AGILITY.limit[1]; edge.layInterval = uint16_t(Tune::LAY_INTERVAL.limit[1]);
+        edge.eggEnergy = uint16_t(Tune::EGG_ENERGY.limit[1]);
+        edge.healThreshold = uint8_t(Tune::HEAL_THRESHOLD.limit[1]); edge.healRate = uint8_t(Tune::HEAL_RATE.limit[0]);
+        edge.maintenance = Tune::MAINTENANCE.limit[1];
+        for (float& x : edge.moveWeight) x = Tune::MOVE_WEIGHT.limit[1];
         if (problem.empty()) problem = genomeProblem(edge);
         for (int n = 0; n < 1000 && problem.empty(); ++n) { edge.mutate(rng); problem = genomeProblem(edge); }
         check(s, problem.empty(), "150 lineages x 20 generations, and a genome pinned at every bound for 1000 mutations, stay within the gene limits", problem);
@@ -189,7 +189,7 @@ namespace th {
             g.biteSize = 0;
             g.mutate(rng);
             structural = structural && g.targetLength >= 1 && g.matureLength >= 1 && g.matureLength <= g.targetLength;
-            lifted = lifted || g.targetLength >= Tune::LENGTH_LIMIT_MIN || g.biteSize >= Tune::BITE_LIMIT_MIN;
+            lifted = lifted || g.targetLength >= Tune::LENGTH.limit[0] || g.biteSize >= Tune::BITE.limit[0];
         }
         check(s, structural && lifted, "a hand-made genome below the floors mutates safely (1 <= matureLength <= targetLength) and mutated genes are lifted to their floors");
 

@@ -98,17 +98,17 @@ struct Genome {
      * @param rng The world's RNG (advanced by this call; see I11).
      * @return A valid genome (I10) with: period 1..PATTERN_SLOTS; every pattern slot
      *         uniform in T_MOVER..T_OFFENSE (only the first `period` are used);
-     *         targetLength in Tune::LENGTH_MIN..MAX; growInterval in
-     *         Tune::GROW_INTERVAL_MIN..MAX; agility in 0..Tune::AGILITY_MAX; every
-     *         moveWeight (STAY included) in Tune::MOVE_WEIGHT_MIN..MAX, plus
+     *         targetLength in Tune::LENGTH.start; growInterval in
+     *         Tune::GROW_INTERVAL.start; agility in 0..Tune::AGILITY.start[1]; every
+     *         moveWeight (STAY included) in Tune::MOVE_WEIGHT.start, plus
      *         Tune::MOVE_WEIGHT_BONUS on one of straight, 60L, 120L, 120R, 60R, or stay so
      *         each worm has a clear dominant tendency (never backward);
-     *         biteSize in Tune::BITE_MIN..MAX; growThreshold in
-     *         Tune::GROW_THRESHOLD_MIN..MAX; then, in this order, matureLength in
-     *         Tune::MATURE_LENGTH_MIN..targetLength, layThreshold in
-     *         Tune::LAY_THRESHOLD_MIN..MAX, layInterval in Tune::LAY_INTERVAL_MIN..MAX,
-     *         maintenance in Tune::MAINTENANCE_MIN..MAX, eggEnergy in Tune::EGG_ENERGY_MIN..MAX 
-     *         then healThreshold in Tune::HEAL_THRESHOLD_MIN..MAX and healRate in Tune::HEAL_RATE_MIN..MAX.
+     *         biteSize in Tune::BITE.start; growThreshold in
+     *         Tune::GROW_THRESHOLD.start; then, in this order, matureLength in
+     *         Tune::MATURE_LENGTH.start[0]..targetLength, layThreshold in
+     *         Tune::LAY_THRESHOLD.start, layInterval in Tune::LAY_INTERVAL.start,
+     *         maintenance in Tune::MAINTENANCE.start, eggEnergy in Tune::EGG_ENERGY.start 
+     *         then healThreshold in Tune::HEAL_THRESHOLD.start and healRate in Tune::HEAL_RATE.start.
      *         Head and tail types keep their defaults.
      * @note The order of the random draws is part of the simulation's behavior
      *       (I11). Add new genes at the END of random(), or every seeded run and
