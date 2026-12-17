@@ -31,7 +31,7 @@
   *                  body[0] is the head, and body[i] is a hex neighbor of
   *                  body[i-1]. `body` holds grid POSITIONS and is shifted on
   *                  every move (push_front / pop_back). `hp` is indexed by
-  *                  SEGMENT (0 = head), holds 1..Tune::SEGMENT_HP per living segment, 
+  *                  SEGMENT (0 = head), holds 1..Tune::SEGMENT_HP[its type] per living segment, 
   *                  and is NOT shifted on a move; it changes length
   *                  only at the back: +1 when the worm grows, -1 when a starving worm sheds its last segment
   *                  (payFromHealth). A single-cell worm is always tailless.
@@ -257,7 +257,7 @@ struct World {
      * @param g       Genome to give the newborn.
      * @return true if spawned; false if the cell was occupied.
      * @post The new organism is orgs.back() with id = orgs.size(), one segment
-     *       (hp = Tune::SEGMENT_HP), energy = Tune::NEWBORN_ENERGY (counted in
+     *       (hp = Tune::SEGMENT_HP[T_HEAD]), energy = Tune::NEWBORN_ENERGY (counted in
      *       energyIn), a random facing, generation 0 with no parent, and
      *       birthTick = lastLaidTick = the current tick.
      * Called by: main (click), spawnRandom.
@@ -486,6 +486,12 @@ struct World {
      */
     double ageFactor(const Organism& o) const;
 
+    /** @brief Full hp of segment `i`: Tune::SEGMENT_HP of the type at that position (typeAt, so it follows growth and tailless). Pure. Called by: healPhase, fullHealth, tests. */
+    int segmentMaxHp(const Organism& o, int i) const;
+
+    /** @brief The worm's health when every segment is full: the sum of segmentMaxHp over its body (HP4). Pure; O(length). Called by: healPhase, takeCensus, tests. */
+    int fullHealth(const Organism& o) const;
+
     /**
      * @brief Ageing + maintenance cost per tick in milli-energy, for a body whose upkeepCost is `upkeep`:
      *        upkeep x 1000 x (ageFactor - 1) + upkeep x 10 x Tune::MAINTENANCE_UPKEEP_PERCENT x maintenance,
@@ -647,7 +653,8 @@ struct World {
      * least growThreshold percent of its capacity; and after paying it can still cover this step's whole
      * bill with the grown body, tickBill(o, 1, growingSegmentType(o)) (HP2, I18).
      * least growThreshold percent of its capacity. Growing keeps the tail cell, adds a
-     * segment to hp at the BACK starting at Tune::GROW_HP (healing fills the rest), takes growCost(o)
+     * segment to hp at the BACK starting at Tune::growHp(its type), inserted just before the tail's hp so the 
+     * tail keeps its own (a tailless worm's new tail goes at the back) (healing fills the rest), takes growCost(o)
      * from the worm's pool and counts it in energyOut (the energy is destroyed). A tailless worm's
      * growth adds its tail and clears tailless. Otherwise the tail cell is cleared and popped. 
      * Then retype() refreshes the grid. A worm that cannot move cannot grow.
@@ -695,11 +702,11 @@ struct World {
 
     /**
      * @brief HEAL phase: each living worm whose total health is below its healThreshold percent of
-     *        full (Tune::SEGMENT_HP per segment) heals up to healRate hp.
+     *        full (fullHealth: each segment's SEGMENT_HP of its type) heals up to healRate hp.
      *
      * Points healed = min(healRate, hp missing, (energy - 1) / Tune::HEAL_ENERGY_PER_HP): healing never
      * spends a worm's last unit of energy. Points go to the segments head first, toward the tail, each
-     * only up to SEGMENT_HP. The energy is destroyed (flows.outHeal) and the points counted in hpHealed.
+     * only up to its own type's SEGMENT_HP. The energy is destroyed (flows.outHeal) and the points counted in hpHealed.
      * The threshold only decides whether a worm heals this tick, not how far: one tick's healing may
      * carry it past the threshold, never past full. Shed segments are not restored; only growth
      * replaces them.
@@ -784,7 +791,7 @@ struct World {
      *      grid, no other segment owns it (I3/I8), it is adjacent to the
      *      previous segment (I3), and the grid agrees with the organism: type ==
      *      typeAt(i, len, tailless) and not empty (I4), orgId == id (I5), hp > 0, 
-     *      1 <= hp <= SEGMENT_HP, a single cell is always tailless (I3) and the
+     *      1 <= hp <= SEGMENT_HP of its type, a single cell is always tailless (I3) and the
      *      hp mirror matches (I5/I6); finally its energy is within
      *      0..energyCapacity (I13). A dead worm must hold no energy (I13)
      *   C. grid sweep: empty cells carry orgId 0 and hp 0, and every occupied

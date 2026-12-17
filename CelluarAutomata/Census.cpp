@@ -83,7 +83,7 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
         }
         int health = 0;
         for (int h : o.hp) health += h;
-        c.meanHealth += double(health) / double(Tune::SEGMENT_HP * len);
+        c.meanHealth += double(health) / double(w.fullHealth(o));          // HP4: full health depends on the types
         if (o.tailless && len >= 2) ++tailless;               // lost its tail; lone heads never had one
         if (size_t(len) >= lengthCount.size()) lengthCount.resize(size_t(len) + 1, 0);
         ++lengthCount[size_t(len)];

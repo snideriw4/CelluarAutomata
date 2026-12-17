@@ -66,7 +66,7 @@ bool World::spawn(int cellIdx, const Genome& g) {
     o.genome = g;
     o.facing = int(rng() % 6);
     o.body.push_back(cellIdx);
-    o.hp.assign(1, Tune::SEGMENT_HP);
+    o.hp.assign(1, Tune::SEGMENT_HP[T_HEAD]);
     o.tailless = true;                      // born a lone head: no tail yet (I3)
     o.parentId = 0;                         // spawned, not laid: no parent, generation 0 (I16)
     o.generation = 0;
@@ -276,6 +276,16 @@ double World::ageFactor(const Organism& o) const {
     return std::exp2(halvings);
 }
 
+int World::segmentMaxHp(const Organism& o, int i) const {
+    return Tune::SEGMENT_HP[o.genome.typeAt(i, int(o.body.size()), o.tailless)];
+}
+
+int World::fullHealth(const Organism& o) const {
+    int full = 0;
+    for (int i = 0; i < int(o.body.size()); ++i) full += segmentMaxHp(o, i);
+    return full;
+}
+
 int World::ageCostMilliFor(const Organism& o, int upkeep) const {
     const double surcharge = double(upkeep) * 1000.0 * (ageFactor(o) - 1.0);
     const double maintenance = double(upkeep) * 10.0 * Tune::MAINTENANCE_UPKEEP_PERCENT * double(o.genome.maintenance);
@@ -299,7 +309,7 @@ void World::layEgg(size_t parentIndex, int cell, int egg) {
     child.facing = int(rng() % 6);               // draw 2: facing
     child.genome.mutate(rng);                    // draws 3..: mutation
     child.body.push_back(cell);
-    child.hp.assign(1, Tune::SEGMENT_HP);
+    child.hp.assign(1, Tune::SEGMENT_HP[T_HEAD]);
     child.tailless = true;                       // born a lone head: no tail yet (I3)
     child.parentId = uint32_t(parentIndex + 1);
     child.generation = orgs[parentIndex].generation + 1;
@@ -529,14 +539,19 @@ void World::applyMove(Organism& o, uint32_t id, const Intent& in) {
     const bool keepsReserve = o.energy - cost >= Tune::GROW_RESERVE;                     // growth never strands the worm
     const bool fullEnough = o.energy * 100 >= int(o.genome.growThreshold) * energyCapacity(o);
     // HP2: growth may not leave this step unpayable with the grown body (I18).
-    const bool keepsStepPaid = wantsToGrow && o.energy - cost >= tickBill(o, 1, growingSegmentType(o));
+    const uint8_t added = wantsToGrow ? growingSegmentType(o) : uint8_t(T_EMPTY);   // priced BEFORE the body changes
+    const bool keepsStepPaid = wantsToGrow && o.energy - cost >= tickBill(o, 1, added);
     const bool grow = wantsToGrow && keepsReserve && fullEnough && keepsStepPaid;
 
     if (!firstStep) grazeCells.emplace_back(id, o.body.front());   // leaving a tile it entered this tick
     o.body.push_front(in.target);
     o.facing = (o.facing + in.rel) % 6;
     if (grow) {
-        o.hp.push_back(Tune::GROW_HP);          // new segment appended at the tail end, mostly empty (HP1)
+        // HP4: the new segment starts at its own type's growHp (HP1). A lone head or a tailless worm grows its
+        // tail, at the back. Otherwise the new segment is the middle one the old tail's position turns into,
+        // so its hp goes just before the tail's, and the tail keeps its own hp.
+        if (o.tailless) o.hp.push_back(Tune::growHp(added));
+        else            o.hp.insert(o.hp.end() - 1, Tune::growHp(added));
         o.tailless = false;                     // the new last segment is the tail (growingSegmentType)
         o.energy -= cost;                      // the worm pays for the new segment ...
         flows.outGrow += cost;
@@ -623,7 +638,7 @@ void World::healPhase() {
     for (uint32_t id : living) {
         Organism& o = orgs[id - 1];
         if (!o.alive || o.genome.healRate == 0) continue;
-        const int full = Tune::SEGMENT_HP * int(o.hp.size());
+        const int full = fullHealth(o);                                               // HP4: by segment type
         int health = 0;
         for (int h : o.hp) health += h;
         if (health * 100 >= int(o.genome.healThreshold) * full) continue;              // healthy enough
@@ -633,11 +648,11 @@ void World::healPhase() {
         o.energy -= points * Tune::HEAL_ENERGY_PER_HP;
         flows.outHeal += int64_t(points) * Tune::HEAL_ENERGY_PER_HP;
         hpHealed += uint64_t(points);
-        for (int& h : o.hp) {                        // head first, toward the tail
-            const int give = std::min(points, Tune::SEGMENT_HP - h);
-            h += give;
+        for (size_t i = 0; i < o.hp.size() && points > 0; ++i) {   // head first, toward the tail
+            const int give = std::min(points, segmentMaxHp(o, int(i)) - o.hp[i]);   // each only up to its own type's maximum
+            o.hp[i] += give;
             points -= give;
-            if (points == 0) break;
+			if (points <= 0) break;
         }
         retype(o, id);                               // refresh the grid's hp mirror (I5)
     }
@@ -859,9 +874,9 @@ std::string World::validate() const {
             if (grid.orgId[size_t(c)] != id)
                 return seg + " at " + cellStr(c) + ": grid orgId is " +
                 std::to_string(grid.orgId[size_t(c)]) + ", expected " + std::to_string(id) + " (I5)";
-            if (o.hp[size_t(i)] <= 0 || o.hp[size_t(i)] > Tune::SEGMENT_HP)
+            if (o.hp[size_t(i)] <= 0 || o.hp[size_t(i)] > Tune::SEGMENT_HP[expect])
                 return seg + ": hp is " + std::to_string(o.hp[size_t(i)]) +
-                " (a living worm's segments must have hp > 0 and <= SEGMENT_HP) (I3)";
+                " (a living worm's segments must have hp > 0 and <= SEGMENT_HP of their type) (I3)";
             if (grid.hp[size_t(c)] != uint8_t(std::clamp(o.hp[size_t(i)], 0, 255)))
                 return seg + " at " + cellStr(c) + ": grid hp mirror is " +
                 std::to_string(int(grid.hp[size_t(c)])) + " but segment hp is " +

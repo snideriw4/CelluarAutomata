@@ -161,8 +161,10 @@ namespace th {
         const size_t k = w.orgs.size() - 1;
         Organism& o = w.orgs[k];
         o.facing = facing;
-        for (int c : rest) { o.body.push_back(c); o.hp.push_back(Tune::SEGMENT_HP); }
+        for (int c : rest) o.body.push_back(c);
         o.tailless = rest.empty();                     // a built body has its tail; a lone head has none (I3)
+        o.hp.resize(o.body.size());
+        for (int i = 0; i < int(o.body.size()); ++i) o.hp[size_t(i)] = w.segmentMaxHp(o, i);   // every segment full (HP4)
         w.retype(o, uint32_t(k + 1));
         return k;
     }

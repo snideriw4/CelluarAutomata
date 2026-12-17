@@ -4,7 +4,7 @@
  * @brief Central balance constants for the simulation.
  * Dependencies: CellType.h (for T_COUNT and the table indices).
  * Used by: World.cpp (every phase), Genome.cpp (the ranges random genomes are drawn
- * from), Render.cpp (SEGMENT_HP and FOOD_MAX scale the health and food colors),
+ * from), Render.cpp (SEGMENT_HP (per type) and FOOD_MAX scale the health and food colors),
  * main.cpp (FOOD_SEED_PERCENT), and SimTests.
  */
 #include "CellType.h"
@@ -23,7 +23,11 @@
  */
 namespace Tune {
     // ---- combat (World::step: RESOLVE and APPLY) ----
-    inline constexpr int   SEGMENT_HP = 10;     // hit points per segment (also the full-scale for the health view)
+    // Hit points per segment by CellType (HP4): the damage it can take, the health credit it holds against
+    // starvation, and the full scale of the health view. Head and defense are tough, storage and tail
+    // middling, mover and offense light. A segment's type, and so its maximum, follows its position (I4).
+    //                                   EMPTY HEAD MOVER STOR DEF OFF TAIL
+    inline constexpr int SEGMENT_HP[] = { 0,  15,    6,  10, 15,  6,  10 };
     inline constexpr float SIZE_BONUS = 4.0f;   // contest bonus = SIZE_BONUS / bodyLength
     inline constexpr float JITTER     = 0.5f;   // random 0..JITTER added to each contest score
     // Collision power contributed by each segment, indexed by CellType.
@@ -95,12 +99,15 @@ namespace Tune {
     //                                EMPTY HEAD MOVER STOR DEF OFF TAIL
     inline constexpr int GROW_COST[] = { 0,  0,   10,  20,  10,  15,  10 };
     inline constexpr int GROW_RESERVE = 20;    // PLACEHOLDER: energy a worm must still have after paying for a segment
-    // A grown segment starts with only GROW_HP_PERCENT of SEGMENT_HP (rounded up, at least 1 since a
-    // segment at 0 hp is shed); healing (World::healPhase) fills the rest at HEAL_ENERGY_PER_HP each.
+    // A grown segment starts with only GROW_HP_PERCENT of its type's SEGMENT_HP (rounded up, at least 1
+    // since a segment at 0 hp is shed); healing (World::healPhase) fills the rest at HEAL_ENERGY_PER_HP each.
     // Growth buys structure, not health credit: see the "growth is not a cheap heal" check below.
     inline constexpr int GROW_HP_PERCENT = 25;
-    inline constexpr int GROW_HP = (SEGMENT_HP * GROW_HP_PERCENT + 99) / 100 > 1
-        ? (SEGMENT_HP * GROW_HP_PERCENT + 99) / 100 : 1;   // derived: hp of a newly grown segment
+    /** @brief hp a newly grown segment of `type` starts with: ceil(SEGMENT_HP[type] x GROW_HP_PERCENT / 100), at least 1. */
+    constexpr int growHp(int type) {
+        const int hp = (SEGMENT_HP[type] * GROW_HP_PERCENT + 99) / 100;
+        return hp > 1 ? hp : 1;
+    }
 
     // ---- metabolism (World::metabolismPhase) ----
     // Every tick each living worm pays the sum of UPKEEP over its segments; the energy is
@@ -291,17 +298,26 @@ namespace Tune {
         "a full head+tail worm must be able to grow any middle segment and keep GROW_RESERVE (dwarf trap)");
     static_assert(NEWBORN_ENERGY > UPKEEP[T_HEAD], "a newborn must survive its first tick");
     // ---- growth is not a cheap heal (HP1) ----
-    // A grown segment arrives with GROW_HP of health credit. If any segment cost less than healing that
+    // A grown segment arrives with growHp(its type) of health credit. If any segment cost less than healing that
     // much, worms could use growth as a discount heal: grow when fed, drain and shed when hungry, regrow.
     static_assert(GROW_HP_PERCENT >= 0 && GROW_HP_PERCENT <= 100, "GROW_HP_PERCENT is a percentage");
-    static_assert(GROW_HP >= 1 && GROW_HP <= SEGMENT_HP, "a grown segment starts with 1..SEGMENT_HP hp (I3)");
     constexpr bool growthIsNotACheapHeal() {
         for (int t = T_MOVER; t <= T_TAIL; ++t)
-            if (GROW_COST[t] < GROW_HP * HEAL_ENERGY_PER_HP) return false;
+            if (growHp(t) > SEGMENT_HP[t] || GROW_COST[t] < growHp(t) * HEAL_ENERGY_PER_HP) return false;
         return true;
     }
     static_assert(growthIsNotACheapHeal(),
-        "every growable segment must cost at least GROW_HP * HEAL_ENERGY_PER_HP, or growth buys health cheaper than healing");
+        "every growable segment must start within its own hp (I3) and cost at least growHp * HEAL_ENERGY_PER_HP, "
+        "or growth buys health cheaper than healing");
+    // ---- segment hp (HP4) ----
+    static_assert(sizeof(SEGMENT_HP) / sizeof(SEGMENT_HP[0]) == T_COUNT, "SEGMENT_HP needs one entry per CellType");
+    constexpr bool segmentHpValid() {
+        if (SEGMENT_HP[T_EMPTY] != 0) return false;
+        for (int t = T_HEAD; t < T_COUNT; ++t)
+            if (SEGMENT_HP[t] < 1 || SEGMENT_HP[t] > 255) return false;   // the grid's hp mirror is a uint8_t
+        return true;
+    }
+    static_assert(segmentHpValid(), "every segment type needs 1..255 hp (EMPTY has none)");
     static_assert(MOVE_COST_BASE >= 0 && MOVE_DRAG_SEGMENTS >= 1 && MOVER_REDUCTION >= 0 && MOVE_COST_MIN >= 0,
         "move cost parameters must be non-negative and the drag divisor at least 1");
     static_assert(MUTATION_RATE >= 0.0f && MUTATION_RATE <= 1.0f, "mutation rate is a probability");

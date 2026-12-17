@@ -48,8 +48,8 @@ namespace Fert {
     const std::vector<Map>& presets() {
         static const std::vector<Map> list = {
             { "Uniform", 100,{} },
-            { "Oasis",    20,{ disc(500, 500, 300, +180) } },
-            { "Islands",  10,{ disc(200, 250, 120, +180), disc(750, 200, 120, +180), disc(500, 550, 120, +180),
+            { "Oasis",    10,{ disc(500, 500, 300, +180) } },
+            { "Islands",  0,{ disc(200, 250, 120, +180), disc(750, 200, 120, +180), disc(500, 550, 120, +180),
                                 disc(250, 800, 120, +180), disc(800, 750, 120, +180) } },
             { "Stripes",  0,{ rect(0, 0, 1000, 200, +150), rect(0, 400, 1000, 600, +190), rect(0, 800, 1000, 1000, +150) } },
             { "Divide",  100,{ rect(400, 0, 600, 1000, -100) } },

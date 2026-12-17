@@ -59,7 +59,7 @@ Color cellColor(const HexGrid& g, int i, int view, const ViewData& data) {
         return ColorFromHSV(hue, t == T_HEAD ? 0.25f : 0.65f, 0.95f);
     }
     case VIEW_HEALTH: {
-        float frac = std::clamp(float(g.hp[i]) / float(Tune::SEGMENT_HP), 0.0f, 1.0f);
+        float frac = std::clamp(float(g.hp[i]) / float(Tune::SEGMENT_HP[t]), 0.0f, 1.0f);
         return ColorFromHSV(120.0f * frac, 0.85f, 0.9f);      // red (hurt) -> green (healthy)
     }
 */

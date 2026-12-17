@@ -442,13 +442,13 @@ namespace th {
         World w = makeContest();
         const int damage = std::max(0, w.attackPower(w.orgs[1]) - w.defensePower(w.orgs[0]));
         check(s, w.validate().empty() && w.orgs[0].genome.agility > w.orgs[1].genome.agility + Tune::JITTER
-                 && w.defensePower(w.orgs[0]) > 0 && damage > 0 && damage < Tune::SEGMENT_HP,
+                 && w.defensePower(w.orgs[0]) > 0 && damage > 0 && damage < Tune::SEGMENT_HP[T_HEAD],
               "setup: valid world; A always outscores B; A has defense; B's collision does some, but not lethal, damage", w.validate());
         w.step();
         check(s, w.contests == 1 && w.orgs[0].body.front() == 2 && w.orgs[1].body.front() == 3
-                 && w.orgs[0].hp[0] == Tune::SEGMENT_HP - damage && w.deaths == 0 && w.validate().empty(),
+                 && w.orgs[0].hp[0] == Tune::SEGMENT_HP[T_HEAD] - damage && w.deaths == 0 && w.validate().empty(),
               "one contest: the winner moves in, the loser stays, and the winner's head takes max(0, loser attack - winner defense)",
-              "head hp " + std::to_string(w.orgs[0].hp[0]) + ", expected " + std::to_string(Tune::SEGMENT_HP - damage));
+              "head hp " + std::to_string(w.orgs[0].hp[0]) + ", expected " + std::to_string(Tune::SEGMENT_HP[T_HEAD] - damage));
     }
 
     /** Combat death: a head destroyed in a round dies at the end of that round (cause Combat), takes no later steps, and its energy goes onto the tiles it occupied. */
@@ -459,7 +459,9 @@ namespace th {
         const int a0 = w.grid.neighbor(x, 1);                                       // A: H O O O O O T, head north-east of x
         placeWorm(w, w0, 0, makeGenome({ T_MOVER }, 3, Moves::Straight), lineFrom(w, w0, 3, 2));
         placeWorm(w, a0, 4, makeGenome({ T_OFFENSE }, 7, Moves::Straight), lineFrom(w, a0, 0, 6));
-        w.orgs[0].genome.agility = 10.0f;                                           // W wins x
+        w.orgs[0].genome.agility = 10.0f; 
+        w.orgs[0].hp[0] = std::min(w.orgs[0].hp[0], w.attackPower(w.orgs[1]) - w.defensePower(w.orgs[0]));
+        w.retype(w.orgs[0], 1u);                                                    // HP4: W's tougher head is already worn down that far
         const int held = w.orgs[0].energy;
         check(s, w.attackPower(w.orgs[1]) - w.defensePower(w.orgs[0]) >= w.orgs[0].hp[0], "setup: A's collision is lethal to W's head");
         setBudget(w, { 2, 1 });

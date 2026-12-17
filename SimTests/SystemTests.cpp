@@ -126,7 +126,7 @@ namespace th {
                 w.grid.type[c] = (w.grid.type[c] == T_OFFENSE) ? uint8_t(T_STORAGE) : uint8_t(T_OFFENSE); } },
             { "stale hp mirror",                 "hp mirror",                [&](World& w) { w.grid.hp[size_t(w.orgs[K].body[0])] ^= 1; } },
             { "segment at 0 hp",                 "hp > 0",                   [&](World& w) { w.orgs[K].hp[2] = 0; } },
-            { "segment hp above SEGMENT_HP",     "hp > 0",                   [&](World& w) { w.orgs[K].hp[1] = Tune::SEGMENT_HP + 1; w.retype(w.orgs[K], uint32_t(K + 1)); } },
+            { "segment hp above its type's max", "hp > 0",                   [&](World& w) { w.orgs[K].hp[1] = w.segmentMaxHp(w.orgs[K], 1) + 1; w.retype(w.orgs[K], uint32_t(K + 1)); } },
             { "single cell not marked tailless", "not marked tailless",      [&](World& w) { Organism& o = w.orgs[K];
                 while (o.body.size() > 1) { w.grid.clearCell(o.body.back()); o.body.pop_back(); o.hp.pop_back(); }
                 o.tailless = false; w.retype(o, uint32_t(K + 1)); } },

@@ -173,7 +173,7 @@ namespace th {
         Organism o;
         o.genome = g;
         o.body.assign(size_t(len), 0);
-        o.hp.assign(size_t(len), Tune::SEGMENT_HP);
+        o.hp.assign(size_t(len), Tune::SEGMENT_HP[T_HEAD]);     // hp plays no part in classification
         return o;
     }
 

@@ -61,7 +61,7 @@ struct Census {
     double healThreshold = 0, healRate = 0, maintenance = 0;
 
     // ---- health (living) ----
-    double meanHealth = 0;               // 0..1: mean of (sum of hp) / (SEGMENT_HP * length)
+    double meanHealth = 0;               // 0..1: mean of (sum of hp) / fullHealth
     double taillessShare = 0;            // 0..1: worms of length 2 or more that have shed their tail and not regrown it
 
     // ---- ground ----
