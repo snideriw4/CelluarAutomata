@@ -220,8 +220,9 @@ namespace th {
         for (int len = 1; len <= 12; ++len) {
             const Organism rich = worm(len, T_MOVER), plain = worm(len, T_STORAGE);
             const int movers = len >= 3 ? len - 2 : 0;                                   // head and tail are never movers
-            const int expectRich = std::max(Tune::MOVE_COST_MIN, Tune::MOVE_COST_BASE + len / Tune::MOVE_DRAG_SEGMENTS - Tune::MOVER_REDUCTION * movers);
-            const int expectPlain = std::max(Tune::MOVE_COST_MIN, Tune::MOVE_COST_BASE + len / Tune::MOVE_DRAG_SEGMENTS);
+            const int drag = (len / Tune::MOVE_DRAG_SEGMENTS) * Tune::MOVE_DRAG_COST;
+            const int expectRich = std::max(Tune::MOVE_COST_MIN, Tune::MOVE_COST_BASE + drag - Tune::MOVER_REDUCTION * movers);
+            const int expectPlain = std::max(Tune::MOVE_COST_MIN, Tune::MOVE_COST_BASE + drag);
             int upkeep = 0;
             for (int i = 0; i < len; ++i) upkeep += Tune::UPKEEP[plain.genome.typeAt(i, len, false)];
             const int r = w.moveCost(rich), p = w.moveCost(plain);

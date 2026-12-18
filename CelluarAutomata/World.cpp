@@ -877,7 +877,7 @@ std::string World::validate() const {
             if (o.hp[size_t(i)] <= 0 || o.hp[size_t(i)] > Tune::SEGMENT_HP[expect])
                 return seg + ": hp is " + std::to_string(o.hp[size_t(i)]) +
                 " (a living worm's segments must have hp > 0 and <= SEGMENT_HP of their type) (I3)";
-            if (grid.hp[size_t(c)] != uint8_t(std::clamp(o.hp[size_t(i)], 0, 255)))
+            if (grid.hp[size_t(c)] != uint16_t(std::clamp(o.hp[size_t(i)], 0, 65535)))
                 return seg + " at " + cellStr(c) + ": grid hp mirror is " +
                 std::to_string(int(grid.hp[size_t(c)])) + " but segment hp is " +
                 std::to_string(o.hp[size_t(i)]) + " (I5/I6)";

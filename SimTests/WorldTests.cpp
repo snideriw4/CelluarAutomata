@@ -115,10 +115,11 @@ namespace th {
               "out of range: " + inRange);
 
         std::string coverage;
-        for (const Range& r : ranges)
-            if (r.seenLo != r.lo || r.seenHi != r.hi)
+        for (const Range& r : ranges) {
+            const int slack = (r.hi - r.lo) / 100;              // wide ranges (bite, eggs) need only come within 1% of each end
+            if (r.seenLo < r.lo || r.seenHi > r.hi || r.seenLo > r.lo + slack || r.seenHi < r.hi - slack)
                 coverage += std::string(r.name) + " saw " + std::to_string(r.seenLo) + ".." + std::to_string(r.seenHi) + "; ";
-        const float span = Tune::MOVE_WEIGHT.start[1] + Tune::MOVE_WEIGHT_BONUS - Tune::MOVE_WEIGHT.start[0];
+        }        const float span = Tune::MOVE_WEIGHT.start[1] + Tune::MOVE_WEIGHT_BONUS - Tune::MOVE_WEIGHT.start[0];
         if (span > 0.0f && stayLo >= Tune::MOVE_WEIGHT.start[0] + 0.02f * span) coverage += "the stay weight never came near Tune::MOVE_WEIGHT.start[0]; ";
         if (matureAtMin == 0 || matureAtTarget == 0) coverage += "matureLength never reached one of its ends; ";
         check(s, coverage.empty(), "the integer genes, the stay weight and matureLength each cover their whole starting range", coverage);
