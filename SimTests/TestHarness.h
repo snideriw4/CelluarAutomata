@@ -86,7 +86,7 @@ namespace th {
         uint64_t h = 1469598103934665603ULL;
         for (uint8_t t : w.grid.type)  h = fnv1a(h, t);
         for (uint32_t o : w.grid.orgId) h = fnv1a(h, o);
-        for (uint8_t p : w.grid.hp)    h = fnv1a(h, p);
+        for (uint16_t p : w.grid.hp)   h = fnv1a(h, p);
         h = fnv1a(h, w.tick);
         h = fnv1a(h, w.contests);
         h = fnv1a(h, w.deaths);

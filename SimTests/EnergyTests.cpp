@@ -245,8 +245,8 @@ namespace th {
         Organism& mover = w.orgs[0];
         Organism& rester = w.orgs[1];
         for (Organism* o : { &mover, &rester }) setEnergy(w, *o, w.energyCapacity(*o) - 1);
-        mover.genome.agility = 1.0f;                                 // AGILITY_UPKEEP_MILLI per tick ...
-        mover.agilityCarry = 1000 - Tune::AGILITY_UPKEEP_MILLI;      // ... which completes exactly one whole unit
+        mover.genome.agility = 1000.0f / float(Tune::AGILITY_UPKEEP_MILLI);   // exactly one whole unit per tick ...
+        mover.agilityCarry = 0;                                               // ... with nothing carried in
         rester.genome.agility = 0.0f;
         w.moved.assign(3, 0);
         w.moved[1] = 2;                                              // only the first worm moved: two steps
@@ -366,7 +366,7 @@ namespace th {
 
         // A fractional cost is carried, never banked: whole units paid each tick, the rest kept below 1000.
         World c(12, 9);
-        Organism& r = make(c, 0.5f);
+        Organism& r = make(c, 0.001f);                                  // a tiny maintenance: well under one unit per tick
         const int milli = c.ageCostMilli(r);
         int carry = 0, units = 0;
         bool carried = milli > 0 && milli < 1000;
@@ -723,6 +723,8 @@ namespace th {
         testGrowthKeepsTheStepPaid(s);       testSheddingFromTheTail(s);
         testTaillessRegrowsItsTail(s);       testHealing(s);
         testDeathReturnsEnergy(s);           testEnergyFillById(s);
+        testTaillessRegrowsItsTail(s);       testGrownSegmentHpByType(s);
+        testHealing(s);
     }
 
 } // namespace th

@@ -97,7 +97,7 @@ void World::retype(const Organism& o, uint32_t id) {
     for (int i = 0; i < len; ++i) {
         grid.type[o.body[i]] = o.genome.typeAt(i, len, o.tailless);
         grid.orgId[o.body[i]] = id;
-        grid.hp[o.body[i]] = uint8_t(std::clamp(o.hp[i], 0, 255));
+        grid.hp[o.body[i]] = uint16_t(std::clamp(o.hp[i], 0, 65535));
     }
 }
 
@@ -242,7 +242,7 @@ int World::upkeepCost(const Organism& o) const {
 
 int World::moveCostFor(int length, int movers) {
     return std::max(Tune::MOVE_COST_MIN,
-        Tune::MOVE_COST_BASE + length / Tune::MOVE_DRAG_SEGMENTS - Tune::MOVER_REDUCTION * movers);
+        Tune::MOVE_COST_BASE + (length / Tune::MOVE_DRAG_SEGMENTS) * Tune::MOVE_DRAG_COST - Tune::MOVER_REDUCTION * movers);
 }
 
 int World::moveCost(const Organism& o) const {

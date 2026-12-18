@@ -7,8 +7,9 @@
  * 5 movement and contests · 6 metabolism · 7 health · 8 ageing · 9 reproduction and mutation ·
  * 10 genes · 11 display · 12 checks (one block per section above).
  *
- * Units: energy, hp and food are integers; *_MILLI values are thousandths of an energy unit;
- * *_PERCENT and percentage genes are 0..100.
+ * Units: energy, hp and food are integers, 100x the original unit (E1), so small per-tick costs can be
+ * whole numbers; health still pays 1 hp per energy unit owed. *_MILLI values are thousandths of an
+ * energy unit (removed in E2); *_PERCENT and percentage genes are 0..100; times are in ticks.
  * @note Changing any value changes behaviour: re-record the SimTests goldens in the same commit.
  * Used by: World.cpp, Genome.cpp, Census.cpp, Render.cpp, main.cpp, Calibrate and SimTests.
  */
@@ -33,19 +34,19 @@ template <class T> struct GeneRange {
 
 // ==================================================================== 2. segment tables
 // One entry per CellType, in enum order (section 12 fails the build if one is missing).
-//                                   EMPTY HEAD MOVER STOR  DEF  OFF TAIL
-inline constexpr int SEGMENT_HP[] = {    0,  15,    6,  10,  15,   6,  10 };  // hp: damage it takes, credit against starvation
-inline constexpr int CAPACITY[]   = {    0,  50,    5,  50,   5,   5,   5 };  // energy it can store
-inline constexpr int UPKEEP[]     = {    0,   2,    2,   1,   2,   1,   0 };  // energy it costs per tick
-inline constexpr int GROW_COST[]  = {    0,   0,   10,  20,  10,  15,  10 };  // energy to grow it (the head is never grown)
-inline constexpr int ATTACK[]     = {    0,   0,    0,   0,   0,   2,   0 };  // collision damage it deals
-inline constexpr int DEFENSE[]    = {    0,   0,    0,   0,   1,   0,   0 };  // collision damage it blocks
+//                                   EMPTY  HEAD MOVER  STOR   DEF   OFF  TAIL
+inline constexpr int SEGMENT_HP[] = {    0, 1500,  600, 1000, 1500,  600, 1000 };  // hp: damage it takes, credit against starvation
+inline constexpr int CAPACITY[]   = {    0, 5000,  500, 5000,  500,  500,  500 };  // energy it can store
+inline constexpr int UPKEEP[]     = {    0,  200,  200,  100,  200,  100,    0 };  // energy it costs per tick
+inline constexpr int GROW_COST[]  = {    0,    0, 1000, 2000, 1000, 1500, 1000 };  // energy to grow it (the head is never grown)
+inline constexpr int ATTACK[]     = {    0,    0,    0,    0,    0,  200,    0 };  // collision damage it deals
+inline constexpr int DEFENSE[]    = {    0,    0,    0,    0,  100,    0,    0 };  // collision damage it blocks
 
 // ==================================================================== 3. ground (World::seedFood, environmentPhase, diffuseFood)
-inline constexpr int FOOD_MAX          = 100;  // most food a tile holds (also the food view's full scale)
+inline constexpr int FOOD_MAX          = 10000; // most food a tile holds (also the food view's full scale)
 inline constexpr int FOOD_SEED_PERCENT = 10;   // at startup each tile gets 0..this % of FOOD_MAX
-inline constexpr int FOOD_RATE         = 40;   // milli-energy per tile per tick, paid out as drops ...
-inline constexpr int FOOD_DROP         = 6;    // ... of this size, on tiles picked by fertility
+inline constexpr int FOOD_RATE         = 4000; // milli-energy per tile per tick (4 energy), paid out as drops ...
+inline constexpr int FOOD_DROP         = 600;  // ... of this size, on tiles picked by fertility
 // Diffusion is the discrete heat equation: each neighbouring pair moves floor(difference x NUM / DEN)
 // toward the emptier tile. NUM/DEN <= 1/6 or it overshoots; differences under DEN/NUM never move, so
 // slow diffusion with the interval rather than the rate.
@@ -55,7 +56,7 @@ inline constexpr int DIFFUSION_INTERVAL = 5;   // diffuse every this many ticks 
 
 // ==================================================================== 4. birth and growth (World::spawn, applyMove)
 inline constexpr int NEWBORN_ENERGY  = CAPACITY[T_HEAD];   // energy of a spawned worm (hatched worms get their parent's eggEnergy)
-inline constexpr int GROW_RESERVE    = 20;   // energy a worm must still hold after paying GROW_COST
+inline constexpr int GROW_RESERVE    = 2000; // energy a worm must still hold after paying GROW_COST
 inline constexpr int GROW_HP_PERCENT = 25;   // a grown segment starts at this % of its SEGMENT_HP; healing fills the rest
 
 /// hp a newly grown segment of `type` starts with: ceil(SEGMENT_HP[type] x GROW_HP_PERCENT / 100), at least 1.
@@ -65,11 +66,12 @@ constexpr int growHp(int type) {
 }
 
 // ==================================================================== 5. movement and contests (World::rollSteps, moveRounds, resolvePhase)
-// Each step costs max(MOVE_COST_MIN, MOVE_COST_BASE + length / MOVE_DRAG_SEGMENTS - MOVER_REDUCTION x movers).
-inline constexpr int   MOVE_COST_BASE     = 3;
-inline constexpr int   MOVE_DRAG_SEGMENTS = 1;      // every this many segments add 1
-inline constexpr int   MOVER_REDUCTION    = 3;      // each mover segment takes off this much
-inline constexpr int   MOVE_COST_MIN      = 1;
+// Each step costs max(MOVE_COST_MIN, MOVE_COST_BASE + (length / MOVE_DRAG_SEGMENTS) x MOVE_DRAG_COST - MOVER_REDUCTION x movers).
+inline constexpr int   MOVE_COST_BASE     = 300;
+inline constexpr int   MOVE_DRAG_SEGMENTS = 1;      // every this many segments ...
+inline constexpr int   MOVE_DRAG_COST     = 100;    // ... add this much
+inline constexpr int   MOVER_REDUCTION    = 300;    // each mover segment takes off this much
+inline constexpr int   MOVE_COST_MIN      = 100;
 inline constexpr float EXTRA_STEP_CHANCE  = 0.25f;  // each mover's independent chance of one more step per tick
 inline constexpr float SIZE_BONUS         = 4.0f;   // contest score += SIZE_BONUS / length
 inline constexpr float JITTER             = 0.5f;   // contest score += random 0..JITTER
@@ -78,7 +80,7 @@ inline constexpr float JITTER             = 0.5f;   // contest score += random 0
 // A worm pays, in order: UPKEEP (section 2), ageing (8), agility, then its steps (5). Health covers any
 // shortfall except steps, which need energy up front (I18). Milli-energy costs are paid in whole units;
 // only the fraction below one unit is carried to the next tick.
-inline constexpr int AGILITY_UPKEEP_MILLI = 300;   // per unit of effective agility, per tick
+inline constexpr int AGILITY_UPKEEP_MILLI = 30000; // per unit of effective agility, per tick (30 energy)
 
 // ==================================================================== 7. health (World::payFromHealth, healPhase)
 // An unpaid cost drains 1 hp per unit, from the last segment forward; an emptied segment is shed (the
@@ -96,7 +98,7 @@ inline constexpr int AGILITY_DECAY_SLOWDOWN     = 2;            // agility fades
 inline constexpr int AGE_COST_MILLI_CAP         = 1000000000;   // overflow guard, far beyond what any worm can pay
 
 // ==================================================================== 9. reproduction and mutation (World::layPhase, Genome::mutate)
-inline constexpr int   LAY_COST      = 25;      // energy lost per egg, on top of the eggEnergy handed to the child
+inline constexpr int   LAY_COST      = 2500;    // energy lost per egg, on top of the eggEnergy handed to the child
 inline constexpr float MUTATION_RATE = 0.10f;   // chance that each gene (each pattern slot, each move weight) mutates
 inline constexpr float MUTATION_STEP = 0.05f;   // int gene: step up to max(1, STEP x value); float gene: up to STEP x start[1]
 
@@ -110,12 +112,12 @@ inline constexpr GeneRange<int>   GROW_INTERVAL  { {  3,   5 },          {  1,  
 inline constexpr GeneRange<int>   GROW_THRESHOLD { { 30,  90 },          {  0,  100 } };              // % of capacity needed to grow
 inline constexpr GeneRange<float> AGILITY        { { 0.0f, 3.0f },       { 0.0f, 10.0f } };           // contest strength
 inline constexpr GeneRange<float> MOVE_WEIGHT    { { 0.0f, 1.0f },       { 0.0f, 10.0f } };           // each move choice, stay included
-inline constexpr GeneRange<int>   BITE           { {  5,  20 },          {  1,  255 } };              // most energy eaten per tick
+inline constexpr GeneRange<int>   BITE           { { 500, 2000 },        { 100, 25500 } };            // most energy eaten per tick
 inline constexpr GeneRange<int>   LAY_THRESHOLD  { { 50,  95 },          {  0,  100 } };              // % of capacity needed to lay
 inline constexpr GeneRange<int>   LAY_INTERVAL   { { 20, 200 },          {  5, 2000 } };              // ticks between eggs
-inline constexpr GeneRange<int>   EGG_ENERGY     { {  5,  30 },          {  1, CAPACITY[T_HEAD] } };  // energy given to each egg
+inline constexpr GeneRange<int>   EGG_ENERGY     { { 500, 3000 },        { 100, CAPACITY[T_HEAD] } }; // energy given to each egg
 inline constexpr GeneRange<int>   HEAL_THRESHOLD { { 40, 100 },          {  0,  100 } };              // heals below this % of full health
-inline constexpr GeneRange<int>   HEAL_RATE      { {  1,   5 },          {  0,   50 } };              // most hp healed per tick
+inline constexpr GeneRange<int>   HEAL_RATE      { { 100, 500 },         {  0,  5000 } };             // most hp healed per tick
 inline constexpr GeneRange<float> MAINTENANCE    { { 0.0f, 1.0f },       { 0.0f, 4.0f } };            // slows ageing at a per-tick cost (section 8)
 inline constexpr float MOVE_WEIGHT_BONUS = 3.0f;   // added to one random move choice of each founder (forward, sideways or stay)
 
@@ -146,10 +148,10 @@ static_assert(noNegatives(SEGMENT_HP) && noNegatives(CAPACITY) && noNegatives(UP
 constexpr bool segmentHpValid() {
     if (SEGMENT_HP[T_EMPTY] != 0) return false;
     for (int t = T_HEAD; t < T_COUNT; ++t)
-        if (SEGMENT_HP[t] < 1 || SEGMENT_HP[t] > 255) return false;   // the grid's hp mirror is a uint8_t
+        if (SEGMENT_HP[t] < 1 || SEGMENT_HP[t] > 65535) return false;   // the grid's hp mirror is a uint16_t
     return true;
 }
-static_assert(segmentHpValid(), "every segment type needs 1..255 hp (EMPTY has none)");
+static_assert(segmentHpValid(), "every segment type needs 1..65535 hp (EMPTY has none)");
 
 // ---- 3. ground ----
 static_assert(FOOD_MAX > 0 && FOOD_MAX <= 65535, "food is stored in a uint16_t");
@@ -184,7 +186,7 @@ static_assert(growthIsNotACheapHeal(),
     "each growable segment must start within its own hp (I3) and cost at least growHp x HEAL_ENERGY_PER_HP");
 
 // ---- 5. movement and contests ----
-static_assert(MOVE_COST_BASE >= 0 && MOVE_DRAG_SEGMENTS >= 1 && MOVER_REDUCTION >= 0 && MOVE_COST_MIN >= 0,
+static_assert(MOVE_COST_BASE >= 0 && MOVE_DRAG_SEGMENTS >= 1 && MOVE_DRAG_COST >= 0 && MOVER_REDUCTION >= 0 && MOVE_COST_MIN >= 0,
     "move cost parameters are non-negative and the drag divisor is at least 1");
 static_assert(EXTRA_STEP_CHANCE >= 0.0f && EXTRA_STEP_CHANCE <= 1.0f, "the extra-step chance is a probability");
 static_assert(1 + LENGTH.limit[1] <= 255, "a step budget (1 + movers) must fit a uint8_t");
@@ -226,7 +228,7 @@ static_assert(nested(LAY_THRESHOLD) && within(LAY_THRESHOLD.limit, 0, 100), "lay
 static_assert(nested(LAY_INTERVAL) && within(LAY_INTERVAL.limit, 1, 65535), "layInterval: nested, >= 1 (I10), fits a uint16_t");
 static_assert(nested(EGG_ENERGY) && within(EGG_ENERGY.limit, 1, CAPACITY[T_HEAD]), "eggEnergy: nested, >= 1 (I10), fits in a newborn head");
 static_assert(nested(HEAL_THRESHOLD) && within(HEAL_THRESHOLD.limit, 0, 100), "healThreshold: nested and a percentage (I10)");
-static_assert(nested(HEAL_RATE) && within(HEAL_RATE.limit, 0, 255), "healRate: nested and fits a uint8_t");
+static_assert(nested(HEAL_RATE) && within(HEAL_RATE.limit, 0, 65535), "healRate: nested and fits a uint16_t");
 static_assert(nested(MAINTENANCE) && within(MAINTENANCE.limit, 0, 1e9), "maintenance: nested and never negative (I10)");
 
 // ---- 11. display ----

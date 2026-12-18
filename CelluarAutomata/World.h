@@ -428,7 +428,7 @@ struct World {
     /**
      * @brief Extra energy a worm pays in a tick in which it moves.
      *
-     * max(Tune::MOVE_COST_MIN, MOVE_COST_BASE + length / MOVE_DRAG_SEGMENTS - MOVER_REDUCTION * movers),
+     * max(Tune::MOVE_COST_MIN, MOVE_COST_BASE + (length / MOVE_DRAG_SEGMENTS) * Tune::MOVE_DRAG_COST - MOVER_REDUCTION * movers),
      * where length is the number of segments and movers the number of T_MOVER segments (by the
      * genome's types, see I4). Longer bodies cost more to drag; mover segments reduce the cost.
      * Pure; O(length). Called by: metabolismPhase, tests. Calls: moverCount.

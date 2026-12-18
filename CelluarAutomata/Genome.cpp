@@ -44,7 +44,7 @@ Genome Genome::random(std::mt19937& rng) {
 	g.eggEnergy = uint16_t(Tune::EGG_ENERGY.start[0] + rng() % uint32_t(Tune::EGG_ENERGY.start[1] - Tune::EGG_ENERGY.start[0] + 1));
 	// Health genes (H1), appended last so the draws above keep their order (I11).
 	g.healThreshold = uint8_t(Tune::HEAL_THRESHOLD.start[0] + rng() % uint32_t(Tune::HEAL_THRESHOLD.start[1] - Tune::HEAL_THRESHOLD.start[0] + 1));
-	g.healRate = uint8_t(Tune::HEAL_RATE.start[0] + rng() % uint32_t(Tune::HEAL_RATE.start[1] - Tune::HEAL_RATE.start[0] + 1));
+	g.healRate = uint16_t(Tune::HEAL_RATE.start[0] + rng() % uint32_t(Tune::HEAL_RATE.start[1] - Tune::HEAL_RATE.start[0] + 1));
 	g.maintenance = Tune::MAINTENANCE.start[0] + (Tune::MAINTENANCE.start[1] - Tune::MAINTENANCE.start[0]) * u01(rng);   // HP3: appended last (I11)
 	return g;
 }

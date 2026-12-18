@@ -49,7 +49,7 @@ struct HexGrid {
     int w, h;
     std::vector<uint8_t>  type;    // CellType
     std::vector<uint32_t> orgId;   // 0 = none, else index+1 into World::orgs
-    std::vector<uint8_t>  hp;      // mirror of segment hp, for rendering
+    std::vector<uint16_t> hp;      // mirror of segment hp, for rendering
     std::vector<uint16_t> food;    // energy on each tile (0..Tune::FOOD_MAX); NOT cleared by clearCell
     std::vector<uint32_t> fertility;  // share of food production; average tile == FERTILITY_MEAN (I17); kept by clear()
 
@@ -108,7 +108,7 @@ struct HexGrid {
     void clear() {
         std::fill(type.begin(), type.end(), uint8_t(T_EMPTY));
         std::fill(orgId.begin(), orgId.end(), 0u);
-        std::fill(hp.begin(), hp.end(), uint8_t(0));
+        std::fill(hp.begin(), hp.end(), uint16_t(0));
         std::fill(food.begin(), food.end(), uint16_t(0));
     }
 };
