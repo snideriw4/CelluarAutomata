@@ -84,13 +84,11 @@
   *                  Tune::CAPACITY over its segments); a dead worm has energy == 0.
   *                  A worm at 0 energy is alive: what it cannot pay is paid from its 
   *                  health, and it starves only when its head's hp reaches 0.
-  *                  agilityCarry and ageCarry each hold only a fraction of one unit: 
-  *                  0..999 milli-energy while alive, 0 when dead.
   *  I14 Food.       Every tile holds 0..Tune::FOOD_MAX food. Food belongs to the
   *                  tile: HexGrid::clearCell never touches it, and a tile with food
   *                  is still T_EMPTY for movement. Food diffuses between neighboring
   *                  tiles (diffuseFood), under worms too. The production carry-over
-  *                  `foodAccum` stays in 0 .. Tune::FOOD_DROP*1000 - 1.
+  *                  `foodAccum` stays in 0 .. Tune::FOOD_DROP - 1.
   *  I15 Ledger.     Energy is conserved: totalEnergy() (all living pools + all food)
   *                  == energyIn() - energyOut(), always. Energy may only be created or
   *                  destroyed by booking it to a category of `flows` (EnergyFlows), or moved
@@ -189,7 +187,7 @@ struct World {
     /** @brief All energy ever destroyed: the sum of the out* categories of `flows`. */
     int64_t energyOut() const { return flows.totalOut(); }
 
-    // Food production carry-over, in milli-energy (see environmentPhase). Not energy yet: it
+    // Food production carry-over, below one drop (see environmentPhase). Not energy yet: it
     // becomes energy, and is counted in energyIn, only when a drop actually lands on a tile.
     int64_t foodAccum = 0;
 
@@ -345,8 +343,6 @@ struct World {
      *       cells are cleared on the grid, body and hp are emptied, alive = false,
      *       deathTick = tick, deathCause = cause, and `deaths` is incremented.
      * Called by: step (head hp reached 0 in a contest), metabolismPhase (starvation).
-     * @note Also sets agilityCarry to 0: an unpaid fraction is not energy, so dropping it
-     *       does not affect the ledger.
      * @note The slot stays in World::orgs (I1), so memory use grows with total
      *       organisms ever born. Dead organisms must be skipped by any code
      *       that touches body.front() (it is empty).
@@ -440,11 +436,11 @@ struct World {
 
     /**
      * @brief The energy a worm must hold to take `steps` steps this tick and pay its whole bill from energy:
-     *        upkeepCost + the whole ageing units and agility units METABOLISM will owe (each carry + its milli cost, / 1000) + steps x moveCost.
+     *        upkeepCost + ageCostFor + agilityCost (exactly what METABOLISM will charge) + steps x moveCost.
      * @param added A segment type the body is about to gain (growingSegmentType) to price the bill as if
      *              it had already grown, or T_EMPTY (default) for the body as it is.
      * Pure; reads o.agilityCarry and o.ageCarry without changing them. Called by: moveRounds (step check),
-     * applyMove (growth check), tests. Calls: upkeepCost, agilityCostMilli, ageCostMilliFor, moverCount, moveCostFor.
+     * applyMove (growth check), tests. Calls: upkeepCost, agilityCost, ageCost, moverCount, moveCostFor.
      */
     int tickBill(const Organism& o, int steps, uint8_t added = T_EMPTY) const;
 
@@ -469,19 +465,19 @@ struct World {
     bool payFromHealth(Organism& o, uint32_t id, int amount);
 
     /**
-     * @brief Agility upkeep per tick, in milli-energy: effectiveAgility(o) * Tune::AGILITY_UPKEEP_MILLI,
-     *        rounded to the nearest milli-energy. Paid every tick, moving or not, on the agility the
+     * @brief Agility upkeep per tick: effectiveAgility(o) * Tune::AGILITY_UPKEEP,
+     *        rounded to the nearest energy unit. Paid every tick, moving or not, on the agility the
      *        worm can still use (HP3).
      * Pure; O(1). Called by: metabolismPhase, tickBill, takeCensus, tests.
      * @pre genome.agility >= 0 and not NaN (I10).
      */
-    int agilityCostMilli(const Organism& o) const;
+    int agilityCost(const Organism& o) const;
 
     /**
      * @brief The worm's ageing factor 2^(age / D), with age = tick - birthTick and its doubling time
      *        D = Tune::AGE_DOUBLING x (1 + genome.maintenance). 1 at birth, 2 at age D, 4 at 2D.
      *        The exponent is clamped at 60 so the value stays finite.
-     * Pure. Called by: ageCostMilliFor, effectiveAgility, tests.
+     * Pure. Called by: ageCostFor, effectiveAgility, tests.
      * @pre genome.maintenance >= 0 and not NaN (I10).
      */
     double ageFactor(const Organism& o) const;
@@ -493,21 +489,21 @@ struct World {
     int fullHealth(const Organism& o) const;
 
     /**
-     * @brief Ageing + maintenance cost per tick in milli-energy, for a body whose upkeepCost is `upkeep`:
-     *        upkeep x 1000 x (ageFactor - 1) + upkeep x 10 x Tune::MAINTENANCE_UPKEEP_PERCENT x maintenance,
-     *        rounded, capped at Tune::AGE_COST_MILLI_CAP. 0 for a newborn with maintenance 0.
-     * Pure. Called by: ageCostMilli, tickBill (priced on a grown body's upkeep), tests.
+     * @brief Ageing + maintenance cost per tick, for a body whose upkeepCost is `upkeep`:
+     *        upkeep x (ageFactor - 1) + upkeep x 10 x Tune::MAINTENANCE_UPKEEP_PERCENT x maintenance,
+     *        rounded, capped at Tune::AGE_COST_CAP. 0 for a newborn with maintenance 0.
+     * Pure. Called by: ageCost, tickBill (priced on a grown body's upkeep), tests.
      */
-    int ageCostMilliFor(const Organism& o, int upkeep) const;
+    int ageCostFor(const Organism& o, int upkeep) const;
 
     /** @brief ageCostMilliFor(o, upkeepCost(o)): this tick's ageing + maintenance cost. Pure. Called by: metabolismPhase, takeCensus, tests. */
-    int ageCostMilli(const Organism& o) const;
+    int ageCost(const Organism& o) const;
 
     /**
      * @brief Contest strength after ageing: genome.agility x 2^(-age / (Tune::AGILITY_DECAY_SLOWDOWN x D)),
      *        i.e. agility / ageFactor^(1 / AGILITY_DECAY_SLOWDOWN). Equal to the gene at birth; halves at
      *        age AGILITY_DECAY_SLOWDOWN x D.
-     * Pure. Called by: decide (contest score), agilityCostMilli, tests.
+     * Pure. Called by: decide (contest score), agilityCost, tests.
      */
     float effectiveAgility(const Organism& o) const;
 
@@ -683,9 +679,7 @@ struct World {
      *
      * Each living worm owes upkeepCost + its whole ageing units + its whole agility units + moveCost x
      * (steps it took this tick), and pays from energy in that order (upkeep, ageing, agility, movement)
-     * as far as its energy goes. Ageing and agility units: carry + milli cost (ageCostMilli,
-     * agilityCostMilli) is split into whole units, all owed this tick, and a remainder below 1000 that
-     * stays in the carry (ageCarry, agilityCarry). What energy pays is destroyed and booked by category
+     * as far as its energy goes. What energy pays is destroyed and booked by category
      * (outUpkeep, outAge, outAgility, outMove). Whatever is still unpaid is paid from health
      * (payFromHealth): no energy, nothing booked. Only upkeep, ageing and agility can go unpaid here;     
      * any unpaid move cost is added to movesOnCredit, which must stay 0 (I18). A worm whose head
@@ -693,10 +687,10 @@ struct World {
      * so it returns nothing to the tiles. A worm left at 0 energy with its debt paid lives on.
      * Runs AFTER eatPhase on purpose: a worm that lands on food can eat before it pays.
      * Draws no random numbers.
-     * Mutates: o.energy, o.agilityCarry, energyOut, and via payFromHealth / kill: body, hp,
+     * Mutates: o.energy, energyOut, and via payFromHealth / kill: body, hp,
      * tailless, the grid, hpStarved, segmentsShed, starvations.
      * Reads: moved. Called by: step (after EAT, before HEAL).
-     * Calls: upkeepCost, moveCost, agilityCostMilli, payFromHealth, kill.
+     * Calls: upkeepCost, moveCost, agilityCost, ageCost, payFromHealth, kill.
      */
     void metabolismPhase();
 
@@ -736,8 +730,8 @@ struct World {
      *
      * 1. Diffusion: on ticks where Tune::DIFFUSION_INTERVAL > 0 and tick % DIFFUSION_INTERVAL
      *    == 0, calls diffuseFood (conserves food, draws no random numbers).
-     * 2. Production: every tick FOOD_RATE * (w*h) milli-energy is added to `foodAccum`; each
-     *    whole FOOD_DROP*1000 of it becomes one drop of FOOD_DROP energy on a tile picked in
+     * 2. Production: every tick FOOD_RATE * (w*h) energy is added to `foodAccum`; each
+     *    whole FOOD_DROP of it becomes one drop of FOOD_DROP energy on a tile picked in
      *    proportion to its fertility (I17), topped up only to Tune::FOOD_MAX. When every tile
      *    has the same fertility the pick is rng() % cells, exactly as before fertility existed,
      *    so a uniform world replays old seeds. Only the energy that actually lands is
@@ -801,7 +795,7 @@ struct World {
      *      `starvations` never exceeds `deaths`
      *   E. energy ledger: both counters are non-negative and totalEnergy()
      *      equals energyIn - energyOut (I15)
-     *   F. food production carry-over `foodAccum` is within 0..FOOD_DROP*1000-1 (I14)
+     *   F. food production carry-over `foodAccum` is within 0 .. Tune::FOOD_DROP - 1 (I14)
      *
      * Not checked (cannot be seen from the data): I2 pointer lifetimes, I7 phase
      * discipline, I9 for code paths that never store a direction, and I11 RNG

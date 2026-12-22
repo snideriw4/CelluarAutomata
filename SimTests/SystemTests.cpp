@@ -154,7 +154,6 @@ namespace th {
             { "genome.growInterval = 0",         "growInterval",             [&](World& w) { w.orgs[K].genome.growInterval = 0; } },
             { "genome.targetLength = 0",         "targetLength is 0",        [&](World& w) { w.orgs[K].genome.targetLength = 0; } },
             { "genome.growThreshold above 100",  "growThreshold",            [&](World& w) { w.orgs[K].genome.growThreshold = 101; } },
-            { "ageCarry of a whole unit",        "ageCarry",                 [&](World& w) { w.orgs[K].ageCarry = 1000; } },
             { "genome.maintenance negative",     "maintenance",              [&](World& w) { w.orgs[K].genome.maintenance = -1.0f; } },
             { "genome.healThreshold above 100",  "healThreshold",            [&](World& w) { w.orgs[K].genome.healThreshold = 101; } },
             { "genome.matureLength = 0",         "matureLength",             [&](World& w) { w.orgs[K].genome.matureLength = 0; } },
@@ -185,9 +184,6 @@ namespace th {
             { "living worm with negative energy","outside 0..",              [&](World& w) { w.orgs[K].energy = -1; } },
             { "energy above capacity",           "outside 0..",              [&](World& w) { w.orgs[K].energy = w.energyCapacity(w.orgs[K]) + 1; } },
             { "dead worm still holds energy",    "dead but still holds energy", [&](World& w) { w.kill(w.orgs[K]); w.orgs[K].energy = 5; } },
-            { "agility carry negative",          "agilityCarry",             [&](World& w) { w.orgs[K].agilityCarry = -1; } },
-            { "agility carry holds a whole unit","agilityCarry",             [&](World& w) { w.orgs[K].agilityCarry = 1000; } },
-            { "dead worm keeps an agility carry","still has agilityCarry",   [&](World& w) { w.kill(w.orgs[K]); w.orgs[K].agilityCarry = 7; } },
             { "food above FOOD_MAX",             "above FOOD_MAX",           [&](World& w) { w.grid.food[size_t(emptyCell)] = uint16_t(Tune::FOOD_MAX + 1); } },
             { "tile food changed, no ledger",    "energy ledger broken",     [&](World& w) { uint16_t& f = w.grid.food[size_t(emptyCell)];
                                                                                             f = uint16_t(f < Tune::FOOD_MAX ? f + 1 : f - 1); } },
@@ -196,7 +192,7 @@ namespace th {
             { "energyOut tampered",              "energy ledger broken",     [&](World& w) { w.flows.outUpkeep += 1; } },
             { "negative ledger counter",         "counters are negative",    [&](World& w) { w.flows.outUpkeep = -1; } },
             { "food accumulator negative",       "food accumulator",         [&](World& w) { w.foodAccum = -1; } },
-            { "food accumulator too large",      "food accumulator",         [&](World& w) { w.foodAccum = int64_t(Tune::FOOD_DROP) * 1000; } },
+            { "food accumulator too large",      "food accumulator",         [&](World& w) { w.foodAccum = int64_t(Tune::FOOD_DROP); } },
             // ---- fertility (I17) ----
             { "fertility not normalized",        "fertility sums",           [&](World& w) { w.grid.fertility[0] += 1; } },
         };
@@ -242,9 +238,9 @@ namespace th {
      */
     static const Scenario SCENARIOS[] = {
         // name        w   h  worms ticks  map        golden (0 = not recorded)
-        { "standard", 60, 40,   40,  600, "Uniform",  0xb84d3b7943f04e36 },
-        { "crowded",  30, 20,  120,  800, "Uniform",  0xdafcaf567c35ba57 },
-        { "oasis",    60, 40,   60,  800, "Oasis",    0x84643bb0e379b85f },
+        { "standard", 60, 40,   40,  600, "Uniform",  0x3b7b1cdcd8d4414f },
+        { "crowded",  30, 20,  120,  800, "Uniform",  0xd1494d91d9ba59b3 },
+        { "oasis",    60, 40,   60,  800, "Oasis",    0x7e23b249f44aa2f2 },
     };
 
     /**

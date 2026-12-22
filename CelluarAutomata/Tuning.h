@@ -7,11 +7,9 @@
  * 5 movement and contests · 6 metabolism · 7 health · 8 ageing · 9 reproduction and mutation ·
  * 10 genes · 11 display · 12 checks (one block per section above).
  *
- * Units: energy, hp and food are integers, 100x the original unit (E1), so small per-tick costs can be
- * whole numbers; health still pays 1 hp per energy unit owed. *_MILLI values are thousandths of an
- * energy unit (removed in E2); *_PERCENT and percentage genes are 0..100; times are in ticks.
- * @note Changing any value changes behaviour: re-record the SimTests goldens in the same commit.
- * Used by: World.cpp, Genome.cpp, Census.cpp, Render.cpp, main.cpp, Calibrate and SimTests.
+ * Units: energy, hp and food are integers, 100x the original unit (E1), so every per-tick cost is a
+ * whole number charged in full each tick, with no fractions carried (E2); health pays 1 hp per energy
+ * unit owed. *_PERCENT and percentage genes are 0..100; times are in ticks.
  */
 #include <array>
 #include <cstddef>
@@ -45,7 +43,7 @@ inline constexpr int DEFENSE[]    = {    0,    0,    0,    0,  100,    0,    0 }
 // ==================================================================== 3. ground (World::seedFood, environmentPhase, diffuseFood)
 inline constexpr int FOOD_MAX          = 10000; // most food a tile holds (also the food view's full scale)
 inline constexpr int FOOD_SEED_PERCENT = 10;   // at startup each tile gets 0..this % of FOOD_MAX
-inline constexpr int FOOD_RATE         = 4000; // milli-energy per tile per tick (4 energy), paid out as drops ...
+inline constexpr int FOOD_RATE = 4;    // energy per tile per tick, paid out as drops ...
 inline constexpr int FOOD_DROP         = 600;  // ... of this size, on tiles picked by fertility
 // Diffusion is the discrete heat equation: each neighbouring pair moves floor(difference x NUM / DEN)
 // toward the emptier tile. NUM/DEN <= 1/6 or it overshoots; differences under DEN/NUM never move, so
@@ -78,24 +76,24 @@ inline constexpr float JITTER             = 0.5f;   // contest score += random 0
 
 // ==================================================================== 6. metabolism (World::metabolismPhase)
 // A worm pays, in order: UPKEEP (section 2), ageing (8), agility, then its steps (5). Health covers any
-// shortfall except steps, which need energy up front (I18). Milli-energy costs are paid in whole units;
-// only the fraction below one unit is carried to the next tick.
-inline constexpr int AGILITY_UPKEEP_MILLI = 30000; // per unit of effective agility, per tick (30 energy)
+// shortfall except steps, which need energy up front (I18). Ageing and agility are rounded to whole
+// units each tick and charged in full; nothing is carried.
+inline constexpr int AGILITY_UPKEEP = 30;      // energy per unit of effective agility, per tick
 
 // ==================================================================== 7. health (World::payFromHealth, healPhase)
 // An unpaid cost drains 1 hp per unit, from the last segment forward; an emptied segment is shed (the
 // tail first) and the worm starves when its head is empty. Healing buys hp back:
 inline constexpr int HEAL_ENERGY_PER_HP = 2;   // >= 1, so borrowed health is always repaid at a loss
 
-// ==================================================================== 8. ageing (World::ageFactor, ageCostMilli, effectiveAgility)
-// Doubling time D = AGE_DOUBLING x (1 + maintenance). Per tick, in milli-energy:
-//   surcharge   = upkeep x 1000 x (2^(age/D) - 1)          (+1 upkeep at age D, +3 at 2D, ...)
-//   maintenance = upkeep x 10 x MAINTENANCE_UPKEEP_PERCENT x maintenance
+// ==================================================================== 8. ageing (World::ageFactor, ageCost, effectiveAgility)
+// Doubling time D = AGE_DOUBLING x (1 + maintenance). Per tick, rounded to whole energy:
+//   surcharge   = upkeep x (2^(age/D) - 1)                 (+1 upkeep at age D, +3 at 2D, ...)
+//   maintenance = upkeep x MAINTENANCE_UPKEEP_PERCENT / 100 x maintenance
 // Effective agility = agility x 2^(-age / (AGILITY_DECAY_SLOWDOWN x D)).
 inline constexpr int AGE_DOUBLING               = 100;
 inline constexpr int MAINTENANCE_UPKEEP_PERCENT = 25;           // maintenance 1 costs +25% upkeep and doubles D
 inline constexpr int AGILITY_DECAY_SLOWDOWN     = 2;            // agility fades this many times slower than D
-inline constexpr int AGE_COST_MILLI_CAP         = 1000000000;   // overflow guard, far beyond what any worm can pay
+inline constexpr int AGE_COST_CAP = 1000000;      // overflow guard, far beyond what any worm can pay
 
 // ==================================================================== 9. reproduction and mutation (World::layPhase, Genome::mutate)
 inline constexpr int   LAY_COST      = 2500;    // energy lost per egg, on top of the eggEnergy handed to the child
@@ -192,7 +190,7 @@ static_assert(EXTRA_STEP_CHANCE >= 0.0f && EXTRA_STEP_CHANCE <= 1.0f, "the extra
 static_assert(1 + LENGTH.limit[1] <= 255, "a step budget (1 + movers) must fit a uint8_t");
 
 // ---- 6. metabolism ----
-static_assert(AGILITY_UPKEEP_MILLI >= 0 && AGILITY.limit[1] * float(AGILITY_UPKEEP_MILLI) < 1.0e6f,
+static_assert(AGILITY_UPKEEP >= 0 && AGILITY.limit[1] * float(AGILITY_UPKEEP) < 1.0e6f,
     "agility upkeep is non-negative and stays far from int overflow");
 
 // ---- 7. health ----
@@ -203,9 +201,11 @@ static_assert(AGE_DOUBLING >= 1 && MAINTENANCE_UPKEEP_PERCENT >= 0 && AGILITY_DE
     "ageing parameters must be positive");
 static_assert(double(UPKEEP[T_HEAD] + 1) * 1000.0 * 10.0 * MAINTENANCE_UPKEEP_PERCENT * MAINTENANCE.limit[1] < 1.0e9,
     "the maintenance cost must stay far from int overflow");
-// Ageing never pays: the agility upkeep saved grows at most as fast as AGILITY.limit[1] x AGILITY_UPKEEP_MILLI
-// / SLOWDOWN and levels off; the surcharge grows at least as fast as UPKEEP[T_HEAD] x 1000 and accelerates.
-static_assert(double(AGILITY.limit[1]) * AGILITY_UPKEEP_MILLI <= double(AGILITY_DECAY_SLOWDOWN) * UPKEEP[T_HEAD] * 1000.0,
+static_assert(AGE_COST_CAP >= 1 && double(UPKEEP[T_HEAD] + 1) * MAINTENANCE_UPKEEP_PERCENT / 100.0 * MAINTENANCE.limit[1] < 1.0e6,
+    "the maintenance cost must stay far from int overflow");
+// Ageing never pays: the agility upkeep saved grows at most as fast as AGILITY.limit[1] x AGILITY_UPKEEP
+// / SLOWDOWN and levels off; the surcharge grows at least as fast as UPKEEP[T_HEAD] and accelerates.
+static_assert(double(AGILITY.limit[1])* AGILITY_UPKEEP <= double(AGILITY_DECAY_SLOWDOWN) * UPKEEP[T_HEAD],
     "agility must fade slowly enough that its lower upkeep never outweighs the ageing surcharge");
 
 // ---- 9. reproduction and mutation ----

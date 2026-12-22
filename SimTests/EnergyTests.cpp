@@ -6,7 +6,7 @@
  *      METABOLISM.
  *   B. Growth: the growth gate (length, per-worm timer, threshold, reserve) and its price.
  *   C. Metabolism: the upkeep and move-cost formulas, what a tick charges (booked by category in
- *      EnergyFlows), and the agility carry.
+ *      EnergyFlows), and the agility and ageing costs, rounded and charged in full every tick.
  *   D. Health and starvation: what energy cannot pay comes out of health from the tail up, emptied 
  *      segments are shed (the tail first, which must then be regrown first), the worm starves when 
  *      its head is spent, and healing buys health back at a loss.
@@ -246,8 +246,7 @@ namespace th {
         Organism& mover = w.orgs[0];
         Organism& rester = w.orgs[1];
         for (Organism* o : { &mover, &rester }) setEnergy(w, *o, w.energyCapacity(*o) - 1);
-        mover.genome.agility = 1000.0f / float(Tune::AGILITY_UPKEEP_MILLI);   // exactly one whole unit per tick ...
-        mover.agilityCarry = 0;                                               // ... with nothing carried in
+        mover.genome.agility = 1.0f / float(Tune::AGILITY_UPKEEP);            // exactly one unit per tick
         rester.genome.agility = 0.0f;
         w.moved.assign(3, 0);
         w.moved[1] = 2;                                              // only the first worm moved: two steps
@@ -257,43 +256,48 @@ namespace th {
         w.metabolismPhase();
         check(s, moverBefore - mover.energy == upkeep + 1 + 2 * move && resterBefore - rester.energy == upkeep
             && w.flows.outUpkeep - before.outUpkeep == 2 * upkeep && w.flows.outAgility - before.outAgility == 1
-            && w.flows.outMove - before.outMove == 2 * move && mover.agilityCarry == 0 && w.validate().empty(),
+            && w.flows.outMove - before.outMove == 2 * move && w.validate().empty(),
             "a worm that took two steps pays upkeep + whole agility units + 2 x move cost (each booked in its own category); one that did not move pays upkeep only",
             w.validate());
     }
 
     /**
-     * The agility carry is a decimal holder, not a bank: agility costs agility * AGILITY_UPKEEP_MILLI
-     * milli-energy per tick (rounded); every tick all whole units owed are paid at once, and only a
-     * fraction below one unit (0..999 milli) is ever left over.
+     * Agility upkeep is agility * AGILITY_UPKEEP rounded to the nearest whole unit, charged in full every
+     * tick with nothing carried: the same amount each tick. A fraction below half a unit rounds to 0 (free),
+     * half a unit or more rounds up.
      */
-    static void testAgilityCarry(Stats& s) {
-        if (Tune::AGILITY_UPKEEP_MILLI <= 0) { check(s, false, "this test needs a positive AGILITY_UPKEEP_MILLI"); return; }
-        const float agilities[2] = { 1.0f, 2000.0f / float(Tune::AGILITY_UPKEEP_MILLI) + 0.4f / float(Tune::AGILITY_UPKEEP_MILLI) };   // slow; 2 units + 0.4 milli per tick
+    static void testAgilityCost(Stats& s) {
+        if (Tune::AGILITY_UPKEEP <= 0) { check(s, false, "this test needs a positive AGILITY_UPKEEP"); return; }
+        const float unit = 1.0f / float(Tune::AGILITY_UPKEEP);                 // the agility that costs exactly one unit
+        struct Case { float agility; int cost; };
+        const Case cases[] = {
+            { 1.0f,                   Tune::AGILITY_UPKEEP },                   // one whole unit of agility
+            { 2.0f * unit,            2 },
+            { 2.0f * unit + 0.3f * unit, 2 },                                   // 2.3 rounds down
+            { 2.0f * unit + 0.7f * unit, 3 },                                   // 2.7 rounds up
+            { 0.3f * unit,            0 },                                      // below half a unit: free
+        };
         std::string bad;
-        for (float a : agilities) {
+        for (const Case& c : cases) {
             World w = makeEater(10, 0, 0);
             Organism& o = w.orgs[0];
-            o.genome.agility = a;
-            const int milli = w.agilityCostMilli(o);
-            if (milli != int(std::lround(a * float(Tune::AGILITY_UPKEEP_MILLI)))) bad += "cost formula; ";
-            int carry = 0;
-            for (int t = 0; t < 5; ++t) {
+            o.genome.agility = c.agility;
+            if (w.agilityCost(o) != c.cost) bad += "cost of agility " + std::to_string(c.agility) + "; ";
+            for (int t = 0; t < 3; ++t) {
                 setEnergy(w, o, w.energyCapacity(o));                // never starves, whatever the tuning
                 const int before = o.energy;
+                const int64_t booked = w.flows.outAgility;
                 w.metabolismPhase();
-                const int owed = carry + milli;
-                carry = owed % 1000;
-                if (before - o.energy != w.upkeepCost(o) + owed / 1000 || o.agilityCarry != carry || carry < 0 || carry > 999)
-                    bad += "agility " + std::to_string(a) + " tick " + std::to_string(t) + "; ";
+                if (before - o.energy != w.upkeepCost(o) + c.cost || w.flows.outAgility - booked != c.cost)
+                    bad += "agility " + std::to_string(c.agility) + " tick " + std::to_string(t) + "; ";
             }
         }
-        check(s, bad.empty(), "agility costs agility * AGILITY_UPKEEP_MILLI milli per tick; whole units are paid every tick and the carry stays below one unit", bad);
+        check(s, bad.empty(), "agility costs agility * AGILITY_UPKEEP rounded to whole units, charged in full every tick", bad);
     }
 
     /**
      * HP3 ageing formulas. ageFactor = 2^(age / D) with D = AGE_DOUBLING x (1 + maintenance); the ageing
-     * cost is upkeep x 1000 x (factor - 1) + upkeep x 10 x MAINTENANCE_UPKEEP_PERCENT x maintenance
+     * cost is upkeep x (factor - 1) + upkeep x MAINTENANCE_UPKEEP_PERCENT / 100 x maintenance
      * milli-energy; effective agility = agility x factor^(-1 / AGILITY_DECAY_SLOWDOWN). Ages are whole
      * multiples of D, so the powers of two are exact.
      */
@@ -318,10 +322,9 @@ namespace th {
             const Organism& o = w.orgs[0];
             w.tick = c.age;
             const int upkeep = w.upkeepCost(o);
-            const double milli = upkeep * 1000.0 * (c.factor - 1.0)
-                + upkeep * 10.0 * Tune::MAINTENANCE_UPKEEP_PERCENT * double(c.maintenance);
-            const double agility = 2.0 * std::pow(c.factor, -1.0 / Tune::AGILITY_DECAY_SLOWDOWN);
-            if (w.ageFactor(o) != c.factor || w.ageCostMilli(o) != int(std::llround(milli))
+            const double cost = upkeep * (c.factor - 1.0)
+                + upkeep * Tune::MAINTENANCE_UPKEEP_PERCENT / 100.0 * double(c.maintenance);            const double agility = 2.0 * std::pow(c.factor, -1.0 / Tune::AGILITY_DECAY_SLOWDOWN);
+            if (w.ageFactor(o) != c.factor || w.ageCost(o) != int(std::llround(cost))
                 || std::fabs(w.effectiveAgility(o) - agility) > 1e-5)
                 bad += std::string(c.name) + "; ";
         }
@@ -329,8 +332,8 @@ namespace th {
     }
 
     /**
-     * HP3 ageing is paid in METABOLISM after upkeep and before agility, booked as outAge, with only the
-     * fraction below one unit carried in ageCarry; tickBill reserves it for movement; health pays what
+     * HP3 ageing is paid in METABOLISM after upkeep and before agility, booked as outAge, in whole units 
+     * charged in full every tick (nothing carried); tickBill reserves it for movement; health pays what
      * energy cannot. Maintenance 0.5 at birth costs upkeep x 125 milli per tick for this tuning, so the
      * carry case is checked against the formula, not a fixed number.
      */
@@ -354,7 +357,7 @@ namespace th {
         setEnergy(w, o, w.energyCapacity(o));
         const int full = o.energy;
         w.metabolismPhase();
-        const bool paid = full - o.energy == 2 * upkeep && w.flows.outAge == upkeep && o.ageCarry == 0 && w.validate().empty();
+        const bool paid = full - o.energy == 2 * upkeep && w.flows.outAge == upkeep && w.validate().empty();
 
         // With energy for its upkeep only, the surcharge comes out of health (tail first).
         World poor(12, 9);
@@ -365,22 +368,20 @@ namespace th {
         const bool fromHealth = q.alive && q.energy == 0 && poor.hpStarved == uint64_t(upkeep) && poor.flows.outAge == 0
             && poor.validate().empty();
 
-        // A fractional cost is carried, never banked: whole units paid each tick, the rest kept below 1000.
+        // A small maintenance cost is charged in full every tick: the same whole amount, nothing carried.
         World c(12, 9);
-        Organism& r = make(c, 0.001f);                                  // a tiny maintenance: well under one unit per tick
-        const int milli = c.ageCostMilli(r);
-        int carry = 0, units = 0;
-        bool carried = milli > 0 && milli < 1000;
-        for (int t = 0; t < 3 && carried; ++t) {
+        Organism& r = make(c, 0.05f);                                   // a small maintenance: a few units per tick
+        const int cost = c.ageCost(r);
+        bool whole = cost > 0;
+        for (int t = 0; t < 3 && whole; ++t) {
             setEnergy(c, r, c.energyCapacity(r));
             c.metabolismPhase();
-            units += (carry + milli) / 1000;
-            carry = (carry + milli) % 1000;
-            carried = r.ageCarry == carry && c.flows.outAge == units;
+            whole = c.flows.outAge == int64_t(t + 1) * cost;
         }
-        check(s, reserved && paid && fromHealth && carried,
-            "ageing is reserved by tickBill, paid after upkeep as outAge, carried below one unit, and paid from health when energy runs out",
-            std::string(reserved ? "" : "tickBill; ") + (paid ? "" : "paid; ") + (fromHealth ? "" : "health; ") + (carried ? "" : "carry"));
+        check(s, reserved && paid && fromHealth && whole,
+            "ageing is reserved by tickBill, paid after upkeep as outAge in whole units every tick, and paid from health when energy runs out",
+            std::string(reserved ? "" : "tickBill; ") + (paid ? "" : "paid; ") + (fromHealth ? "" : "health; ") + (whole ? "" : "whole units"));
+
     }
 
     // =================================================================================
@@ -406,7 +407,7 @@ namespace th {
                 w.moved[1] = 1;
                 return Split{ w.upkeepCost(o), 0, w.moveCost(o), 0 }; } },
             { "owes 2 agility units, energy == upkeep + 1: one unit from health", [](World& w, Organism& o) {
-                o.genome.agility = 2000.0f / float(Tune::AGILITY_UPKEEP_MILLI);
+                o.genome.agility = 2.0f / float(Tune::AGILITY_UPKEEP);
                 setEnergy(w, o, w.upkeepCost(o) + 1);
                 return Split{ w.upkeepCost(o), 1, 0, 1 }; } },
             { "0 energy: all of its upkeep from health", [](World& w, Organism& o) {
@@ -441,7 +442,7 @@ namespace th {
             w.metabolismPhase();
             if (spare == 1) lives = o.alive && o.hp[0] == 1 && w.starvations == 0 && w.validate().empty();
             else dies = !o.alive && o.deathCause == DeathCause::Starved && o.deathTick == w.tick && w.starvations == 1
-                && w.deaths == 1 && o.agilityCarry == 0 && w.grid.type[55] == T_EMPTY && w.grid.food[55] == 0 && w.validate().empty();
+                && w.deaths == 1 && w.grid.type[55] == T_EMPTY && w.grid.food[55] == 0 && w.validate().empty();
         }
         check(s, dies && lives, "a worm whose head's hp reaches exactly 0 starves (Starved, tile freed, nothing left); with 1 hp to spare it lives");
     }
@@ -718,7 +719,7 @@ namespace th {
         testBiteRule(s);                     testOnlyLivingHeadsEat(s);
         testEatBeforePaying(s);              testGrowthGate(s);
         testGrowCostFollowsTheNewSegment(s); testCostFormulas(s);
-        testMetabolismCharges(s);            testAgilityCarry(s);
+        testMetabolismCharges(s);            testAgilityCost(s);
         testAgeingCosts(s);                  testAgeingIsPaid(s);
         testShortfallFromHealth(s);          testStepsNeedEnergy(s);
         testGrowthKeepsTheStepPaid(s);       testSheddingFromTheTail(s);

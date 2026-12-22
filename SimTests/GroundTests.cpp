@@ -2,7 +2,7 @@
  * @file GroundTests.cpp
  * @brief Tests of the ground: everything that happens to food before a worm eats it.
  *
- *   A. Production and seeding: the production rate and its carry-over, saturation at FOOD_MAX,
+ *   A. Production and seeding: the production rate and its carry-over below one drop, saturation at FOOD_MAX,
  *      and seedFood.
  *   B. Diffusion: the heat-equation step (exact flows, edges, food under worms), conservation and
  *      the maximum principle, the rounding dead zone, and the diffusion interval.
@@ -43,9 +43,9 @@ namespace th {
         const int cells = 80 * 60, ticks = 100;                       // short enough that no tile fills up
         for (int t = 0; t < ticks; ++t) w.step();
         const int64_t unit = int64_t(Tune::FOOD_DROP) * 1000;
-        const int64_t milli = int64_t(Tune::FOOD_RATE) * cells * ticks;
-        const int64_t expected = (milli / unit) * Tune::FOOD_DROP;
-        check(s, w.flows.inProduction == expected && w.energyIn() == expected && w.foodAccum == milli % unit
+        const int64_t produced = int64_t(Tune::FOOD_RATE) * cells * ticks;
+        const int64_t expected = (produced / Tune::FOOD_DROP) * Tune::FOOD_DROP;
+        check(s, w.flows.inProduction == expected && w.energyIn() == expected && w.foodAccum == produced % Tune::FOOD_DROP
                  && w.foodEnergy() == expected && w.energyOut() == 0,
               "production over 100 ticks creates exactly the configured amount, carries the remainder, and puts it all on the ground",
               "expected " + std::to_string(expected) + ", got " + std::to_string(w.flows.inProduction));
@@ -61,7 +61,7 @@ namespace th {
         World w(20, 15);
         const int cells = 20 * 15;
         for (int i = 0; i < cells; ++i) setFood(w, size_t(i), Tune::FOOD_MAX - 1);
-        const int ticks = int(16LL * Tune::FOOD_DROP * 1000 / std::max(1, Tune::FOOD_RATE));   // about 16 drops per tile
+        const int ticks = int(16LL * Tune::FOOD_DROP / std::max(1, Tune::FOOD_RATE));   // about 16 drops per tile
         for (int t = 0; t < ticks; ++t) w.step();
         bool full = true;
         for (uint16_t f : w.grid.food) full = full && f == Tune::FOOD_MAX;
@@ -178,7 +178,7 @@ namespace th {
         on.environmentPhase();
         off.environmentPhase();
         const bool spreadOn = on.grid.food[size_t(center)] < 60, spreadOff = off.grid.food[size_t(center)] < 60;
-        check(s, int64_t(Tune::FOOD_RATE) * 81 < int64_t(Tune::FOOD_DROP) * 1000
+        check(s, int64_t(Tune::FOOD_RATE) * 81 < int64_t(Tune::FOOD_DROP)
                  && spreadOn == (Tune::DIFFUSION_INTERVAL > 0) && (Tune::DIFFUSION_INTERVAL == 1 || !spreadOff),
               "environmentPhase diffuses on tick 0 and not on tick 1 (unless the interval is 1, or diffusion is off)");
     }

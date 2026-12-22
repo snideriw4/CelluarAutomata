@@ -167,8 +167,6 @@ void World::kill(Organism& o, DeathCause cause) {
     o.alive = false;
     o.deathTick = tick;
     o.deathCause = cause;
-    o.agilityCarry = 0;                      // an unpaid fraction is not energy; nothing to account for
-    o.ageCarry = 0;
     ++deaths;
 }
 
@@ -252,10 +250,9 @@ int World::moveCost(const Organism& o) const {
 int World::tickBill(const Organism& o, int steps, uint8_t added) const {
     const bool grows = added != T_EMPTY;
     const int upkeep = upkeepCost(o) + (grows ? Tune::UPKEEP[added] : 0);
-    const int agilityUnits = (o.agilityCarry + agilityCostMilli(o)) / 1000;     // what METABOLISM will owe, carry unchanged
-    const int ageUnits = (o.ageCarry + ageCostMilliFor(o, upkeep)) / 1000;      // likewise, priced on the (grown) body's upkeep
+    const int age = ageCostFor(o, upkeep);                                      // priced on the (grown) body's upkeep
     const int move = moveCostFor(int(o.body.size()) + (grows ? 1 : 0), moverCount(o) + (added == T_MOVER ? 1 : 0));
-    return upkeep + ageUnits + agilityUnits + move * steps;
+    return upkeep + age + agilityCost(o) + move * steps;
 }
 
 int World::moverCount(const Organism& o) const {
@@ -266,8 +263,8 @@ int World::moverCount(const Organism& o) const {
     return movers;
 }
 
-int World::agilityCostMilli(const Organism& o) const {
-    return int(std::lround(effectiveAgility(o) * float(Tune::AGILITY_UPKEEP_MILLI)));   // HP3: paid on what it can still use
+int World::agilityCost(const Organism& o) const {
+    return int(std::lround(effectiveAgility(o) * float(Tune::AGILITY_UPKEEP)));   // HP3: paid on what it can still use
 }
 
 double World::ageFactor(const Organism& o) const {
@@ -286,15 +283,14 @@ int World::fullHealth(const Organism& o) const {
     return full;
 }
 
-int World::ageCostMilliFor(const Organism& o, int upkeep) const {
-    const double surcharge = double(upkeep) * 1000.0 * (ageFactor(o) - 1.0);
-    const double maintenance = double(upkeep) * 10.0 * Tune::MAINTENANCE_UPKEEP_PERCENT * double(o.genome.maintenance);
-    const double milli = std::min(surcharge + maintenance, double(Tune::AGE_COST_MILLI_CAP));
-    return int(std::llround(milli));
+int World::ageCostFor(const Organism& o, int upkeep) const {
+    const double surcharge = double(upkeep) * (ageFactor(o) - 1.0);
+    const double maintenance = double(upkeep) * Tune::MAINTENANCE_UPKEEP_PERCENT / 100.0 * double(o.genome.maintenance);
+    return int(std::llround(std::min(surcharge + maintenance, double(Tune::AGE_COST_CAP))));
 }
 
-int World::ageCostMilli(const Organism& o) const {
-    return ageCostMilliFor(o, upkeepCost(o));
+int World::ageCost(const Organism& o) const {
+    return ageCostFor(o, upkeepCost(o));
 }
 
 float World::effectiveAgility(const Organism& o) const {
@@ -585,14 +581,9 @@ void World::metabolismPhase() {
         Organism& o = orgs[id - 1];
         if (!o.alive) continue;
         const int steps = (id < moved.size()) ? int(moved[id]) : 0;           // steps taken this tick
-        // Agility upkeep: whole units are owed now; only the fraction (< 1000 milli) is carried.
-        const int agilityMilli = o.agilityCarry + agilityCostMilli(o);
-        o.agilityCarry = agilityMilli % 1000;
-        const int ageMilli = o.ageCarry + ageCostMilli(o);                  // HP3: ageing + maintenance, same carry rule
-        o.ageCarry = ageMilli % 1000;
         const int owedUpkeep = upkeepCost(o);
-        const int owedAge = ageMilli / 1000;
-        const int owedAgility = agilityMilli / 1000;
+        const int owedAge = ageCost(o);                                       // HP3: ageing + maintenance, whole units
+        const int owedAgility = agilityCost(o);
         const int owedMove = moveCost(o) * steps;                             // every step pays
         // Pay from energy in the order upkeep -> agility -> movement, as far as it goes. All of it is heat.
         int left = o.energy;
@@ -689,10 +680,9 @@ void World::environmentPhase() {
         diffuseFood();
 
     const int cells = grid.w * grid.h;
-    const int64_t dropUnit = int64_t(Tune::FOOD_DROP) * 1000;      // milli-energy per drop
     foodAccum += int64_t(Tune::FOOD_RATE) * cells;
-    const int64_t drops = foodAccum / dropUnit;
-    foodAccum -= drops * dropUnit;
+    const int64_t drops = foodAccum / Tune::FOOD_DROP;
+    foodAccum -= drops * Tune::FOOD_DROP;
     const bool uniform = (drops > 0) ? buildFertilityPrefix() : true;
     for (int64_t d = 0; d < drops; ++d) {
         const size_t tile = uniform ? size_t(rng() % uint32_t(cells))   // the original pick: old seeds replay
@@ -790,9 +780,6 @@ std::string World::validate() const {
                 return who + " is dead but still has body/hp entries (I1/I3)";
             if (o.energy != 0)
                 return who + " is dead but still holds energy " + std::to_string(o.energy) + " (I13)";
-            if (o.agilityCarry != 0 || o.ageCarry != 0)
-                return who + " is dead but still has agilityCarry " + std::to_string(o.agilityCarry) +
-                " / ageCarry " + std::to_string(o.ageCarry) + " (I13)";
             if (o.deathCause == DeathCause::Alive || o.deathTick < o.birthTick || o.deathTick > tick)
                 return who + " is dead but has an invalid death record (deathTick " + std::to_string(o.deathTick) +
                 ", cause " + std::to_string(int(o.deathCause)) + ") (I16)";
@@ -890,10 +877,6 @@ std::string World::validate() const {
         if (o.energy < 0 || o.energy > capacity)
             return who + ": energy " + std::to_string(o.energy) + " is outside 0.." +
             std::to_string(capacity) + " (I13)";
-        if (o.agilityCarry < 0 || o.agilityCarry > 999)
-            return who + ": agilityCarry " + std::to_string(o.agilityCarry) + " is outside 0..999 (I13)";
-        if (o.ageCarry < 0 || o.ageCarry > 999)
-            return who + ": ageCarry " + std::to_string(o.ageCarry) + " is outside 0..999 (I13)";
     }
 
     // ---- B2. living list (I19), before anything that sums energy over it ----
@@ -956,10 +939,9 @@ std::string World::validate() const {
         return "movement was paid from health: movesOnCredit is " + std::to_string(movesOnCredit) + " (I18)";
 
     // ---- F. food production carry-over (I14) ----
-    const int64_t dropUnit = int64_t(Tune::FOOD_DROP) * 1000;
-    if (foodAccum < 0 || foodAccum >= dropUnit)
+    if (foodAccum < 0 || foodAccum >= Tune::FOOD_DROP)
         return "food accumulator " + std::to_string(foodAccum) + " is outside 0.." +
-        std::to_string(dropUnit - 1) + " (I14)";
+        std::to_string(Tune::FOOD_DROP - 1) + " (I14)";
 
     // ---- G. fertility is normalized (I17) ----
     uint64_t fertilitySum = 0;

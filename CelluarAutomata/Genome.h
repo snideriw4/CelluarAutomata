@@ -21,7 +21,7 @@
  * Behavior: `moveWeight[]` weighs the MOVE_OPTIONS choices a worm has each tick: the
  * six directions relative to its facing (0 straight, 1 60L, 2 120L, 3 backward,
  * 4 120R, 5 60R) and STAY (do not move). `agility` is its contest strength
- * (World::decide), paid for every tick in agility upkeep (World::agilityCostMilli),
+ * (World::decide), paid for every tick in agility upkeep (World::agilityCost),
  * and `biteSize` the most energy its head eats per tick (World::eatPhase).
  * 
  * Reproduction: a worm may lay an egg once its body is at least `matureLength` segments, 
@@ -34,7 +34,7 @@
  * health is below `healThreshold` percent of full, it heals up to `healRate` hp per tick
  * (World::healPhase), paying Tune::HEAL_ENERGY_PER_HP energy per point.
  * Ageing: a worm ages on doubling time Tune::AGE_DOUBLING x (1 + maintenance); 
- * maintenance costs upkeep every tick (World::ageCostMilli).
+ * maintenance costs upkeep every tick (World::ageCost).
  * 
  * @warning Must satisfy I10 (World.h): period 1..PATTERN_SLOTS, growInterval >= 1,
  *          targetLength >= 1, 1 <= matureLength <= targetLength, growThreshold, 
