@@ -43,7 +43,7 @@ struct Config {
     uint32_t firstSeed = 1000;
     int infantAge = 50;                // deaths younger than this many ticks are infant deaths
     std::string map = "all";           // a preset name, or "all"
-    std::string out = "calibration_HP4.csv";
+    std::string out = "calibration_E.csv";
     int validate = 0;                  // run World::validate() every this many ticks; 0 = never
 };
 
