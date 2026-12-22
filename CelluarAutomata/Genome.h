@@ -45,18 +45,20 @@
  *       random() draws from the ranges in Tuning.h.
  */
 struct Genome {
-    static constexpr int PATTERN_SLOTS = 4;     // size of pattern[]; period is 1..PATTERN_SLOTS
+    static constexpr int PATTERN_SLOTS = 5;     // size of pattern[]; period is 1..PATTERN_SLOTS
     static constexpr int DIRECTIONS    = 6;     // relative directions: moveWeight[0..5]
     static constexpr int STAY          = 6;     // index of the "do not move" choice in moveWeight[]
     static constexpr int MOVE_OPTIONS  = 7;     // DIRECTIONS + STAY: the size of moveWeight[]
     static_assert(STAY == DIRECTIONS && MOVE_OPTIONS == DIRECTIONS + 1, "STAY must be the last move option");
+    /** Positions compared by distance(): the least common multiple of every period 1..PATTERN_SLOTS (12). */
+    static constexpr int PATTERN_CYCLE = 12;
 
     uint8_t  headType = T_HEAD;                 // type of segment 0
     uint8_t  tailType = T_TAIL;                 // type of the last segment (bodies of 2 or more)
 
     // Genes
     uint8_t  period = 1;                        // how many pattern[] slots repeat (1..PATTERN_SLOTS)
-    uint8_t  pattern[PATTERN_SLOTS] = { T_MOVER, T_MOVER, T_MOVER, T_MOVER };   // middle-segment types
+    uint8_t  pattern[PATTERN_SLOTS] = { T_MOVER, T_MOVER, T_MOVER, T_MOVER, T_MOVER };   // middle-segment types
     uint8_t  targetLength = 10;                 // the worm stops growing at this many segments
     uint8_t  growInterval = 2;                  // at least this many ticks between segments, counted per worm from birth or its last growth
     uint8_t  growThreshold = 50;                // growth needs energy >= this percent of capacity (and the growth cost affordable)
@@ -68,7 +70,7 @@ struct Genome {
     uint16_t eggEnergy = 1000;                    // energy the parent gives each egg (>= 1)
     float    moveWeight[MOVE_OPTIONS] = { 1, 1, 1, 1, 1, 1, 1 };   // [0..5] directions relative to facing, [STAY] stay put
     uint8_t  healThreshold = 50;                // heals only while total health is below this percent of full (0..100)
-    uint8_t  healRate = 0;                      // most hp healed per tick, paying Tune::HEAL_ENERGY_PER_HP each (0 = never heals)
+    uint16_t  healRate = 0;                      // most hp healed per tick, paying Tune::HEAL_ENERGY_PER_HP each (0 = never heals)
     float    maintenance = 0.0f;                // ages on doubling time AGE_DOUBLING x (1 + maintenance), at a per-tick cost (HP3)
 
     /**
@@ -139,4 +141,26 @@ struct Genome {
      * Called by: World's reproduction phase (from R4), tests.
      */
     void mutate(std::mt19937& rng);
+
+    /**
+     * @brief How different two genomes are: 0 for identical bodies and behavior, 1 for genomes at
+     *        opposite ends of every gene limit. The weighted mean of one term per gene (weights in
+     *        Tune::DISTANCE_WEIGHT), each term in 0..1:
+     *   - pattern:   share of the middle-segment positions whose type differs, over one full cycle
+     *                of both patterns (PATTERN_CYCLE positions). Compares the body the genes build,
+     *                so unused slots and equivalent periods ({M} vs {M,M}) count as identical.
+     *   - amounts:   targetLength, matureLength, growInterval, biteSize, layInterval, eggEnergy,
+     *                healRate. |ln(a+1) - ln(b+1)| / ln((limit[1]+1) / (limit[0]+1)): these mutate in
+     *                proportional steps, so doubling counts the same at any size.
+     *   - levels:    growThreshold, layThreshold, healThreshold, agility, maintenance.
+     *                |a - b| / (limit[1] - limit[0]).
+     *   - moveWeight: the mean of the seven level terms, so the move choices count as one gene.
+     * Terms are capped at 1, so a hand-made genome outside the gene limits stays in range.
+     * Head and tail types never mutate and are not compared.
+     * @return 0..1; symmetric; 0 when a == b.
+     * @note Pure: no rng draws (I11), no effect on the simulation by itself.
+     *       New genes (the mind module) add their own term and weight.
+     * Called by: (S2) World's reproduction phase, to decide when an egg founds a new family; tests.
+     */
+    static double distance(const Genome& a, const Genome& b);
 };

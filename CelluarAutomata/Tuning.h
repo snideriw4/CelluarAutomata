@@ -5,7 +5,7 @@
  *
  * Sections follow the tick:  1 helpers · 2 segment tables · 3 ground · 4 birth and growth ·
  * 5 movement and contests · 6 metabolism · 7 health · 8 ageing · 9 reproduction and mutation ·
- * 10 genes · 11 display · 12 checks (one block per section above).
+ * 10 genes and gene distance · 11 display · 12 checks (one block per section above).
  *
  * Units: energy, hp and food are integers, 100x the original unit (E1), so every per-tick cost is a
  * whole number charged in full each tick, with no fractions carried (E2); health pays 1 hp per energy
@@ -14,6 +14,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include "CellType.h"
 
 namespace Tune {
@@ -97,13 +98,13 @@ inline constexpr int AGE_COST_CAP = 1000000;      // overflow guard, far beyond 
 
 // ==================================================================== 9. reproduction and mutation (World::layPhase, Genome::mutate)
 inline constexpr int   LAY_COST      = 2500;    // energy lost per egg, on top of the eggEnergy handed to the child
-inline constexpr float MUTATION_RATE = 0.10f;   // chance that each gene (each pattern slot, each move weight) mutates
+inline constexpr float MUTATION_RATE = 0.05f;   // chance that each gene (each pattern slot, each move weight) mutates
 inline constexpr float MUTATION_STEP = 0.05f;   // int gene: step up to max(1, STEP x value); float gene: up to STEP x start[1]
 
 // ==================================================================== 10. genes (Genome::random draws from start; Genome::mutate clamps to limit)
 // Evolutionary bounds. I10 (World.h) is the looser rule the code needs to run, so hand-made test
 // genomes may sit outside these; nothing random or mutated can.
-//                                                     start (founders)      limit (evolution)
+//                                                 start (founders)      limit (evolution)
 inline constexpr GeneRange<int>   LENGTH         { {  3,  14 },          {  3,   40 } };              // targetLength, segments
 inline constexpr GeneRange<int>   MATURE_LENGTH  { {  3,  LENGTH.start[1] }, { 3, LENGTH.limit[1] } }; // only [0] is used: the top is the worm's own targetLength
 inline constexpr GeneRange<int>   GROW_INTERVAL  { {  3,   5 },          {  1,   50 } };              // ticks between growths
@@ -118,6 +119,34 @@ inline constexpr GeneRange<int>   HEAL_THRESHOLD { { 40, 100 },          {  0,  
 inline constexpr GeneRange<int>   HEAL_RATE      { { 100, 500 },         {  0,  5000 } };             // most hp healed per tick
 inline constexpr GeneRange<float> MAINTENANCE    { { 0.0f, 1.0f },       { 0.0f, 4.0f } };            // slows ageing at a per-tick cost (section 8)
 inline constexpr float MOVE_WEIGHT_BONUS = 3.0f;   // added to one random move choice of each founder (forward, sideways or stay)
+
+// Gene distance (Genome::distance): the weighted mean of one 0..1 term per gene. A weight sets how
+// much a difference in that gene counts toward two genomes being different; 0 ignores the gene.
+struct DistanceWeights {
+    float pattern, targetLength, matureLength, growInterval, growThreshold, agility, moveWeight,
+        biteSize, layThreshold, layInterval, eggEnergy, healThreshold, healRate, maintenance;
+};
+inline constexpr DistanceWeights DISTANCE_WEIGHT{
+    1.0f,   // pattern        (the middle-segment types the body is built from)
+    1.0f,   // targetLength
+    1.0f,   // matureLength
+    1.0f,   // growInterval
+    1.0f,   // growThreshold
+    1.0f,   // agility
+    1.0f,   // moveWeight     (all seven move choices together)
+    1.0f,   // biteSize
+    1.0f,   // layThreshold
+    1.0f,   // layInterval
+    1.0f,   // eggEnergy
+    1.0f,   // healThreshold
+    1.0f,   // healRate
+    1.0f,   // maintenance
+};
+/** Sum of the weights: the divisor of Genome::distance's weighted mean. */
+constexpr float totalWeight(const DistanceWeights& w) {
+    return w.pattern + w.targetLength + w.matureLength + w.growInterval + w.growThreshold + w.agility + w.moveWeight
+        + w.biteSize + w.layThreshold + w.layInterval + w.eggEnergy + w.healThreshold + w.healRate + w.maintenance;
+}
 
 // ==================================================================== 11. display (never read by the simulation's rules)
 inline constexpr float LINEAGE_DRIFT_DEGREES = 6.0f;   // each egg's hue = its parent's +/- up to this
@@ -199,7 +228,7 @@ static_assert(HEAL_ENERGY_PER_HP >= 1, "healing must cost at least what health p
 // ---- 8. ageing ----
 static_assert(AGE_DOUBLING >= 1 && MAINTENANCE_UPKEEP_PERCENT >= 0 && AGILITY_DECAY_SLOWDOWN >= 1,
     "ageing parameters must be positive");
-static_assert(double(UPKEEP[T_HEAD] + 1) * 1000.0 * 10.0 * MAINTENANCE_UPKEEP_PERCENT * MAINTENANCE.limit[1] < 1.0e9,
+static_assert(double(UPKEEP[T_HEAD] + 1) * MAINTENANCE_UPKEEP_PERCENT * MAINTENANCE.limit[1] < 1.0e9,
     "the maintenance cost must stay far from int overflow");
 static_assert(AGE_COST_CAP >= 1 && double(UPKEEP[T_HEAD] + 1) * MAINTENANCE_UPKEEP_PERCENT / 100.0 * MAINTENANCE.limit[1] < 1.0e6,
     "the maintenance cost must stay far from int overflow");
@@ -230,7 +259,13 @@ static_assert(nested(EGG_ENERGY) && within(EGG_ENERGY.limit, 1, CAPACITY[T_HEAD]
 static_assert(nested(HEAL_THRESHOLD) && within(HEAL_THRESHOLD.limit, 0, 100), "healThreshold: nested and a percentage (I10)");
 static_assert(nested(HEAL_RATE) && within(HEAL_RATE.limit, 0, 65535), "healRate: nested and fits a uint16_t");
 static_assert(nested(MAINTENANCE) && within(MAINTENANCE.limit, 0, 1e9), "maintenance: nested and never negative (I10)");
-
+constexpr bool distanceWeightsValid(const DistanceWeights& w) {
+    for (float x : { w.pattern, w.targetLength, w.matureLength, w.growInterval, w.growThreshold, w.agility, w.moveWeight,
+        w.biteSize, w.layThreshold, w.layInterval, w.eggEnergy, w.healThreshold, w.healRate, w.maintenance })
+        if (!(x >= 0.0f)) return false;
+    return totalWeight(w) > 0.0f;
+}
+static_assert(distanceWeightsValid(DISTANCE_WEIGHT), "distance weights are never negative and at least one is positive");
 // ---- 11. display ----
 static_assert(LINEAGE_DRIFT_DEGREES >= 0.0f && LINEAGE_DRIFT_DEGREES <= 180.0f, "lineage drift is 0..180 degrees");
 

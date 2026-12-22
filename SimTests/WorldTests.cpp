@@ -4,7 +4,7 @@
  *        bookkeeping.
  *
  *   A. Geometry and genomes: hex neighbors (I9), body decoding (I4), random genomes against
- *      their starting ranges, and mutation against the gene limits (I10, Tuning.h).
+ *      their starting ranges, and mutation against the gene limits (I10, Tuning.h), and gene distance.
  *   B. Spawning and clear: newborn endowment, crowded spawning, spawned lineage (I16), clear().
  *   C. Movement: step budgets, rounds on the updated world (I8), growth once per tick, grazing
  *      on tiles passed through, and the stay option.
@@ -21,6 +21,8 @@
 #include <set>
 #include <string>
 #include <vector>
+#include <cmath>
+#include <initializer_list>
 
 namespace th {
 
@@ -175,7 +177,8 @@ namespace th {
         edge.layThreshold = Tune::LAY_THRESHOLD.limit[0]; edge.biteSize = Tune::BITE.limit[0];
         edge.agility = Tune::AGILITY.limit[1]; edge.layInterval = uint16_t(Tune::LAY_INTERVAL.limit[1]);
         edge.eggEnergy = uint16_t(Tune::EGG_ENERGY.limit[1]);
-        edge.healThreshold = uint8_t(Tune::HEAL_THRESHOLD.limit[1]); edge.healRate = uint8_t(Tune::HEAL_RATE.limit[0]);
+        edge.healThreshold = uint8_t(Tune::HEAL_THRESHOLD.limit[1]); 
+        edge.healRate = uint16_t(Tune::HEAL_RATE.limit[0]);
         edge.maintenance = Tune::MAINTENANCE.limit[1];
         for (float& x : edge.moveWeight) x = Tune::MOVE_WEIGHT.limit[1];
         if (problem.empty()) problem = genomeProblem(edge);
@@ -208,6 +211,112 @@ namespace th {
               "an integer gene and a pattern slot each change at about MUTATION_RATE (a mutated slot always changes type)",
               "targetLength " + std::to_string(lengthChanged) + ", pattern[0] " + std::to_string(slotChanged) + " of " + std::to_string(N));
         check(s, headOrTail == 0, "head and tail types never mutate");
+    }
+
+    /**
+     * Genome::distance: 0 against itself, symmetric, within 0..1; each gene alone contributes
+     * weight x term / total weight with the documented term (amounts on a log scale, levels linear,
+     * the seven move weights as one gene, the pattern as the share of differing positions); the
+     * pattern compares the body built (equivalent periods and unused slots count as equal); genomes at
+     * opposite ends of every limit are exactly 1 apart; one mutation moves a genome far less than
+     * two random founders differ.
+     */
+    static void testGenomeDistance(Stats& s) {
+        std::mt19937 rng(91);
+        bool basic = true;
+        double founderSum = 0.0;
+        const int pairs = 300;
+        for (int n = 0; n < pairs; ++n) {
+            const Genome a = Genome::random(rng), b = Genome::random(rng);
+            const double ab = Genome::distance(a, b);
+            basic = basic && Genome::distance(a, a) == 0.0 && ab == Genome::distance(b, a) && ab >= 0.0 && ab <= 1.0;
+            founderSum += ab;
+        }
+        check(s, basic, "distance is 0 against itself, symmetric, and within 0..1");
+
+        // One gene at a time, against the default genome.
+        const Tune::DistanceWeights& w = Tune::DISTANCE_WEIGHT;
+        const double total = double(Tune::totalWeight(w));
+        auto amount = [](double a, double b, double lo, double hi) { return std::fabs(std::log((a + 1) / (b + 1))) / std::log((hi + 1) / (lo + 1)); };
+        auto level = [](double a, double b, double lo, double hi) { return std::fabs(a - b) / (hi - lo); };
+        struct Case { const char* name; float Tune::DistanceWeights::* weight; void (*edit)(Genome&); double term; };
+        const Genome base;
+        const Case cases[] = {
+            { "pattern",       &Tune::DistanceWeights::pattern,       [](Genome& g) { g.period = 2; g.pattern[1] = T_STORAGE; },  0.5 },
+            { "targetLength",  &Tune::DistanceWeights::targetLength,  [](Genome& g) { g.targetLength = 20; },  amount(20, base.targetLength, Tune::LENGTH.limit[0], Tune::LENGTH.limit[1]) },
+            { "matureLength",  &Tune::DistanceWeights::matureLength,  [](Genome& g) { g.matureLength = 5; },   amount(5, base.matureLength, Tune::MATURE_LENGTH.limit[0], Tune::MATURE_LENGTH.limit[1]) },
+            { "growInterval",  &Tune::DistanceWeights::growInterval,  [](Genome& g) { g.growInterval = 8; },   amount(8, base.growInterval, Tune::GROW_INTERVAL.limit[0], Tune::GROW_INTERVAL.limit[1]) },
+            { "growThreshold", &Tune::DistanceWeights::growThreshold, [](Genome& g) { g.growThreshold = 80; }, level(80, base.growThreshold, Tune::GROW_THRESHOLD.limit[0], Tune::GROW_THRESHOLD.limit[1]) },
+            { "agility",       &Tune::DistanceWeights::agility,       [](Genome& g) { g.agility = 2.5f; },     level(2.5, base.agility, Tune::AGILITY.limit[0], Tune::AGILITY.limit[1]) },
+            { "moveWeight",    &Tune::DistanceWeights::moveWeight,    [](Genome& g) { g.moveWeight[Genome::STAY] = 3.0f; },
+                                                                       level(3.0, base.moveWeight[Genome::STAY], Tune::MOVE_WEIGHT.limit[0], Tune::MOVE_WEIGHT.limit[1]) / Genome::MOVE_OPTIONS },
+            { "biteSize",      &Tune::DistanceWeights::biteSize,      [](Genome& g) { g.biteSize = 4000; },    amount(4000, base.biteSize, Tune::BITE.limit[0], Tune::BITE.limit[1]) },
+            { "layThreshold",  &Tune::DistanceWeights::layThreshold,  [](Genome& g) { g.layThreshold = 35; },  level(35, base.layThreshold, Tune::LAY_THRESHOLD.limit[0], Tune::LAY_THRESHOLD.limit[1]) },
+            { "layInterval",   &Tune::DistanceWeights::layInterval,   [](Genome& g) { g.layInterval = 500; },  amount(500, base.layInterval, Tune::LAY_INTERVAL.limit[0], Tune::LAY_INTERVAL.limit[1]) },
+            { "eggEnergy",     &Tune::DistanceWeights::eggEnergy,     [](Genome& g) { g.eggEnergy = 2000; },   amount(2000, base.eggEnergy, Tune::EGG_ENERGY.limit[0], Tune::EGG_ENERGY.limit[1]) },
+            { "healThreshold", &Tune::DistanceWeights::healThreshold, [](Genome& g) { g.healThreshold = 90; }, level(90, base.healThreshold, Tune::HEAL_THRESHOLD.limit[0], Tune::HEAL_THRESHOLD.limit[1]) },
+            { "healRate",      &Tune::DistanceWeights::healRate,      [](Genome& g) { g.healRate = 300; },     amount(300, base.healRate, Tune::HEAL_RATE.limit[0], Tune::HEAL_RATE.limit[1]) },
+            { "maintenance",   &Tune::DistanceWeights::maintenance,   [](Genome& g) { g.maintenance = 1.0f; }, level(1.0, base.maintenance, Tune::MAINTENANCE.limit[0], Tune::MAINTENANCE.limit[1]) },
+        };
+        std::string bad;
+        for (const Case& c : cases) {
+            Genome g = base;
+            c.edit(g);
+            const double expect = double(w.*c.weight) * c.term / total;
+            if (std::fabs(Genome::distance(base, g) - expect) > 1e-9 || (w.*c.weight > 0.0f && !(expect > 0.0)))
+                bad += std::string(c.name) + " " + std::to_string(Genome::distance(base, g)) + " vs " + std::to_string(expect) + "; ";
+        }
+        check(s, bad.empty(), "each gene alone contributes weight x its term / total weight (amounts log scale, levels linear, move weights as one gene)", bad);
+
+        // The pattern compares the body built, not the slots stored.
+        auto patterned = [](int period, std::initializer_list<uint8_t> slots) {
+            Genome g; g.period = uint8_t(period);
+            int i = 0; for (uint8_t t : slots) g.pattern[i++] = t;
+            return g;
+            };
+        const Genome m1 = patterned(1, { T_MOVER, T_OFFENSE, T_OFFENSE, T_OFFENSE });   // slots 1..3 unused
+        const Genome m2 = patterned(2, { T_MOVER, T_MOVER, T_DEFENSE, T_DEFENSE });     // {M,M}: the same body
+        const Genome ms2 = patterned(2, { T_MOVER, T_STORAGE, T_MOVER, T_MOVER });
+        const Genome ms4 = patterned(4, { T_MOVER, T_STORAGE, T_MOVER, T_STORAGE });   // {M,S,M,S}: the same as {M,S}
+        const Genome msd3 = patterned(3, { T_MOVER, T_STORAGE, T_DEFENSE, T_MOVER });  // differs from {M} at 8 of 12
+        const double pw = double(w.pattern) / total;
+        const bool pattern = Genome::distance(m1, m2) == 0.0 && Genome::distance(ms2, ms4) == 0.0
+            && std::fabs(Genome::distance(m1, msd3) - pw * 8.0 / 12.0) < 1e-9;
+        check(s, pattern, "the pattern term compares the body built: unused slots and equivalent periods count as equal");
+
+        // Opposite ends of every limit, every pattern position different: exactly 1.
+        Genome lo, hi;
+        lo.period = 1; lo.pattern[0] = T_MOVER;  hi.period = 1; hi.pattern[0] = T_STORAGE;
+        lo.targetLength = uint8_t(Tune::LENGTH.limit[0]);             hi.targetLength = uint8_t(Tune::LENGTH.limit[1]);
+        lo.matureLength = uint8_t(Tune::MATURE_LENGTH.limit[0]);      hi.matureLength = uint8_t(Tune::MATURE_LENGTH.limit[1]);
+        lo.growInterval = uint8_t(Tune::GROW_INTERVAL.limit[0]);      hi.growInterval = uint8_t(Tune::GROW_INTERVAL.limit[1]);
+        lo.growThreshold = uint8_t(Tune::GROW_THRESHOLD.limit[0]);    hi.growThreshold = uint8_t(Tune::GROW_THRESHOLD.limit[1]);
+        lo.agility = Tune::AGILITY.limit[0];                          hi.agility = Tune::AGILITY.limit[1];
+        for (int i = 0; i < Genome::MOVE_OPTIONS; ++i) { lo.moveWeight[i] = Tune::MOVE_WEIGHT.limit[0]; hi.moveWeight[i] = Tune::MOVE_WEIGHT.limit[1]; }
+        lo.biteSize = uint16_t(Tune::BITE.limit[0]);                  hi.biteSize = uint16_t(Tune::BITE.limit[1]);
+        lo.layThreshold = uint8_t(Tune::LAY_THRESHOLD.limit[0]);      hi.layThreshold = uint8_t(Tune::LAY_THRESHOLD.limit[1]);
+        lo.layInterval = uint16_t(Tune::LAY_INTERVAL.limit[0]);       hi.layInterval = uint16_t(Tune::LAY_INTERVAL.limit[1]);
+        lo.eggEnergy = uint16_t(Tune::EGG_ENERGY.limit[0]);           hi.eggEnergy = uint16_t(Tune::EGG_ENERGY.limit[1]);
+        lo.healThreshold = uint8_t(Tune::HEAL_THRESHOLD.limit[0]);    hi.healThreshold = uint8_t(Tune::HEAL_THRESHOLD.limit[1]);
+        lo.healRate = uint16_t(Tune::HEAL_RATE.limit[0]);             hi.healRate = uint16_t(Tune::HEAL_RATE.limit[1]);
+        lo.maintenance = Tune::MAINTENANCE.limit[0];                  hi.maintenance = Tune::MAINTENANCE.limit[1];
+        Genome beyond = hi; beyond.targetLength = 255; beyond.biteSize = 65535;     // hand-made, past the limits
+        check(s, std::fabs(Genome::distance(lo, hi) - 1.0) < 1e-9 && Genome::distance(lo, beyond) <= 1.0,
+            "genomes at opposite ends of every limit are exactly 1 apart; terms are capped, so nothing exceeds 1");
+
+        // Scale: one mutation is a small step next to the gap between two random founders.
+        double childSum = 0.0;
+        const int children = 500;
+        for (int n = 0; n < children; ++n) {
+            const Genome parent = Genome::random(rng);
+            Genome child = parent;
+            child.mutate(rng);
+            childSum += Genome::distance(parent, child);
+        }
+        const double founderMean = founderSum / pairs, childMean = childSum / children;
+        std::printf("  distance: random founders %.4f apart on average; one mutation %.4f\n", founderMean, childMean);
+        check(s, childMean < 0.25 * founderMean, "one mutation moves a genome far less than two random founders differ",
+            "founders " + std::to_string(founderMean) + ", one mutation " + std::to_string(childMean));
     }
 
     // =================================================================================
@@ -479,6 +588,7 @@ namespace th {
         testTypeAt(s);
         testRandomGenomes(s);
         testMutation(s);
+        testGenomeDistance(s);
         testSpawning(s);
 		testLivingList(s);
         testClear(s);

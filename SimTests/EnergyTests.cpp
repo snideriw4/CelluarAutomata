@@ -627,7 +627,7 @@ namespace th {
             World w(12, 9);
             const int p = w.grid.idx(7, 4);
             Genome g = makeGenome({ T_MOVER }, 6, Moves::Never);
-            g.healRate = uint8_t(c.rate);
+            g.healRate = uint16_t(c.rate);
             placeWorm(w, p, 0, g, lineFrom(w, p, 3, 3));                                // H M M T
             Organism& o = w.orgs[0];
             o.hp = c.hp;
