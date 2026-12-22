@@ -50,8 +50,6 @@ struct Genome {
     static constexpr int STAY          = 6;     // index of the "do not move" choice in moveWeight[]
     static constexpr int MOVE_OPTIONS  = 7;     // DIRECTIONS + STAY: the size of moveWeight[]
     static_assert(STAY == DIRECTIONS && MOVE_OPTIONS == DIRECTIONS + 1, "STAY must be the last move option");
-    /** Positions compared by distance(): the least common multiple of every period 1..PATTERN_SLOTS (12). */
-    static constexpr int PATTERN_CYCLE = 12;
 
     uint8_t  headType = T_HEAD;                 // type of segment 0
     uint8_t  tailType = T_TAIL;                 // type of the last segment (bodies of 2 or more)
@@ -143,21 +141,19 @@ struct Genome {
     void mutate(std::mt19937& rng);
 
     /**
-     * @brief How different two genomes are: 0 for identical bodies and behavior, 1 for genomes at
-     *        opposite ends of every gene limit. The weighted mean of one term per gene (weights in
-     *        Tune::DISTANCE_WEIGHT), each term in 0..1:
-     *   - pattern:   share of the middle-segment positions whose type differs, over one full cycle
-     *                of both patterns (PATTERN_CYCLE positions). Compares the body the genes build,
-     *                so unused slots and equivalent periods ({M} vs {M,M}) count as identical.
-     *   - amounts:   targetLength, matureLength, growInterval, biteSize, layInterval, eggEnergy,
-     *                healRate. |ln(a+1) - ln(b+1)| / ln((limit[1]+1) / (limit[0]+1)): these mutate in
-     *                proportional steps, so doubling counts the same at any size.
-     *   - levels:    growThreshold, layThreshold, healThreshold, agility, maintenance.
-     *                |a - b| / (limit[1] - limit[0]).
-     *   - moveWeight: the mean of the seven level terms, so the move choices count as one gene.
-     * Terms are capped at 1, so a hand-made genome outside the gene limits stays in range.
-     * Head and tail types never mutate and are not compared.
-     * @return 0..1; symmetric; 0 when a == b.
+     * @brief Roughly how many mutation steps separate two genomes: the sum over every gene of its
+     *        difference in that gene's own mutation steps, times Tune::DISTANCE_WEIGHT for the gene.
+     *        Compares genes, not bodies: a period or slot change counts even where the body built
+     *        is the same, and a targetLength change counts only as a targetLength change.
+     *   - period and each pattern slot (used or not): period |a - b| steps; a slot that differs is 1 step.
+     *   - integer genes (period, lengths, intervals, thresholds, biteSize, eggEnergy, healRate) mutate by
+     *     up to max(1, MUTATION_STEP x value), so the steps between them are |u(a) - u(b)|, where
+     *     u(v) = v below K = 1 / MUTATION_STEP and K + K ln(v / K) above it (1 per unit while steps are 1,
+     *     then logarithmic once they grow with the value).
+     *   - float genes (agility, maintenance, each of the 7 move weights) mutate by up to
+     *     MUTATION_STEP x their mutation scale (the same scale mutate() uses), so |a - b| / that step.
+     * One mutation of one gene moves the distance by at most about 1 (times the gene's weight).
+     * @return >= 0, unbounded; symmetric; 0 when a == b.
      * @note Pure: no rng draws (I11), no effect on the simulation by itself.
      *       New genes (the mind module) add their own term and weight.
      * Called by: (S2) World's reproduction phase, to decide when an egg founds a new family; tests.

@@ -60,11 +60,11 @@
   *                  edge, so always check. HexGrid::idx() does no bounds checks.
   *                  moveWeight[Genome::STAY] is a choice, not a direction: it
   *                  never becomes a dir, a rel or an Intent.
-  *  I10 Genome.     period 1..4, growInterval >= 1, targetLength >= 1,
+  *  I10 Genome.     period 1..Genome::PATTERN_SLOTS, growInterval >= 1, targetLength >= 1,
   *                  1 <= matureLength <= targetLength, growThreshold, healThreshold, and
   *                  layThreshold <= 100, layInterval >= 1, eggEnergy >= 1,
   *                  agility and every moveWeight[] >= 0 and not NaN.
-  *                  A zero period or interval divides by zero; period > 4 reads
+  *                  A zero period or interval divides by zero; period > PATTERN_SLOTS reads
   *                  past pattern[]; a negative or NaN weight makes
   *                  std::discrete_distribution undefined.
   *                  These are STRUCTURAL rules (what the code needs). The narrower

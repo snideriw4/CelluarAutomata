@@ -21,12 +21,11 @@ static_assert(fits<decltype(Genome::targetLength)>(Tune::LENGTH.limit) && fits<d
 	&& fits<decltype(Genome::healThreshold)>(Tune::HEAL_THRESHOLD.limit) && fits<decltype(Genome::healRate)>(Tune::HEAL_RATE.limit),
 	"every integer gene's limits must fit its Genome field");
 
-// PATTERN_CYCLE must be a whole number of every period, so each pattern repeats exactly within it.
-constexpr bool cycleFitsEveryPeriod() {
-	for (int p = 1; p <= Genome::PATTERN_SLOTS; ++p) if (Genome::PATTERN_CYCLE % p != 0) return false;
-	return true;
-}
-static_assert(cycleFitsEveryPeriod(), "PATTERN_CYCLE must be a multiple of every period 1..PATTERN_SLOTS");
+// The mutation scale of each float gene: mutate() steps it by up to MUTATION_STEP x this, and
+// distance() counts its steps in the same unit, so the two cannot drift apart.
+static constexpr float AGILITY_SCALE = Tune::AGILITY.start[1];
+static constexpr float MOVE_WEIGHT_SCALE = Tune::MOVE_WEIGHT.start[1] + Tune::MOVE_WEIGHT_BONUS;
+static constexpr float MAINTENANCE_SCALE = Tune::MAINTENANCE.start[1];
 
 namespace {
 	/** A nonzero integer step of magnitude 1..max(1, MUTATION_STEP * value), either sign (two draws). */
@@ -41,26 +40,23 @@ namespace {
 		return (2.0f * u01(rng) - 1.0f) * Tune::MUTATION_STEP * scale;
 	}
 
-	/** Distance term for a level gene: |a - b| as a share of its limit span, capped at 1 (0 if the span is 0). */
-	template <class T> double levelTerm(double a, double b, const Tune::Range<T>& limit) {
-		const double span = double(limit[1]) - double(limit[0]);
-		return span > 0.0 ? std::min(1.0, std::fabs(a - b) / span) : 0.0;
+	/**
+	 * Step position of an integer gene value: the number of largest-possible mutation steps from 0 to v.
+	 * Steps are 1 while MUTATION_STEP x v < 1 (v below K = 1 / MUTATION_STEP) and about MUTATION_STEP x v
+	 * above, so u(v) = v up to K and K + K ln(v / K) beyond. Continuous at K.
+	 */
+	double stepPosition(double v) {
+		const double k = 1.0 / double(Tune::MUTATION_STEP);
+		return v <= k ? v : k + k * std::log(v / k);
 	}
 
-	/** Distance term for an amount gene: the log ratio as a share of the limits' log ratio, capped at 1. */
-	template <class T> double amountTerm(double a, double b, const Tune::Range<T>& limit) {
-		const double span = std::log((double(limit[1]) + 1.0) / (double(limit[0]) + 1.0));
-		return span > 0.0 ? std::min(1.0, std::fabs(std::log(a + 1.0) - std::log(b + 1.0)) / span) : 0.0;
-	}
+	/** Steps between two integer gene values. Symmetric exactly: |x - y| == |y - x| in floating point. */
+	double intSteps(double a, double b) { return std::fabs(stepPosition(a) - stepPosition(b)); }
 
-	/** Distance term for the body pattern: share of PATTERN_CYCLE positions whose middle type differs. */
-	double patternTerm(const Genome& a, const Genome& b) {
-		const int pa = std::clamp(int(a.period), 1, Genome::PATTERN_SLOTS);   // guards % 0 on an invalid genome
-		const int pb = std::clamp(int(b.period), 1, Genome::PATTERN_SLOTS);
-		int differ = 0;
-		for (int i = 0; i < Genome::PATTERN_CYCLE; ++i)
-			if (a.pattern[i % pa] != b.pattern[i % pb]) ++differ;
-		return double(differ) / Genome::PATTERN_CYCLE;
+	/** Steps between two float gene values whose mutation step is up to MUTATION_STEP x scale (0 if it cannot mutate). */
+	double floatSteps(double a, double b, float scale) {
+		const double step = double(Tune::MUTATION_STEP) * double(scale);
+		return step > 0.0 ? std::fabs(a - b) / step : 0.0;
 	}
 }
 
@@ -115,7 +111,7 @@ void Genome::mutate(std::mt19937& rng) {
 	stepInt(targetLength, Tune::LENGTH.limit[0], Tune::LENGTH.limit[1]);
 	stepInt(growInterval, Tune::GROW_INTERVAL.limit[0], Tune::GROW_INTERVAL.limit[1]);
 	stepInt(growThreshold, Tune::GROW_THRESHOLD.limit[0], Tune::GROW_THRESHOLD.limit[1]);
-	stepFloat(agility, Tune::AGILITY.start[1], Tune::AGILITY.limit[0], Tune::AGILITY.limit[1]);
+	stepFloat(agility, AGILITY_SCALE, Tune::AGILITY.limit[0], Tune::AGILITY.limit[1]);
 	stepInt(biteSize, Tune::BITE.limit[0], Tune::BITE.limit[1]);
 	// Upper bound never below the floor, so the range is never inverted even for a hand-made genome whose
 	// targetLength is under Tune::LENGTH.limit[0]; the min() below then restores mature <= target (I10).
@@ -124,33 +120,32 @@ void Genome::mutate(std::mt19937& rng) {
 	stepInt(layInterval, Tune::LAY_INTERVAL.limit[0], Tune::LAY_INTERVAL.limit[1]);
 	stepInt(eggEnergy, Tune::EGG_ENERGY.limit[0], Tune::EGG_ENERGY.limit[1]);
 	for (float& w : moveWeight)
-		stepFloat(w, Tune::MOVE_WEIGHT.start[1] + Tune::MOVE_WEIGHT_BONUS, Tune::MOVE_WEIGHT.limit[0], Tune::MOVE_WEIGHT.limit[1]);
+		stepFloat(w, MOVE_WEIGHT_SCALE, Tune::MOVE_WEIGHT.limit[0], Tune::MOVE_WEIGHT.limit[1]);
 	stepInt(healThreshold, Tune::HEAL_THRESHOLD.limit[0], Tune::HEAL_THRESHOLD.limit[1]);   // H1: appended last (I11)
 	stepInt(healRate, Tune::HEAL_RATE.limit[0], Tune::HEAL_RATE.limit[1]);
-	stepFloat(maintenance, Tune::MAINTENANCE.start[1], Tune::MAINTENANCE.limit[0], Tune::MAINTENANCE.limit[1]);   // HP3: appended last (I11)
+	stepFloat(maintenance, MAINTENANCE_SCALE, Tune::MAINTENANCE.limit[0], Tune::MAINTENANCE.limit[1]);   // HP3: appended last (I11)
 	matureLength = std::min(matureLength, targetLength);   // targetLength may have shrunk below it (I10)
 }
 
 double Genome::distance(const Genome& a, const Genome& b) {
 	const Tune::DistanceWeights& w = Tune::DISTANCE_WEIGHT;
 	double sum = 0.0;
-	auto add = [&](float weight, double term) { sum += double(weight) * term; };
+	auto add = [&](float weight, double steps) { sum += double(weight) * steps; };
 
-	add(w.pattern, patternTerm(a, b));
-	add(w.targetLength, amountTerm(a.targetLength, b.targetLength, Tune::LENGTH.limit));
-	add(w.matureLength, amountTerm(a.matureLength, b.matureLength, Tune::MATURE_LENGTH.limit));
-	add(w.growInterval, amountTerm(a.growInterval, b.growInterval, Tune::GROW_INTERVAL.limit));
-	add(w.growThreshold, levelTerm(a.growThreshold, b.growThreshold, Tune::GROW_THRESHOLD.limit));
-	add(w.agility, levelTerm(a.agility, b.agility, Tune::AGILITY.limit));
-	double moves = 0.0;
-	for (int i = 0; i < MOVE_OPTIONS; ++i) moves += levelTerm(a.moveWeight[i], b.moveWeight[i], Tune::MOVE_WEIGHT.limit);
-	add(w.moveWeight, moves / MOVE_OPTIONS);
-	add(w.biteSize, amountTerm(a.biteSize, b.biteSize, Tune::BITE.limit));
-	add(w.layThreshold, levelTerm(a.layThreshold, b.layThreshold, Tune::LAY_THRESHOLD.limit));
-	add(w.layInterval, amountTerm(a.layInterval, b.layInterval, Tune::LAY_INTERVAL.limit));
-	add(w.eggEnergy, amountTerm(a.eggEnergy, b.eggEnergy, Tune::EGG_ENERGY.limit));
-	add(w.healThreshold, levelTerm(a.healThreshold, b.healThreshold, Tune::HEAL_THRESHOLD.limit));
-	add(w.healRate, amountTerm(a.healRate, b.healRate, Tune::HEAL_RATE.limit));
-	add(w.maintenance, levelTerm(a.maintenance, b.maintenance, Tune::MAINTENANCE.limit));
-	return sum / double(Tune::totalWeight(w));
+	add(w.period, intSteps(a.period, b.period));
+	for (int i = 0; i < PATTERN_SLOTS; ++i) add(w.pattern, a.pattern[i] != b.pattern[i] ? 1.0 : 0.0);   // every slot, used or not
+	add(w.targetLength, intSteps(a.targetLength, b.targetLength));
+	add(w.matureLength, intSteps(a.matureLength, b.matureLength));
+	add(w.growInterval, intSteps(a.growInterval, b.growInterval));
+	add(w.growThreshold, intSteps(a.growThreshold, b.growThreshold));
+	add(w.agility, floatSteps(a.agility, b.agility, AGILITY_SCALE));
+	for (int i = 0; i < MOVE_OPTIONS; ++i) add(w.moveWeight, floatSteps(a.moveWeight[i], b.moveWeight[i], MOVE_WEIGHT_SCALE));
+	add(w.biteSize, intSteps(a.biteSize, b.biteSize));
+	add(w.layThreshold, intSteps(a.layThreshold, b.layThreshold));
+	add(w.layInterval, intSteps(a.layInterval, b.layInterval));
+	add(w.eggEnergy, intSteps(a.eggEnergy, b.eggEnergy));
+	add(w.healThreshold, intSteps(a.healThreshold, b.healThreshold));
+	add(w.healRate, intSteps(a.healRate, b.healRate));
+	add(w.maintenance, floatSteps(a.maintenance, b.maintenance, MAINTENANCE_SCALE));
+	return sum;
 }

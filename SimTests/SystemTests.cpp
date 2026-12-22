@@ -150,7 +150,7 @@ namespace th {
             { "deaths counter wrong",            "deaths counter",           [&](World& w) { ++w.deaths; } },
             // ---- genome structure (I4, I10) ----
             { "genome.period = 0",               "genome.period",            [&](World& w) { w.orgs[K].genome.period = 0; } },
-            { "genome.period = 5",               "genome.period",            [&](World& w) { w.orgs[K].genome.period = 5; } },
+            { "genome.period past the slots",    "genome.period",            [&](World& w) { w.orgs[K].genome.period = uint8_t(Genome::PATTERN_SLOTS + 1); } },
             { "genome.growInterval = 0",         "growInterval",             [&](World& w) { w.orgs[K].genome.growInterval = 0; } },
             { "genome.targetLength = 0",         "targetLength is 0",        [&](World& w) { w.orgs[K].genome.targetLength = 0; } },
             { "genome.growThreshold above 100",  "growThreshold",            [&](World& w) { w.orgs[K].genome.growThreshold = 101; } },

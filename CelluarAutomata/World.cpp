@@ -791,8 +791,9 @@ std::string World::validate() const {
             ", cause " + std::to_string(int(o.deathCause)) + ") (I16)";
 
         const Genome& g = o.genome;
-        if (g.period < 1 || g.period > 4)
-            return who + ": genome.period " + std::to_string(int(g.period)) + " is outside 1..4 (I10)";
+        if (g.period < 1 || g.period > Genome::PATTERN_SLOTS)
+            return who + ": genome.period " + std::to_string(int(g.period)) + " is outside 1.." +
+            std::to_string(Genome::PATTERN_SLOTS) + " (I10)";
         if (g.growInterval < 1)
             return who + ": genome.growInterval is 0 (I10)";
         if (g.targetLength < 1)

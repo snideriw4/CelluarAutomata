@@ -120,20 +120,22 @@ inline constexpr GeneRange<int>   HEAL_RATE      { { 100, 500 },         {  0,  
 inline constexpr GeneRange<float> MAINTENANCE    { { 0.0f, 1.0f },       { 0.0f, 4.0f } };            // slows ageing at a per-tick cost (section 8)
 inline constexpr float MOVE_WEIGHT_BONUS = 3.0f;   // added to one random move choice of each founder (forward, sideways or stay)
 
-// Gene distance (Genome::distance): the weighted mean of one 0..1 term per gene. A weight sets how
-// much a difference in that gene counts toward two genomes being different; 0 ignores the gene.
+// Gene distance (Genome::distance): roughly how many mutation steps apart two genomes are, as a
+// weighted sum over every gene. Each pattern slot and each move weight is its own gene with its own
+// steps; the weight below applies to each of them. A weight of 0 ignores the gene; 1 counts its steps as they are.
 struct DistanceWeights {
-    float pattern, targetLength, matureLength, growInterval, growThreshold, agility, moveWeight,
+    float period, pattern, targetLength, matureLength, growInterval, growThreshold, agility, moveWeight,
         biteSize, layThreshold, layInterval, eggEnergy, healThreshold, healRate, maintenance;
 };
 inline constexpr DistanceWeights DISTANCE_WEIGHT{
-    1.0f,   // pattern        (the middle-segment types the body is built from)
+    1.0f,   // period
+    1.0f,   // pattern        (per slot, used or not)
     1.0f,   // targetLength
     1.0f,   // matureLength
     1.0f,   // growInterval
     1.0f,   // growThreshold
     1.0f,   // agility
-    1.0f,   // moveWeight     (all seven move choices together)
+    1.0f,   // moveWeight     (per move choice, stay included)
     1.0f,   // biteSize
     1.0f,   // layThreshold
     1.0f,   // layInterval
@@ -260,10 +262,13 @@ static_assert(nested(HEAL_THRESHOLD) && within(HEAL_THRESHOLD.limit, 0, 100), "h
 static_assert(nested(HEAL_RATE) && within(HEAL_RATE.limit, 0, 65535), "healRate: nested and fits a uint16_t");
 static_assert(nested(MAINTENANCE) && within(MAINTENANCE.limit, 0, 1e9), "maintenance: nested and never negative (I10)");
 constexpr bool distanceWeightsValid(const DistanceWeights& w) {
-    for (float x : { w.pattern, w.targetLength, w.matureLength, w.growInterval, w.growThreshold, w.agility, w.moveWeight,
-        w.biteSize, w.layThreshold, w.layInterval, w.eggEnergy, w.healThreshold, w.healRate, w.maintenance })
+    float total = 0.0f;
+    for (float x : { w.period, w.pattern, w.targetLength, w.matureLength, w.growInterval, w.growThreshold, w.agility, w.moveWeight,
+        w.biteSize, w.layThreshold, w.layInterval, w.eggEnergy, w.healThreshold, w.healRate, w.maintenance }) {
         if (!(x >= 0.0f)) return false;
-    return totalWeight(w) > 0.0f;
+        total += x;
+    }
+    return total > 0.0f;
 }
 static_assert(distanceWeightsValid(DISTANCE_WEIGHT), "distance weights are never negative and at least one is positive");
 // ---- 11. display ----
