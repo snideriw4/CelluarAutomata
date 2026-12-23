@@ -20,6 +20,12 @@ enum class DeathCause : uint8_t {
     External,       // killed from outside the rules: tests, tools
 };
 
+/** @brief A display color, 8 bits per channel (no raylib in the simulation layer). */
+struct Rgb {
+    uint8_t r = 0, g = 0, b = 0;
+    bool operator==(const Rgb&) const = default;
+};
+
 /**
  * @brief One worm: its genome plus its live body state.
  *
@@ -46,8 +52,8 @@ struct Organism {
     uint64_t deathTick = 0;   // tick it died; 0 while alive (I16)
     DeathCause deathCause = DeathCause::Alive;   // how it died; Alive while it lives (I16)
     uint32_t familyId = 0;    // id of its family in World::families (index + 1, I20); set once at birth, never 0 for a worm in the world
-    float lineageHue = 0.0f;  // display only: lineage view hue in degrees, 0 <= hue < 360. Set once
-                              // at birth (World::spawn, World::layEgg) and never changed afterwards.
+    Rgb color;                // display only (family view): set once at birth (World::founderColor / childColor),
+                              // always Tune::colorAllowed (I16)
 };
 
 /**
@@ -64,6 +70,7 @@ struct Family {
     uint64_t extinctTick = 0;     // tick its last living member died; 0 while it has living members
     int      living = 0;          // living members now
     uint32_t members = 0;         // members ever, the founder included
+    Rgb      color;               // the founder's color (display; I20)
 };
 
 /**

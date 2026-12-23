@@ -78,7 +78,7 @@
  *                   (generation = parent's + 1). birthTick <= lastLaidTick, lastAteTick <= tick.
  *                   Alive: deathTick 0, cause Alive; dead: another cause and
  *                   birthTick <= deathTick <= tick. Organisms with cause Starved == starvations.
- *                   lineageHue is in [0, 360), set once at birth (display only).
+ *                   lineageHue is in [0, 360), color passes Tune::colorAllowed, set once at birth (display only).
  *  I17 Fertility.   grid.fertility has w*h entries summing to exactly w*h * FERTILITY_MEAN (fits
  *                   in 32 bits): a share of fixed production, so raising some tiles lowers the
  *                   rest. Only setFertility writes it.
@@ -93,7 +93,7 @@
  *                   familyId in 1..families.size(). A spawned worm founds a root family
  *                   (founderId = its id, parentFamily 0, depth 0); a laid worm is in its
  *                   parent's family or founds a daughter of it (depth + 1). A family's founder
- *                   is a member, parentFamily < its id, bornTick == the founder's birthTick,
+ *                   is a member, parentFamily < its id, bornTick and color are the founder's,
  *                   living / members match a recount, extinctTick is 0 while living > 0 and
  *                   within bornTick..tick after. Which choice an egg makes (Genome::distance to
  *                   the frozen founder genome vs SPECIATION_STEPS) is tested at laying, not by
@@ -198,7 +198,7 @@ struct World {
     /**
      * @brief Spawn a single-cell worm on `cellIdx` (unchecked range) with genome `g`.
      * @return false if the cell is occupied. Otherwise orgs.back(): NEWBORN_ENERGY (flows.inSpawn),
-     *         generation 0, no parent, born now, founding a root family (I20).
+     *         generation 0, no parent, born now, colored founderColor(id), founding a root family (I20).
      * Draws: facing. @warning May reallocate orgs (I2); never during step().
      */
     bool spawn(int cellIdx, const Genome& g);
@@ -215,16 +215,27 @@ struct World {
      * @post  The child: the parent's genome mutated, generation + 1, born now, energy egg. The parent
      *        pays egg + LAY_COST (flows.outLay) and lastLaidTick = tick; births + 1. The child founds a
      *        daughter family if Genome::distance to its family founder's frozen genome exceeds
-     *        SPECIATION_STEPS, otherwise joins the family (I20).
+     *        SPECIATION_STEPS, otherwise joins the family (I20). Its color is childColor of the parent's, 
+     *        with spread COLOR_JUMP if it founds a family, COLOR_DRIFT otherwise.
      * Draws: facing, then Genome::mutate. @warning Reallocates orgs (I2).
      */
     void layEgg(size_t parentIndex, int cell, int egg);
 
     /**
-     * @brief Append a family founded by organism `founderId` with `g` frozen: living 1, members 1, born now,
-     *        depth 0 (parentFamily 0) or the parent family's depth + 1. @return Its id.
+     * @brief Append a family founded by organism `founderId` with `g` frozen and the founder's `color`: living 1,
+     *        members 1, born now, depth 0 (parentFamily 0) or the parent family's depth + 1. @return Its id.
      */
-    uint32_t foundFamily(uint32_t founderId, const Genome& g, uint32_t parentFamily);
+    uint32_t foundFamily(uint32_t founderId, const Genome& g, Rgb color, uint32_t parentFamily);
+
+    /** @brief A founder's color: hashed from its id, redrawn until Tune::colorAllowed. Pure; draws no rng (I11). */
+    static Rgb founderColor(uint32_t id);
+
+    /**
+     * @brief A child's color: each channel the parent's +/- up to `spread` (COLOR_DRIFT, or COLOR_JUMP for a new
+     *        family's founder), reflected at 0 and 255, hashed from the child's id and redrawn until
+     *        Tune::colorAllowed (the parent's own color after 16 tries). Pure; draws no rng (I11).
+     */
+    static Rgb childColor(Rgb parent, uint32_t id, int spread);
 
     /**
      * @brief Remove a living worm: its energy back to its tiles, its cells cleared, body and hp emptied,
@@ -453,8 +464,8 @@ struct World {
     // ==================================================================== 10. views (pure)
     /** @brief Per id (index 0 = none): round(255 x energy / capacity) for the living, else 0. For the energy view. */
     std::vector<uint8_t> energyFillById() const;
-    /** @brief Per id (index 0 = none): the stored lineageHue. For the lineage view. */
-    std::vector<float> lineageHueById() const;
+    /** @brief Per id (index 0 = none): the worm's color. For the family view. */
+    std::vector<Rgb> colorById() const;
     /** @brief Highest generation among the living; 0 if none. */
     uint32_t maxLivingGeneration() const;
 

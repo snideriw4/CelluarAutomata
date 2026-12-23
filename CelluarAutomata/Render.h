@@ -58,7 +58,9 @@ struct HexLayout {
     }
 };
 
-enum ViewMode { VIEW_TYPE = 0, VIEW_ENERGY, VIEW_LINEAGE, VIEW_FERTILITY, VIEW_COUNT }; // VIEW_ORGANISM, VIEW_HEALTH,
+// Views in TAB order. Sidelined until the HUD rework (data overhaul), kept commented out in Render.cpp:
+// VIEW_ORGANISM, VIEW_HEALTH, VIEW_FERTILITY.
+enum ViewMode { VIEW_TYPE = 0, VIEW_ENERGY, VIEW_FAMILY, VIEW_COUNT };
 
 /**
  * @brief Per-organism data some views need, indexed by organism id (I1; index 0 = no organism).
@@ -67,7 +69,7 @@ enum ViewMode { VIEW_TYPE = 0, VIEW_ENERGY, VIEW_LINEAGE, VIEW_FERTILITY, VIEW_C
  */
 struct ViewData {
     std::vector<uint8_t> energyFill;   // VIEW_ENERGY:  fullness 0..255 (World::energyFillById)
-    std::vector<float>   lineageHue;   // VIEW_LINEAGE: hue in degrees  (World::lineageHueById)
+    std::vector<Color>   wormColor;    // VIEW_FAMILY:  each worm's color (World::colorById)
 };
 
 /**
@@ -75,15 +77,11 @@ struct ViewData {
  * @param g    Grid to read (read-only).
  * @param i    Flat cell index.
  * @param view A ViewMode.
- * @param data Per-organism data; VIEW_ENERGY reads data.energyFill and VIEW_LINEAGE reads
- *             data.lineageHue. Other views read neither, and either vector may be empty.
- * Empty cells show their food in every view except VIEW_FERTILITY: black for none up to
- * a fully saturated green at Tune::FOOD_MAX. In VIEW_FERTILITY empty cells show their
- * fertility instead (black = barren, brightness saturating at 2x the mean, I17) and
- * occupied cells show their cell type. Organism view hashes orgId to a hue
- * (golden-angle spread); health view maps hp / SEGMENT_HP to red..green;
- * energy view colors the whole worm one gold whose brightness is its fullness;
- * lineage view colors the worm by its family's drifting hue (heads paler, as in organism view).
+ * @param data Per-organism data; VIEW_ENERGY reads data.energyFill and VIEW_FAMILY reads
+ *             data.wormColor. Other views read neither, and either vector may be empty.
+ * Empty cells show their food: black for none up to fully saturated green at Tune::FOOD_MAX.
+ * Type view: one color per cell type. Energy view: the whole worm one gold, brighter when fuller.
+ * Family view: each worm's own color (World::colorById), its head blended toward white.
  * @note Reads grid.hp, which is only a mirror (I6). It is correct as of the
  *       last retype() and is for display only.
  * Called by: drawGrid.

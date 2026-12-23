@@ -29,7 +29,7 @@
  *        S            : spawn 20 random babies
  *        Right drag   : pan          Mouse wheel : zoom
  *        SPACE        : pause/resume Up/Down     : sim speed
- *        TAB          : cycle view: type -> organism -> health -> energy -> lineage -> fertility
+ *        TAB          : cycle view: type -> energy -> family
  *        M            : cycle fertility map (Fert::presets); food on the ground stays
  *        R            : clear world (keeps the fertility map)
  *        H            : hide/show the HUD      F1-F5 : toggle HUD groups (see HudSettings)
@@ -91,7 +91,7 @@ int main() {
     int view = VIEW_TYPE;
     float ticksPerSec = 10.0f;
     float accum = 0.0f;
-    static const char* VIEW_NAMES[VIEW_COUNT] = { "type", "energy", "lineage", "fertility" }; // "organism", "health"
+    static const char* VIEW_NAMES[VIEW_COUNT] = { "type", "energy", "family" };   // sidelined: "organism", "health", "fertility"
     const std::vector<Fert::Map>& maps = Fert::presets();
     size_t mapIndex = 0;                          // presets()[0] is Uniform, which every new World already is
     HudSettings hudOn;
@@ -174,7 +174,11 @@ int main() {
         BeginMode2D(cam);
         ViewData viewData;
         if (view == VIEW_ENERGY)  viewData.energyFill = world.energyFillById();
-        if (view == VIEW_LINEAGE) viewData.lineageHue = world.lineageHueById();
+        if (view == VIEW_FAMILY) {
+            const std::vector<Rgb> colors = world.colorById();
+            viewData.wormColor.reserve(colors.size());
+            for (const Rgb& c : colors) viewData.wormColor.push_back(Color{ c.r, c.g, c.b, 255 });
+        }
         drawGrid(world.grid, layout, cam.zoom > 0.6f, view, viewData);
         if (hoverOk)
             DrawPolyLinesEx(layout.center(hc, hr), 6, layout.R, 30.0f, 2.0f / cam.zoom, WHITE);

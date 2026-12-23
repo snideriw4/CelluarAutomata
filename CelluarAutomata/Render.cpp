@@ -5,7 +5,7 @@
  */
 #include "Render.h"
 #include <algorithm>   // std::clamp
-#include <cmath>       // std::fmod
+#include <cmath>       // std::fmod, std::pow
 #include "CellType.h"  // T_EMPTY, T_HEAD, T_COUNT
 #include "Tuning.h"    // Tune::SEGMENT_HP (full-scale for the health view)
 
@@ -36,42 +36,53 @@ static constexpr float ENERGY_HUE = 45.0f;    // gold: distinct from green food 
 static constexpr float ENERGY_SAT = 0.9f;
 static constexpr float ENERGY_DIM = 0.2f;     // an almost-empty worm stays visible against black tiles
 
-/** Fertility view: one blue hue; barren is black, brightness saturates at FERTILITY_FULL_SCALE x the mean. */
-static constexpr float FERTILITY_HUE = 200.0f;          // blue: distinct from green food and gold energy
-static constexpr float FERTILITY_SAT = 0.7f;
-static constexpr float FERTILITY_FULL_SCALE = 2.0f;     // tiles at 2x the mean or more are full brightness
+/** Family view: a head is its worm's color blended this far toward white, so heads stand out. */
+static constexpr float HEAD_BLEND = 0.6f;
 
-/** Color of a tile's fertility (I17). Uses FOOD_GAMMA so poor-but-not-barren land stays visible. */
-static Color fertilityColor(uint32_t fertility) {
-    const float frac = std::clamp(float(fertility) / (FERTILITY_FULL_SCALE * float(HexGrid::FERTILITY_MEAN)), 0.0f, 1.0f);
-    return ColorFromHSV(FERTILITY_HUE, FERTILITY_SAT, std::pow(frac, FOOD_GAMMA));
+static Color towardWhite(Color c, float t) {
+    const auto lift = [t](unsigned char v) { return (unsigned char)(v + (255 - v) * t + 0.5f); };
+    return Color{ lift(c.r), lift(c.g), lift(c.b), c.a };
 }
+
+/*
+ * ---- Sidelined views, kept for the HUD rework (data overhaul) ----
+ * To bring one back: add its ViewMode before VIEW_COUNT, its name to main's VIEW_NAMES, and its case below.
+ *
+ * Fertility view: empty tiles show fertility instead of food (black = barren, I17); worms show their type.
+ *   static constexpr float FERTILITY_HUE = 200.0f;          // blue: distinct from green food and gold energy
+ *   static constexpr float FERTILITY_SAT = 0.7f;
+ *   static constexpr float FERTILITY_FULL_SCALE = 2.0f;     // tiles at 2x the mean or more are full brightness
+ *   static Color fertilityColor(uint32_t fertility) {
+ *       const float frac = std::clamp(float(fertility) / (FERTILITY_FULL_SCALE * float(HexGrid::FERTILITY_MEAN)), 0.0f, 1.0f);
+ *       return ColorFromHSV(FERTILITY_HUE, FERTILITY_SAT, std::pow(frac, FOOD_GAMMA));
+ *   }
+ *   in cellColor, empty branch:  if (view == VIEW_FERTILITY) return fertilityColor(g.fertility[size_t(i)]);
+ *
+ * Organism view: each worm a hue hashed from its id.
+ *   case VIEW_ORGANISM: {
+ *       float hue = std::fmod(float(g.orgId[i]) * 137.5f, 360.0f);
+ *       return ColorFromHSV(hue, t == T_HEAD ? 0.25f : 0.65f, 0.95f);
+ *   }
+ *
+ * Health view: each segment red (hurt) to green (full).
+ *   case VIEW_HEALTH: {
+ *       float frac = std::clamp(float(g.hp[i]) / float(Tune::SEGMENT_HP[t]), 0.0f, 1.0f);
+ *       return ColorFromHSV(120.0f * frac, 0.85f, 0.9f);
+ *   }
+ */
 
 Color cellColor(const HexGrid& g, int i, int view, const ViewData& data) {
     uint8_t t = g.type[i];
-    if (t == T_EMPTY) {
-        if (view == VIEW_FERTILITY) return fertilityColor(g.fertility[size_t(i)]);
-        return foodColor(int(g.food[size_t(i)]));
-    }
+    if (t == T_EMPTY) return foodColor(int(g.food[size_t(i)]));
+    const uint32_t id = g.orgId[i];
     switch (view) {
-/*  case VIEW_ORGANISM: {
-        float hue = std::fmod(float(g.orgId[i]) * 137.5f, 360.0f);
-        return ColorFromHSV(hue, t == T_HEAD ? 0.25f : 0.65f, 0.95f);
-    }
-    case VIEW_HEALTH: {
-        float frac = std::clamp(float(g.hp[i]) / float(Tune::SEGMENT_HP[t]), 0.0f, 1.0f);
-        return ColorFromHSV(120.0f * frac, 0.85f, 0.9f);      // red (hurt) -> green (healthy)
-    }
-*/
     case VIEW_ENERGY: {
-        const uint32_t id = g.orgId[i];
         const float frac = (id < data.energyFill.size()) ? float(data.energyFill[id]) / 255.0f : 0.0f;
         return ColorFromHSV(ENERGY_HUE, ENERGY_SAT, ENERGY_DIM + (1.0f - ENERGY_DIM) * frac);
     }
-    case VIEW_LINEAGE: {
-        const uint32_t id = g.orgId[i];
-        const float hue = (id < data.lineageHue.size()) ? data.lineageHue[id] : 0.0f;
-        return ColorFromHSV(hue, t == T_HEAD ? 0.25f : 0.65f, 0.95f);
+    case VIEW_FAMILY: {
+        const Color c = (id < data.wormColor.size()) ? data.wormColor[id] : GRAY;
+        return t == T_HEAD ? towardWhite(c, HEAD_BLEND) : c;
     }
     default:
         return TYPE_COLOR[t];

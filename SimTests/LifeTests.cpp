@@ -5,7 +5,7 @@
  *   A. Laying: what an egg is (placement beside the tail, energy moved from the parent, lineage
  *      fields, the parent's genome mutated with the next random draws), and each requirement that
  *      can stop a worm from laying.
- *   B. Lineage and families: stored lineage hues (I16), maxLivingGeneration, the census grouping by
+ *   B. Lineage and families: worm colors (I16), maxLivingGeneration, the census grouping by
  *      founder, and families (I20): root families at spawning, an egg staying in or splitting from its
  *      family by Genome::distance to the frozen founder genome, extinction, and the family census.
  *   C. Census: body classification, counts and gene means, body composition, and the survival and
@@ -132,22 +132,30 @@ namespace th {
     // B. Lineage
     // =================================================================================
 
-    /** @brief Signed shortest difference b - a between two hues, in -180..180 degrees. */
-    static float hueDiff(float a, float b) { return std::fmod(b - a + 540.0f, 360.0f) - 180.0f; }
+    /** @brief The largest per-channel difference between two colors. */
+    static int channelGap(Rgb a, Rgb b) {
+        return std::max({ std::abs(int(a.r) - int(b.r)), std::abs(int(a.g) - int(b.g)), std::abs(int(a.b) - int(b.b)) });
+    }
+
+    /** @brief True if the color passes the guards (not black, not food green, bright enough). */
+    static bool allowedColor(Rgb c) { return Tune::colorAllowed(c.r, c.g, c.b); }
 
     /**
-     * Lineage across three generations: a founder's hue is the golden angle of its id (id 1 -> 137.5),
-     * each generation drifts at most LINEAGE_DRIFT_DEGREES, and a stored hue never changes afterwards
-     * (later births only add entries); maxLivingGeneration counts only the living; the census groups
-     * the family under its founder as one lineage.
+     * Lineage across three generations: a founder's color is founderColor(its id); a child's is within
+     * COLOR_DRIFT of its parent's on every channel (COLOR_JUMP if it founded a family); a stored color never
+     * changes afterwards (later births only add entries); maxLivingGeneration counts only the living; the
+     * census groups the family under its founder as one lineage.
      */
     static void testLineage(Stats& s) {
         World w = makeFamily();
-        const float D = Tune::LINEAGE_DRIFT_DEGREES;
-        const std::vector<float> hue = w.lineageHueById();
-        check(s, w.orgs.size() == 3 && hue.size() == 4 && hue[0] == 0.0f && hue[1] == 137.5f
-                 && std::fabs(hueDiff(hue[1], hue[2])) <= D && std::fabs(hueDiff(hue[2], hue[3])) <= D && w.validate().empty(),
-              "a founder has the golden-angle hue of its id and each generation drifts at most LINEAGE_DRIFT_DEGREES", w.validate());
+        const std::vector<Rgb> color = w.colorById();
+        auto spread = [&](size_t child) {
+            return w.orgs[child].familyId == w.orgs[child - 1].familyId ? Tune::COLOR_DRIFT : Tune::COLOR_JUMP;
+            };
+        check(s, w.orgs.size() == 3 && color.size() == 4 && color[0] == Rgb{} && color[1] == World::founderColor(1)
+            && channelGap(color[1], color[2]) <= spread(1) && channelGap(color[2], color[3]) <= spread(2)
+            && allowedColor(color[1]) && allowedColor(color[2]) && allowedColor(color[3]) && w.validate().empty(),
+            "a founder's color is founderColor(id); each generation stays within its spread on every channel", w.validate());
 
         w.spawn(11, Genome());                                       // id 4: a second founder
         const Census c = takeCensus(w, 0, 50);
@@ -161,9 +169,55 @@ namespace th {
 
         World later = makeFamily();
         for (int t = 0; t < 20; ++t) later.step();
-        const std::vector<float> after = later.lineageHueById();    // may be longer: the family can keep laying
-        check(s, after.size() >= hue.size() && std::equal(hue.begin(), hue.end(), after.begin()),
-              "a stored hue never changes over a worm's life or after death; new births only add entries");
+        const std::vector<Rgb> after = later.colorById();           // may be longer: the family can keep laying
+        check(s, after.size() >= color.size() && std::equal(color.begin(), color.end(), after.begin()),
+            "a stored color never changes over a worm's life or after death; new births only add entries");
+    }
+
+    /**
+     * The color rules themselves: the guards exclude black, the food line (0, g, 0) and dim colors;
+     * founder colors are allowed and spread out (hashed ids rarely collide); a child's color is within its
+     * spread on every channel, reflected at 0 and 255, always allowed (even next to a guard), and the
+     * same for the same id; a jump moves colors further on average than a drift.
+     */
+    static void testColors(Stats& s) {
+        const bool guards = !Tune::colorAllowed(0, 0, 0) && !Tune::colorAllowed(0, 255, 0) && !Tune::colorAllowed(0, 120, 0)
+            && !Tune::colorAllowed(Tune::COLOR_MIN_BRIGHT - 1, Tune::COLOR_MIN_BRIGHT - 1, Tune::COLOR_MIN_BRIGHT - 1)
+            && Tune::colorAllowed(255, 0, 0) && Tune::colorAllowed(0, 0, 255) && Tune::colorAllowed(255, 255, 255);
+        check(s, guards, "the color guards exclude black, food green and dim colors, and allow bright colors off the food line");
+
+        std::vector<uint32_t> packed;
+        bool founders = true;
+        for (uint32_t id = 1; id <= 2000; ++id) {
+            const Rgb c = World::founderColor(id);
+            founders = founders && allowedColor(c) && c == World::founderColor(id);
+            packed.push_back(uint32_t(c.r) << 16 | uint32_t(c.g) << 8 | c.b);
+        }
+        std::sort(packed.begin(), packed.end());
+        const size_t distinct = size_t(std::unique(packed.begin(), packed.end()) - packed.begin());
+        check(s, founders && distinct >= 1990, "founder colors are allowed, repeatable, and spread out",
+            std::to_string(distinct) + " distinct of 2000");
+
+        // Parents: ordinary, at the corners (reflection), and right at the food-line guard.
+        const Rgb parents[] = { { 120, 80, 200 },{ 255, 0, 255 },{ 255, 255, 255 },
+                                { uint8_t(Tune::COLOR_MIN_OFF_FOOD), 200, 0 },{ 0, 200, uint8_t(Tune::COLOR_MIN_OFF_FOOD) } };
+        std::string bad;
+        double drifted = 0.0, jumped = 0.0;
+        for (const Rgb& p : parents) {
+            if (!allowedColor(p)) { bad += "a test parent is not allowed; "; continue; }
+            for (uint32_t id = 1; id <= 1000; ++id) {
+                const Rgb d = World::childColor(p, id, Tune::COLOR_DRIFT), j = World::childColor(p, id, Tune::COLOR_JUMP);
+                if (channelGap(p, d) > Tune::COLOR_DRIFT || channelGap(p, j) > Tune::COLOR_JUMP || !allowedColor(d) || !allowedColor(j)
+                    || !(d == World::childColor(p, id, Tune::COLOR_DRIFT)))
+                {
+                    bad += "parent (" + std::to_string(p.r) + "," + std::to_string(p.g) + "," + std::to_string(p.b) + ") id " + std::to_string(id) + "; "; break;
+                }
+                drifted += channelGap(p, d);
+                jumped += channelGap(p, j);
+            }
+        }
+        check(s, bad.empty() && (Tune::COLOR_JUMP == Tune::COLOR_DRIFT || jumped > drifted),
+            "a child's color stays within its spread on every channel, is always allowed and repeatable, and a jump moves further than a drift", bad);
     }
 
     /**
@@ -352,6 +406,7 @@ namespace th {
         testLayingAnEgg(s);
         testLayingRequirements(s);
         testLineage(s);
+        testColors(s);
         testFamilies(s);
         testFamilyCensus(s);
         testClassifyBody(s);

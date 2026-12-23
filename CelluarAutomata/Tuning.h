@@ -152,7 +152,17 @@ constexpr float totalWeight(const DistanceWeights& w) {
 }
 
 // ==================================================================== 11. display (never read by the simulation's rules)
-inline constexpr float LINEAGE_DRIFT_DEGREES = 6.0f;   // each egg's hue = its parent's +/- up to this
+// Worm colors (Organism::color, the family view). Each channel of an egg's color is its parent's +/- up to
+// the spread, reflected at 0 and 255; a draw that breaks a guard is redrawn (World::childColor).
+inline constexpr int COLOR_DRIFT = 12;          // spread per channel for an egg that stays in its family
+inline constexpr int COLOR_JUMP = 64;           // spread per channel for an egg that founds a new family
+inline constexpr int COLOR_MIN_OFF_FOOD = 60;   // sqrt(r^2 + b^2) >= this: away from the food line (0, g, 0), black included
+inline constexpr int COLOR_MIN_BRIGHT = 80;     // max(r, g, b) >= this: visible on dark tiles
+/** True if a worm may have this color: off the food line (no black, no food green) and bright enough. */
+constexpr bool colorAllowed(int r, int g, int b) {
+    const int brightest = r > g ? (r > b ? r : b) : (g > b ? g : b);
+    return r * r + b * b >= COLOR_MIN_OFF_FOOD * COLOR_MIN_OFF_FOOD && brightest >= COLOR_MIN_BRIGHT;
+}
 
 // ==================================================================== 12. checks
 
@@ -274,6 +284,9 @@ constexpr bool distanceWeightsValid(const DistanceWeights& w) {
 }
 static_assert(distanceWeightsValid(DISTANCE_WEIGHT), "distance weights are never negative and at least one is positive");
 // ---- 11. display ----
-static_assert(LINEAGE_DRIFT_DEGREES >= 0.0f && LINEAGE_DRIFT_DEGREES <= 180.0f, "lineage drift is 0..180 degrees");
+static_assert(0 <= COLOR_DRIFT && COLOR_DRIFT <= COLOR_JUMP && COLOR_JUMP <= 255, "color spreads: 0 <= drift <= jump <= 255");
+static_assert(within(Range<int>{ COLOR_MIN_OFF_FOOD, COLOR_MIN_BRIGHT }, 0, 255), "color guards are 0..255");
+static_assert(colorAllowed(255, 0, 0) && colorAllowed(255, 255, 255) && !colorAllowed(0, 0, 0) && !colorAllowed(0, 255, 0),
+    "the color guards must allow some colors and exclude black and food green");
 
 }   // namespace Tune

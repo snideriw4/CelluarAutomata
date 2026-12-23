@@ -60,7 +60,7 @@ void World::step() {
 
 // ==================================================================== 6. population: birth, death, families
 
-/** Integer hash (lowbias32) for the lineage drift: well mixed, draws no rng (I11). */
+/** Integer hash (lowbias32) for colors: well mixed, draws no rng (I11). */
 static uint32_t hashId(uint32_t x) {
     x ^= x >> 16; x *= 0x7feb352dU;
     x ^= x >> 15; x *= 0x846ca68bU;
@@ -68,17 +68,33 @@ static uint32_t hashId(uint32_t x) {
     return x;
 }
 
-/** A founder's hue: id x the golden angle 137.5 = 275/2 degrees, in integers so it is exact. */
-static float founderHue(uint32_t id) {
-    return float((uint64_t(id) * 275u) % 720u) / 2.0f;
+/** The attempt-th independent 32-bit hash of an id (attempt 0, 1, ... give unrelated values). */
+static uint32_t colorHash(uint32_t id, uint32_t attempt) {
+    return hashId(hashId(id) + attempt * 0x9e3779b9u);
 }
 
-/** A child's hue: the parent's plus a hashed drift of at most LINEAGE_DRIFT_DEGREES, wrapped to [0, 360). */
-static float childHue(float parentHue, uint32_t id) {
-    const float u = float(hashId(id) >> 8) / 16777216.0f;          // 0 <= u < 1, from the top 24 bits
-    float h = std::fmod(parentHue + (2.0f * u - 1.0f) * Tune::LINEAGE_DRIFT_DEGREES, 360.0f);
-    if (h < 0.0f) h += 360.0f;
-    return h >= 360.0f ? 0.0f : h;                                 // float rounding at the top edge
+static bool allowed(Rgb c) { return Tune::colorAllowed(c.r, c.g, c.b); }
+
+Rgb World::founderColor(uint32_t id) {
+    for (uint32_t attempt = 0; attempt < 64; ++attempt) {
+        const uint32_t h = colorHash(id, attempt);
+        const Rgb c{ uint8_t(h), uint8_t(h >> 8), uint8_t(h >> 16) };
+        if (allowed(c)) return c;
+    }
+    return Rgb{ 255, 255, 255 };                 // never reached in practice; white is always allowed
+}
+
+Rgb World::childColor(Rgb parent, uint32_t id, int spread) {
+    const auto step = [spread](uint8_t from, uint32_t bits) {
+        const int v = int(from) + int(bits % uint32_t(2 * spread + 1)) - spread;   // from - spread .. from + spread
+        return uint8_t(v < 0 ? -v : v > 255 ? 510 - v : v);                       // reflected at the ends
+        };
+    for (uint32_t attempt = 0; attempt < 16; ++attempt) {
+        const uint32_t h = colorHash(id, attempt);
+        const Rgb c{ step(parent.r, h & 0xffu), step(parent.g, (h >> 8) & 0xffu), step(parent.b, (h >> 16) & 0xffu) };
+        if (allowed(c)) return c;
+    }
+    return parent;                               // the parent's color is always allowed
 }
 
 bool World::spawn(int cellIdx, const Genome& g) {
@@ -95,8 +111,8 @@ bool World::spawn(int cellIdx, const Genome& g) {
     o.lastLaidTick = tick;
     o.lastGrowTick = tick;
     o.lastAteTick = tick;
-    o.lineageHue = founderHue(uint32_t(orgs.size() + 1));          // its id once pushed (I1)
-    o.familyId = foundFamily(uint32_t(orgs.size() + 1), g, 0);      // a root family (I20)
+    o.color = founderColor(uint32_t(orgs.size() + 1));             // its id once pushed (I1)
+    o.familyId = foundFamily(uint32_t(orgs.size() + 1), g, o.color, 0);   // a root family (I20)
     o.energy = Tune::NEWBORN_ENERGY;
     flows.inSpawn += Tune::NEWBORN_ENERGY;
     orgs.push_back(o);
@@ -129,11 +145,13 @@ void World::layEgg(size_t parentIndex, int cell, int egg) {
     child.lastGrowTick = tick;
     child.lastAteTick = tick;
     child.energy = egg;
-    child.lineageHue = childHue(orgs[parentIndex].lineageHue, uint32_t(orgs.size() + 1));   // its id once pushed (I1)
 
+    const uint32_t id = uint32_t(orgs.size() + 1);                 // its id once pushed (I1)
     const uint32_t parentFamily = orgs[parentIndex].familyId;
-    if (Genome::distance(child.genome, families[parentFamily - 1].founderGenome) > double(Tune::SPECIATION_STEPS)) {
-        child.familyId = foundFamily(uint32_t(orgs.size() + 1), child.genome, parentFamily);   // drifted too far: a daughter family
+    const bool founds = Genome::distance(child.genome, families[parentFamily - 1].founderGenome) > double(Tune::SPECIATION_STEPS);
+    child.color = childColor(orgs[parentIndex].color, id, founds ? Tune::COLOR_JUMP : Tune::COLOR_DRIFT);   // a new family jumps
+    if (founds) {
+        child.familyId = foundFamily(id, child.genome, child.color, parentFamily);   // drifted too far: a daughter family
     }
     else {
         Family& f = families[parentFamily - 1];
@@ -153,8 +171,9 @@ void World::layEgg(size_t parentIndex, int cell, int egg) {
     retype(orgs.back(), uint32_t(orgs.size()));
 }
 
-uint32_t World::foundFamily(uint32_t founderId, const Genome& g, uint32_t parentFamily) {
+uint32_t World::foundFamily(uint32_t founderId, const Genome& g, Rgb color, uint32_t parentFamily) {
     Family f;
+    f.color = color;
     f.parentFamily = parentFamily;
     f.founderId = founderId;
     f.depth = parentFamily == 0 ? 0 : families[parentFamily - 1].depth + 1;
@@ -742,10 +761,10 @@ std::vector<uint8_t> World::energyFillById() const {
     return fill;
 }
 
-std::vector<float> World::lineageHueById() const {
-    std::vector<float> hue(orgs.size() + 1, 0.0f);
-    for (size_t k = 0; k < orgs.size(); ++k) hue[k + 1] = orgs[k].lineageHue;
-    return hue;
+std::vector<Rgb> World::colorById() const {
+    std::vector<Rgb> color(orgs.size() + 1);
+    for (size_t k = 0; k < orgs.size(); ++k) color[k + 1] = orgs[k].color;
+    return color;
 }
 
 uint32_t World::maxLivingGeneration() const {
@@ -788,8 +807,9 @@ namespace {
         const std::string span = " is outside birthTick " + to_string(o.birthTick) + "..tick " + to_string(w.tick) + " (I16)";
         if (!within(o.lastGrowTick)) return who + ": lastGrowTick " + to_string(o.lastGrowTick) + span;
         if (!within(o.lastAteTick))  return who + ": lastAteTick " + to_string(o.lastAteTick) + span;
-        if (!(o.lineageHue >= 0.0f && o.lineageHue < 360.0f))      // also rejects NaN
-            return who + ": lineage hue " + to_string(o.lineageHue) + " is outside [0, 360) (I16)";
+        if (!Tune::colorAllowed(o.color.r, o.color.g, o.color.b))
+            return who + ": color (" + to_string(int(o.color.r)) + ", " + to_string(int(o.color.g)) + ", " +
+            to_string(int(o.color.b)) + ") is too dark or too close to food green (I16)";
         return {};
     }
 
@@ -955,6 +975,8 @@ namespace {
                 return fam + ": depth " + to_string(f.depth) + ", expected " + to_string(expectDepth) + " (I20)";
             if (f.bornTick != w.orgs[f.founderId - 1].birthTick)
                 return fam + ": bornTick " + to_string(f.bornTick) + " is not its founder's birthTick (I20)";
+            if (!(f.color == w.orgs[f.founderId - 1].color))
+                return fam + ": color is not its founder's color (I20)";
             if (f.living != livingIn[fid] || f.members != membersIn[fid])
                 return fam + ": living count " + to_string(f.living) + " / members " + to_string(f.members) +
                     " but it has " + to_string(livingIn[fid]) + " living of " + to_string(membersIn[fid]) + " (I20)";
