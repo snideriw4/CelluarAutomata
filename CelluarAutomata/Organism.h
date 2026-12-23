@@ -45,8 +45,25 @@ struct Organism {
     uint64_t lastAteTick = 0; // tick of its last bite (>= 1 energy eaten); starts at birthTick (I16)
     uint64_t deathTick = 0;   // tick it died; 0 while alive (I16)
     DeathCause deathCause = DeathCause::Alive;   // how it died; Alive while it lives (I16)
+    uint32_t familyId = 0;    // id of its family in World::families (index + 1, I20); set once at birth, never 0 for a worm in the world
     float lineageHue = 0.0f;  // display only: lineage view hue in degrees, 0 <= hue < 360. Set once
                               // at birth (World::spawn, World::layEgg) and never changed afterwards.
+};
+
+/**
+ * @brief One family: a founder and every descendant that stayed within Tune::SPECIATION_STEPS of the
+ *        founder's genome (S2). Spawned worms found root families; an egg too far from its family's
+ *        founder founds a daughter family. Records are never removed, so ids never change (I20).
+ */
+struct Family {
+    uint32_t parentFamily = 0;    // family of the founder's parent; 0 for a root family (a spawned founder)
+    uint32_t founderId = 0;       // organism id of the founder (I1)
+    uint32_t depth = 0;           // 0 for a root family; a daughter family is its parent family's depth + 1
+    Genome   founderGenome;       // the founder's genome at birth, frozen: what every egg is measured against
+    uint64_t bornTick = 0;        // the founder's birthTick
+    uint64_t extinctTick = 0;     // tick its last living member died; 0 while it has living members
+    int      living = 0;          // living members now
+    uint32_t members = 0;         // members ever, the founder included
 };
 
 /**

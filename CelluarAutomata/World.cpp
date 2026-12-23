@@ -12,7 +12,8 @@
 #include <cstdint>     // UINT32_MAX
 
 void World::clear() { 
-    grid.clear(); orgs.clear(); living.clear(); tick = 0;
+    grid.clear(); orgs.clear(); living.clear(); families.clear(); 
+    tick = 0;
     contests = deaths = 0; starvations = 0;
     flows = EnergyFlows{};
     foodAccum = 0; energyEaten = 0;
@@ -75,6 +76,7 @@ bool World::spawn(int cellIdx, const Genome& g) {
     o.lastGrowTick = tick;                  // growth timing is per worm and also counts from birth
     o.lastAteTick = tick;
     o.lineageHue = founderHue(uint32_t(orgs.size() + 1));   // its id once pushed (I1)
+    o.familyId = foundFamily(uint32_t(orgs.size() + 1), g, 0);   // a spawned worm founds a root family (I20)
     o.energy = Tune::NEWBORN_ENERGY;
     flows.inSpawn += Tune::NEWBORN_ENERGY;
     orgs.push_back(o);
@@ -168,6 +170,10 @@ void World::kill(Organism& o, DeathCause cause) {
     o.deathTick = tick;
     o.deathCause = cause;
     ++deaths;
+    if (o.familyId >= 1 && o.familyId <= families.size()) {      // hand-made test organisms may have none
+        Family& f = families[o.familyId - 1];
+        if (--f.living == 0) f.extinctTick = tick;
+    }
 }
 
 uint8_t World::growingSegmentType(const Organism& o) const {
@@ -315,6 +321,17 @@ void World::layEgg(size_t parentIndex, int cell, int egg) {
     child.lastAteTick = tick;
     child.energy = egg;
     child.lineageHue = childHue(orgs[parentIndex].lineageHue, uint32_t(orgs.size() + 1));   // its id once pushed (I1)
+    
+    const uint32_t parentFamily = orgs[parentIndex].familyId;
+    if (Genome::distance(child.genome, families[parentFamily - 1].founderGenome) > double(Tune::SPECIATION_STEPS)) {
+        child.familyId = foundFamily(uint32_t(orgs.size() + 1), child.genome, parentFamily);   // drifted too far: a daughter family
+    }
+    else {
+        Family& f = families[parentFamily - 1];
+        child.familyId = parentFamily;
+        ++f.living;
+        ++f.members;
+    }
 
     Organism& parent = orgs[parentIndex];        // fresh reference; not used after push_back
     parent.energy -= egg + Tune::LAY_COST;       // the egg's energy MOVES to the child ...
@@ -325,6 +342,19 @@ void World::layEgg(size_t parentIndex, int cell, int egg) {
     orgs.push_back(child);                       // may reallocate orgs (I2)
     living.push_back(uint32_t(orgs.size()));     // the newest id is the largest: the list stays ascending (I19)
     retype(orgs.back(), uint32_t(orgs.size()));
+}
+
+uint32_t World::foundFamily(uint32_t founderId, const Genome& g, uint32_t parentFamily) {
+    Family f;
+    f.parentFamily = parentFamily;
+    f.founderId = founderId;
+    f.depth = parentFamily == 0 ? 0 : families[parentFamily - 1].depth + 1;
+    f.founderGenome = g;
+    f.bornTick = tick;
+    f.living = 1;
+    f.members = 1;
+    families.push_back(f);
+    return uint32_t(families.size());
 }
 
 // -------------- Environment --------------
@@ -892,6 +922,53 @@ std::string World::validate() const {
         while (n < living.size() && living[n] < k + 1) ++n;
         if (n == living.size() || living[n] != k + 1)
             return "organism " + std::to_string(k + 1) + " is alive but missing from the living list (I19)";
+    }
+
+    // ---- B3. families (I20) ----
+    std::vector<int> livingIn(families.size() + 1, 0);
+    std::vector<uint32_t> membersIn(families.size() + 1, 0);
+    for (size_t k = 0; k < orgs.size(); ++k) {
+        const Organism& o = orgs[k];
+        const uint32_t id = uint32_t(k + 1);
+        const std::string who = "organism " + std::to_string(id);
+        if (o.familyId < 1 || o.familyId > families.size())
+            return who + ": familyId " + std::to_string(o.familyId) + " is not a family (I20)";
+        const Family& f = families[o.familyId - 1];
+        const bool founder = f.founderId == id;
+        if (o.parentId == 0) {
+            if (!founder || f.parentFamily != 0)
+                return who + " was spawned but is not the founder of a root family (family " + std::to_string(o.familyId) + ") (I20)";
+        }
+        else {
+            const uint32_t parentFamily = orgs[o.parentId - 1].familyId;     // parentId < id, checked in B
+            if (founder ? f.parentFamily != parentFamily : o.familyId != parentFamily)
+                return who + " is in family " + std::to_string(o.familyId) + " but its parent is in family " +
+                std::to_string(parentFamily) + ", and it is not the founder of a daughter of that family (I20)";
+        }
+        ++membersIn[o.familyId];
+        if (o.alive) ++livingIn[o.familyId];
+    }
+    for (size_t k = 0; k < families.size(); ++k) {
+        const Family& f = families[k];
+        const uint32_t fid = uint32_t(k + 1);
+        const std::string fam = "family " + std::to_string(fid);
+        if (f.founderId < 1 || f.founderId > orgs.size() || orgs[f.founderId - 1].familyId != fid)
+            return fam + ": founder " + std::to_string(f.founderId) + " is not one of its members (I20)";
+        if (f.parentFamily >= fid)
+            return fam + ": parentFamily " + std::to_string(f.parentFamily) + " is not an earlier family (I20)";
+        const uint32_t expectDepth = f.parentFamily == 0 ? 0 : families[f.parentFamily - 1].depth + 1;
+        if (f.depth != expectDepth)
+            return fam + ": depth " + std::to_string(f.depth) + ", expected " + std::to_string(expectDepth) + " (I20)";
+        if (f.bornTick != orgs[f.founderId - 1].birthTick)
+            return fam + ": bornTick " + std::to_string(f.bornTick) + " is not its founder's birthTick (I20)";
+        if (f.living != livingIn[fid] || f.members != membersIn[fid])
+            return fam + ": living count " + std::to_string(f.living) + " / members " + std::to_string(f.members) +
+            " but it has " + std::to_string(livingIn[fid]) + " living of " + std::to_string(membersIn[fid]) + " (I20)";
+        if (f.living > 0 && f.extinctTick != 0)
+            return fam + " has " + std::to_string(f.living) + " living members but extinctTick " +
+            std::to_string(f.extinctTick) + " (I20)";
+        if (f.living == 0 && (f.extinctTick < f.bornTick || f.extinctTick > tick))
+            return fam + ": extinctTick " + std::to_string(f.extinctTick) + " is outside bornTick..tick (I20)";
     }
 
     // ---- C. grid sweep ----

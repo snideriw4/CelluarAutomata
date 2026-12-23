@@ -42,7 +42,6 @@ namespace th {
         World w(80, 60);
         const int cells = 80 * 60, ticks = 100;                       // short enough that no tile fills up
         for (int t = 0; t < ticks; ++t) w.step();
-        const int64_t unit = int64_t(Tune::FOOD_DROP) * 1000;
         const int64_t produced = int64_t(Tune::FOOD_RATE) * cells * ticks;
         const int64_t expected = (produced / Tune::FOOD_DROP) * Tune::FOOD_DROP;
         check(s, w.flows.inProduction == expected && w.energyIn() == expected && w.foodAccum == produced % Tune::FOOD_DROP

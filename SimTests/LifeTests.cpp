@@ -5,7 +5,9 @@
  *   A. Laying: what an egg is (placement beside the tail, energy moved from the parent, lineage
  *      fields, the parent's genome mutated with the next random draws), and each requirement that
  *      can stop a worm from laying.
- *   B. Lineage: stored lineage hues (I16), maxLivingGeneration, and the census grouping by founder.
+ *   B. Lineage and families: stored lineage hues (I16), maxLivingGeneration, the census grouping by
+ *      founder, and families (I20): root families at spawning, an egg staying in or splitting from its
+ *      family by Genome::distance to the frozen founder genome, extinction, and the family census.
  *   C. Census: body classification, counts and gene means, body composition, and the survival and
  *      death-window statistics, plus the cumulative counters the calibration runner subtracts.
  *
@@ -164,6 +166,95 @@ namespace th {
               "a stored hue never changes over a worm's life or after death; new births only add entries");
     }
 
+    /**
+     * Families (I20): each spawned worm founds a root family (parentFamily 0, depth 0, its genome frozen);
+     * an egg within SPECIATION_STEPS of its family founder's frozen genome joins the family, and one
+     * further away founds a daughter family (parentFamily = the parent's family, depth + 1, the egg's
+     * genome frozen); a daughter family's eggs are measured against the daughter's founder; when the last
+     * member dies the family records extinctTick and keeps its record.
+     * The split is forced by editing a family's frozen genome (validate() does not compare it to the founder).
+     */
+    static void testFamilies(Stats& s) {
+        const double T = double(Tune::SPECIATION_STEPS);
+        World w(10, 10);
+        w.spawn(55, eagerLayer());                                   // id 1, family 1
+        w.spawn(11, eagerLayer());                                   // id 2, family 2
+        bool roots = w.families.size() == 2;
+        for (size_t k = 0; k < 2 && roots; ++k) {
+            const Family& f = w.families[k];
+            roots = w.orgs[k].familyId == k + 1 && f.founderId == k + 1 && f.parentFamily == 0 && f.depth == 0
+                && f.living == 1 && f.members == 1 && f.bornTick == w.tick && f.extinctTick == 0 && f.founderGenome == w.orgs[k].genome;
+        }
+        check(s, roots && w.validate().empty(), "each spawned worm founds a root family with its own genome frozen", w.validate());
+
+        setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0]));
+        w.layEgg(0, 56, 5);                                          // id 3: one mutation from the founder
+        const double near = Genome::distance(w.orgs[2].genome, w.families[0].founderGenome);
+        check(s, near <= T && w.orgs[2].familyId == 1 && w.families.size() == 2 && w.families[0].living == 2
+            && w.families[0].members == 2 && w.validate().empty(),
+            "an egg within SPECIATION_STEPS of its family founder joins the family", "distance " + std::to_string(near));
+
+        Genome far = w.families[1].founderGenome;                     // move family 2's frozen genome far away
+        far.layInterval = uint16_t(Tune::LAY_INTERVAL.limit[1]);
+        far.biteSize = uint16_t(Tune::BITE.limit[1]);
+        w.families[1].founderGenome = far;
+        setEnergy(w, w.orgs[1], w.energyCapacity(w.orgs[1]));
+        w.layEgg(1, 12, 5);                                          // id 4: too far from family 2's founder
+        const Family& daughter = w.families.back();
+        const bool split = Genome::distance(w.orgs[3].genome, far) > T && w.families.size() == 3 && w.orgs[3].familyId == 3
+            && daughter.parentFamily == 2 && daughter.founderId == 4 && daughter.depth == 1 && daughter.founderGenome == w.orgs[3].genome
+            && daughter.bornTick == w.tick && daughter.living == 1 && daughter.members == 1
+            && w.families[1].living == 1 && w.families[1].members == 1;
+        check(s, split && w.validate().empty(),
+            "an egg further than SPECIATION_STEPS founds a daughter family (parent family, depth + 1, its own genome frozen)", w.validate());
+
+        setEnergy(w, w.orgs[3], w.energyCapacity(w.orgs[3]));
+        w.layEgg(3, 13, 5);                                          // id 5: measured against the daughter's founder
+        check(s, Genome::distance(w.orgs[4].genome, w.families[2].founderGenome) <= T && w.orgs[4].familyId == 3
+            && w.families[2].living == 2 && w.validate().empty(),
+            "a daughter family's eggs are measured against its own founder", w.validate());
+
+        w.tick += 5;
+        w.kill(w.orgs[3]);
+        const bool stillAlive = w.families[2].living == 1 && w.families[2].extinctTick == 0;
+        w.kill(w.orgs[4]);
+        check(s, stillAlive && w.families[2].living == 0 && w.families[2].extinctTick == w.tick && w.families.size() == 3
+            && w.families[2].founderId == 4 && w.families[2].members == 2 && w.validate().empty(),
+            "a family records extinctTick when its last member dies, and keeps its record", w.validate());
+    }
+
+    /**
+     * Family census: living families, the largest family's share, the effective number of families
+     * (exp of the Shannon entropy of the shares), the deepest living family, and the cumulative counts of
+     * families founded and extinct.
+     */
+    static void testFamilyCensus(Stats& s) {
+        World w(10, 10);
+        w.spawn(55, eagerLayer());                                   // id 1, family 1
+        w.spawn(11, eagerLayer());                                   // id 2, family 2
+        for (int cell : { 12, 13 }) {                                // two eggs that stay in family 2
+            setEnergy(w, w.orgs[1], w.energyCapacity(w.orgs[1]));
+            w.layEgg(1, cell, 5);
+        }
+        Genome far = w.families[0].founderGenome;                     // force worm 1's egg into a daughter family
+        far.layInterval = uint16_t(Tune::LAY_INTERVAL.limit[1]);
+        far.biteSize = uint16_t(Tune::BITE.limit[1]);
+        w.families[0].founderGenome = far;
+        setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0]));
+        w.layEgg(0, 56, 5);                                          // family 3 (depth 1)
+        const Census c = takeCensus(w, 0, 50);                        // living: family 1: 1, family 2: 3, family 3: 1
+        const double diversity = std::exp(-(2 * 0.2 * std::log(0.2) + 0.6 * std::log(0.6)));
+        const bool counts = c.alive == 5 && c.families == 3 && std::fabs(c.largestFamilyShare - 0.6) < 1e-9
+            && std::fabs(c.familyDiversity - diversity) < 1e-9 && c.familyDepthMax == 1
+            && c.familiesFounded == 3 && c.familiesExtinct == 0;
+        w.kill(w.orgs[0]);                                           // family 1 dies out
+        const Census after = takeCensus(w, 0, 50);
+        check(s, counts && after.families == 2 && after.familiesFounded == 3 && after.familiesExtinct == 1 && w.validate().empty(),
+            "the census counts living families, the largest share, the effective number, the deepest family, and families founded and extinct",
+            "families " + std::to_string(c.families) + ", largest " + std::to_string(c.largestFamilyShare) +
+            ", diversity " + std::to_string(c.familyDiversity) + ", depth " + std::to_string(c.familyDepthMax));
+    }
+
     // =================================================================================
     // C. Census
     // =================================================================================
@@ -207,8 +298,9 @@ namespace th {
         check(s, empty.alive == 0 && empty.lineages == 0 && empty.runwayMedian == 0.0 && empty.windowDeaths == 0
                  && c.alive == 3 && c.organisms == 3 && c.strategy[STRAT_NONE] == 3 && c.lengthMode == 1
                  && std::fabs(c.targetLength - 6.0) < 1e-9 && std::fabs(c.stayShare - 1.0) < 1e-9
-                 && c.lineages == 3 && std::fabs(c.largestLineageShare - 1.0 / 3.0) < 1e-9,
-              "an empty world is all zeros; three fresh single cells are 3 None lineages of length 1 with averaged gene means");
+            && c.lineages == 3 && std::fabs(c.largestLineageShare - 1.0 / 3.0) < 1e-9
+            && empty.families == 0 && c.families == 3 && std::fabs(c.familyDiversity - 3.0) < 1e-9,
+            "an empty world is all zeros; three fresh single cells are 3 None lineages (and 3 families) of length 1 with averaged gene means");
 
         World w(10, 10);
         placeWorm(w, 11, 0, makeGenome({ T_STORAGE }, Tune::LENGTH.limit[0], Moves::Never), lineFrom(w, 11, 0, 2));   // H S T, at the floor
@@ -260,6 +352,8 @@ namespace th {
         testLayingAnEgg(s);
         testLayingRequirements(s);
         testLineage(s);
+        testFamilies(s);
+        testFamilyCensus(s);
         testClassifyBody(s);
         testCensusCounts(s);
         testCensusSurvival(s);

@@ -55,6 +55,12 @@ struct Census {
     int lineages = 0;
     double largestLineageShare = 0;              // 0..1 of the living population
 
+    // ---- families (living, by World::families, I20) ----
+    int families = 0;                            // families with at least one living member
+    double largestFamilyShare = 0;               // 0..1 of the living population
+    double familyDiversity = 0;                  // effective number of families: exp(Shannon entropy of the shares)
+    uint32_t familyDepthMax = 0;                 // deepest living family: splits back to its root
+
     // ---- gene means (living) ----
     double targetLength = 0, matureLength = 0, agility = 0, biteSize = 0, growThreshold = 0;
     double layThreshold = 0, layInterval = 0, eggEnergy = 0, stayShare = 0;   // stayShare: moveWeight[STAY] / sum
@@ -73,6 +79,7 @@ struct Census {
     uint64_t segmentsGrown = 0;
     uint64_t hpStarved = 0, segmentsShed = 0, hpHealed = 0;
     uint64_t stepsRefused = 0, strandedTicks = 0, wormTicks = 0;
+    uint64_t familiesFounded = 0, familiesExtinct = 0;   // families ever (roots included); of them, with no living member
     EnergyFlows flows;
 };
 

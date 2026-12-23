@@ -6,6 +6,7 @@
 #include "Tuning.h"
 #include <algorithm>
 #include <vector>
+#include <cmath>
 
 namespace {
     /** Nearest-rank percentile of an already SORTED vector; 0 when empty. p in 0..1. */
@@ -112,6 +113,20 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
             if (count > 0) { ++c.lineages; largest = std::max(largest, count); }
         c.largestLineageShare = double(largest) / n;
 
+        // Families (I20): living members per family, from the family records.
+        double entropy = 0.0;
+        int biggest = 0;
+        for (const Family& f : w.families) {
+            if (f.living <= 0) continue;
+            ++c.families;
+            biggest = std::max(biggest, f.living);
+            c.familyDepthMax = std::max(c.familyDepthMax, f.depth);
+            const double p = double(f.living) / n;
+            entropy -= p * std::log(p);
+        }
+        c.largestFamilyShare = double(biggest) / n;
+        c.familyDiversity = std::exp(entropy);
+
         c.atFloorShare = double(atFloor) / n;
         c.adultShare = double(adults) / n;
         c.taillessShare = double(tailless) / n;
@@ -143,6 +158,8 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
     c.hpHealed = w.hpHealed;
     c.stepsRefused = w.stepsRefused;
     c.wormTicks = w.wormTicks;
+    c.familiesFounded = w.families.size();
+    for (const Family& f : w.families) if (f.living <= 0) ++c.familiesExtinct;
     c.strandedTicks = w.strandedTicks;
     c.flows = w.flows;
     return c;

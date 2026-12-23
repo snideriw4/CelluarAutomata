@@ -159,4 +159,8 @@ struct Genome {
      * Called by: (S2) World's reproduction phase, to decide when an egg founds a new family; tests.
      */
     static double distance(const Genome& a, const Genome& b);
+
+
+    /** @brief Every field equal (a NaN gene is never equal). Called by: tests. */
+    bool operator==(const Genome&) const = default;
 };

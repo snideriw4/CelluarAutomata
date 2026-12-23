@@ -77,7 +77,7 @@ namespace th {
 
     /**
      * @brief 64-bit fingerprint of everything visible in the world: every cell's type, orgId and hp,
-     *        tick, contests, deaths, the alive count, food, every worm's energy, and the ledger.
+     *        tick, contests, deaths, the alive count, food, every worm's energy and family, the number of families, and the ledger.
      * Two worlds with the same fingerprint are, for practical purposes, identical.
      * @note Reads only. Not stable across compilers or standard libraries (see I11); compare
      *       fingerprints only between runs of the same build toolchain.
@@ -93,6 +93,8 @@ namespace th {
         h = fnv1a(h, uint64_t(w.aliveCount()));
         for (uint16_t f : w.grid.food) h = fnv1a(h, f);
         for (const Organism& o : w.orgs) h = fnv1a(h, uint64_t(int64_t(o.energy)));
+        for (const Organism& o : w.orgs) h = fnv1a(h, o.familyId);
+        h = fnv1a(h, uint64_t(w.families.size()));
         h = fnv1a(h, uint64_t(w.energyIn()));
         h = fnv1a(h, uint64_t(w.energyOut()));
         h = fnv1a(h, uint64_t(w.foodAccum));

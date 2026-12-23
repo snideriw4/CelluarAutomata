@@ -100,6 +100,7 @@ inline constexpr int AGE_COST_CAP = 1000000;      // overflow guard, far beyond 
 inline constexpr int   LAY_COST      = 2500;    // energy lost per egg, on top of the eggEnergy handed to the child
 inline constexpr float MUTATION_RATE = 0.05f;   // chance that each gene (each pattern slot, each move weight) mutates
 inline constexpr float MUTATION_STEP = 0.05f;   // int gene: step up to max(1, STEP x value); float gene: up to STEP x start[1]
+inline constexpr float SPECIATION_STEPS = 20.0f; // an egg more than this Genome::distance from its family founder's genome founds a new family
 
 // ==================================================================== 10. genes (Genome::random draws from start; Genome::mutate clamps to limit)
 // Evolutionary bounds. I10 (World.h) is the looser rule the code needs to run, so hand-made test
@@ -241,6 +242,7 @@ static_assert(double(AGILITY.limit[1])* AGILITY_UPKEEP <= double(AGILITY_DECAY_S
 
 // ---- 9. reproduction and mutation ----
 static_assert(LAY_COST >= 0, "laying cost cannot be negative");
+static_assert(SPECIATION_STEPS >= 0.0f, "the speciation distance cannot be negative");
 static_assert(MUTATION_RATE >= 0.0f && MUTATION_RATE <= 1.0f && MUTATION_STEP > 0.0f,
     "the mutation rate is a probability and the step is positive");
 

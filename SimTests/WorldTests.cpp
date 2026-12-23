@@ -391,7 +391,8 @@ namespace th {
         const bool zeroed = w.tick == 0 && w.contests == 0 && w.deaths == 0 && w.starvations == 0 && w.births == 0
             && w.energyIn() == 0 && w.energyOut() == 0 && w.foodAccum == 0 && w.energyEaten == 0 && w.segmentsGrown == 0 && w.wormTicks == 0
             && w.hpStarved == 0 && w.segmentsShed == 0 && w.hpHealed == 0 && w.stepsRefused == 0 && w.strandedTicks == 0 && w.movesOnCredit == 0;
-        check(s, w.orgs.empty() && w.living.empty() && gridEmpty && zeroed, "clear removes every worm, segment and unit of food and resets every counter and the ledger");
+        check(s, w.orgs.empty() && w.living.empty() && w.families.empty() && gridEmpty && zeroed,
+            "clear removes every worm, family, segment and unit of food and resets every counter and the ledger");
         check(s, w.grid.fertility == landscape && w.validate().empty(), "clear keeps the fertility map, and the cleared world is valid", w.validate());
     }
 

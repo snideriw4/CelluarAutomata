@@ -180,6 +180,14 @@ namespace th {
             { "births counter wrong",            "births counter",           [&](World& w) { ++w.births; } },
             { "starvations exceed deaths",       "starvations counter",      [&](World& w) { w.starvations = w.deaths + 1; } },
             { "starved count mismatch",          "organisms starved",        [&](World& w) { w.kill(w.orgs[K]); ++w.starvations; } },
+            // ---- families (I20) ----
+            { "familyId of no family",           "is not a family",          [&](World& w) { w.orgs[K].familyId = uint32_t(w.families.size() + 1); } },
+            { "root family given a parent",      "root family",              [&](World& w) { w.families[0].parentFamily = 1; } },
+            { "family depth wrong",              "depth",                    [&](World& w) { w.families[0].depth = 3; } },
+            { "family bornTick wrong",           "bornTick",                 [&](World& w) { w.families[0].bornTick += 1; } },
+            { "family living count wrong",       "living count",             [&](World& w) { ++w.families[w.orgs[K].familyId - 1].living; } },
+            { "family members count wrong",      "living count",             [&](World& w) { ++w.families[w.orgs[K].familyId - 1].members; } },
+            { "living family marked extinct",    "extinctTick",              [&](World& w) { w.families[w.orgs[K].familyId - 1].extinctTick = w.tick; } },
             // ---- energy pools, food and the ledger (I13-I15) ----
             { "living worm with negative energy","outside 0..",              [&](World& w) { w.orgs[K].energy = -1; } },
             { "energy above capacity",           "outside 0..",              [&](World& w) { w.orgs[K].energy = w.energyCapacity(w.orgs[K]) + 1; } },

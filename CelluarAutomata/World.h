@@ -57,7 +57,8 @@
   *                  guarantee and requires changes to resolve.
   *  I9  Directions. dir and rel are always 0..5 (0=E 1=NE 2=NW 3=W 4=SW 5=SE,
   *                  counter-clockwise). HexGrid::neighbor() returns -1 off the
-  *                  edge, so always check. HexGrid::idx() does no bounds checks.
+  *                  edge, so always check. HexGrid::idx() does no bounds checks.\
+  * 
   *                  moveWeight[Genome::STAY] is a choice, not a direction: it
   *                  never becomes a dir, a rel or an Intent.
   *  I10 Genome.     period 1..Genome::PATTERN_SLOTS, growInterval >= 1, targetLength >= 1,
@@ -77,7 +78,7 @@
   *                  identical across standard libraries, so a seed replays
   *                  identically only for the same compiler + library build.
   *  I12 Validation. World::validate() is the executable form of this list. It checks
-  *                  I1, I3-I6, I8 (no shared cells), I9 (facing), I10 and I13-I18,
+  *                  I1, I3-I6, I8 (no shared cells), I9 (facing), I10 and I13-I20,
   *                  plus the deaths/starvations/births bookkeeping. Whenever you add
   *                  or change an invariant here, change validate() in the same commit.
   *  I13 Energy pool. A living worm has 0 <= energy <= energyCapacity() (the sum of
@@ -122,6 +123,18 @@
   *                  (the new id is always the largest), only pruneLiving() removes.
   *                  Walking it visits living worms in the same order as walking orgs,
   *                  so it changes no result (and no random draw).
+  *  I20 Families.   World::families[k] is the family with id k + 1; records are never removed.
+  *                  Every organism, dead or alive, has a familyId in 1..families.size().
+  *                  A spawned worm (parentId 0) founds a root family: founderId == its id,
+  *                  parentFamily 0, depth 0. A laid worm either stays in its parent's family or
+  *                  founds a daughter family whose parentFamily is the parent's family and whose
+  *                  depth is one more. Each family's founder belongs to it, parentFamily < its id,
+  *                  bornTick == the founder's birthTick, `living` and `members` equal its living
+  *                  and total members, extinctTick is 0 while living > 0 and in bornTick..tick once
+  *                  living is 0.
+  *                  Which choice an egg makes (Genome::distance to the family founder's frozen
+  *                  genome against Tune::SPECIATION_STEPS) is checked by the tests at laying, not
+  *                  by validate(): tests edit genomes by hand after birth.
   * =============================================================================
   */
 /**
@@ -171,6 +184,8 @@ struct World {
     // Per-tick loops walk this instead of all of orgs, whose dead entries are never removed (I1).
     // TEMPORARY: replaced by real compaction of orgs in the data overhaul.
     std::vector<uint32_t> living;
+    // Every family ever founded, id = index + 1 (I20). Records stay after extinction.
+    std::vector<Family> families;
     std::mt19937 rng{ 12345 };
     uint64_t tick = 0;
 
@@ -257,7 +272,7 @@ struct World {
      * @post The new organism is orgs.back() with id = orgs.size(), one segment
      *       (hp = Tune::SEGMENT_HP[T_HEAD]), energy = Tune::NEWBORN_ENERGY (counted in
      *       energyIn), a random facing, generation 0 with no parent, and
-     *       birthTick = lastLaidTick = the current tick.
+     *       birthTick = lastLaidTick = the current tick. It founds a new root family (I20).
      * Called by: main (click), spawnRandom.
      * @warning May reallocate `orgs`, invalidating Organism references (I2).
      *          Never call during step().
@@ -342,6 +357,7 @@ struct World {
      * @post Its energy has been returned to its tiles (returnEnergyToTiles), all its
      *       cells are cleared on the grid, body and hp are emptied, alive = false,
      *       deathTick = tick, deathCause = cause, and `deaths` is incremented.
+     *       Its family loses a living member; if it was the last, the family's extinctTick becomes tick (I20).
      * Called by: step (head hp reached 0 in a contest), metabolismPhase (starvation).
      * @note The slot stays in World::orgs (I1), so memory use grows with total
      *       organisms ever born. Dead organisms must be skipped by any code
@@ -515,10 +531,22 @@ struct World {
      *        parentId = parentIndex + 1, generation = parent's + 1, birthTick = lastLaidTick =
      *        lastGrowTick = tick, energy = egg. The parent loses egg + LAY_COST energy (LAY_COST is
      *        counted in energyOut) and its lastLaidTick becomes tick; births is incremented.
-     * Random draws, in order: facing, then Genome::mutate.
+     *        Family (I20): if Genome::distance from the child's genome to its parent family's frozen
+     *        founderGenome is more than Tune::SPECIATION_STEPS, the child founds a daughter family
+     *        (foundFamily); otherwise it joins the parent's family.
+     * Random draws, in order: facing, then Genome::mutate. The family choice draws nothing.
      * Called by: layPhase, tests.
      */
     void layEgg(size_t parentIndex, int cell, int egg);
+
+    /**
+     * @brief Append a family founded by the organism that will get id `founderId`, with `g` as its frozen
+     *        genome: living 1, members 1, bornTick = tick, depth 0 for a root (parentFamily 0) or the
+     *        parent family's depth + 1.
+     * @return The new family's id (families.size() after the call).
+     * Called by: spawn (root families), layEgg (daughter families).
+     */
+    uint32_t foundFamily(uint32_t founderId, const Genome& g, uint32_t parentFamily);
 
     /**
      * @brief One step of food diffusion, the explicit heat equation on the hex grid.
@@ -796,7 +824,9 @@ struct World {
      *   E. energy ledger: both counters are non-negative and totalEnergy()
      *      equals energyIn - energyOut (I15)
      *   F. food production carry-over `foodAccum` is within 0 .. Tune::FOOD_DROP - 1 (I14)
-     *
+     *   G. fertility sums to w*h x FERTILITY_MEAN (I17)
+     *      (B2 and B3, between B and C: the living list (I19) and the families (I20))
+     * 
      * Not checked (cannot be seen from the data): I2 pointer lifetimes, I7 phase
      * discipline, I9 for code paths that never store a direction, and I11 RNG
      * discipline.
