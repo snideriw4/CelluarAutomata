@@ -60,6 +60,8 @@ struct Census {
     double largestFamilyShare = 0;               // 0..1 of the living population
     double familyDiversity = 0;                  // effective number of families: exp(Shannon entropy of the shares)
     uint32_t familyDepthMax = 0;                 // deepest living family: splits back to its root
+    double familyDrift = 0;                      // mean Genome::distance of the living to their family founder's genome
+    double familyGap = 0;                        // mean Genome::distance between the founders of two living families (0 if < 2)
 
     // ---- gene means (living) ----
     double targetLength = 0, matureLength = 0, agility = 0, biteSize = 0, growThreshold = 0;
@@ -80,6 +82,7 @@ struct Census {
     uint64_t hpStarved = 0, segmentsShed = 0, hpHealed = 0;
     uint64_t stepsRefused = 0, strandedTicks = 0, wormTicks = 0;
     uint64_t familiesFounded = 0, familiesExtinct = 0;   // families ever (roots included); of them, with no living member
+    uint64_t familySplits = 0;                           // families founded by an egg (not a spawned root)
     EnergyFlows flows;
 };
 

@@ -158,6 +158,7 @@ void World::layEgg(size_t parentIndex, int cell, int egg) {
         child.familyId = parentFamily;
         ++f.living;
         ++f.members;
+        f.peakLiving = std::max(f.peakLiving, f.living);
     }
 
     Organism& parent = orgs[parentIndex];        // not used after push_back (I2)
@@ -181,6 +182,7 @@ uint32_t World::foundFamily(uint32_t founderId, const Genome& g, Rgb color, uint
     f.bornTick = tick;
     f.living = 1;
     f.members = 1;
+    f.peakLiving = 1;
     families.push_back(f);
     return uint32_t(families.size());
 }
@@ -980,6 +982,8 @@ namespace {
             if (f.living != livingIn[fid] || f.members != membersIn[fid])
                 return fam + ": living count " + to_string(f.living) + " / members " + to_string(f.members) +
                     " but it has " + to_string(livingIn[fid]) + " living of " + to_string(membersIn[fid]) + " (I20)";
+            if (f.peakLiving < std::max(f.living, 1) || uint32_t(f.peakLiving) > f.members)
+                return fam + ": peakLiving " + to_string(f.peakLiving) + " is outside max(living, 1)..members (I20)";
             if (f.living > 0 && f.extinctTick != 0)
                 return fam + " has " + to_string(f.living) + " living members but extinctTick " + to_string(f.extinctTick) + " (I20)";
             if (f.living == 0 && (f.extinctTick < f.bornTick || f.extinctTick > w.tick))

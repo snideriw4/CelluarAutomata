@@ -62,6 +62,8 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
         }
 
         ++c.alive;
+        if (o.familyId >= 1 && o.familyId <= w.families.size())
+            c.familyDrift += Genome::distance(o.genome, w.families[o.familyId - 1].founderGenome);
         ++livingInLineage[founder[id]];
         const Genome& g = o.genome;
         const int capacity = w.energyCapacity(o);
@@ -126,6 +128,16 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
         }
         c.largestFamilyShare = double(biggest) / n;
         c.familyDiversity = std::exp(entropy);
+        c.familyDrift /= n;
+
+        // Mean distance between living families' founders: O(families^2), fine at census frequency.
+        std::vector<const Genome*> founders;
+        for (const Family& f : w.families) if (f.living > 0) founders.push_back(&f.founderGenome);
+        double gapSum = 0.0;
+        for (size_t a = 0; a < founders.size(); ++a)
+            for (size_t b = a + 1; b < founders.size(); ++b) gapSum += Genome::distance(*founders[a], *founders[b]);
+        const double pairs = double(founders.size()) * double(founders.size() - 1) / 2.0;
+        c.familyGap = pairs > 0.0 ? gapSum / pairs : 0.0;
 
         c.atFloorShare = double(atFloor) / n;
         c.adultShare = double(adults) / n;
@@ -159,7 +171,10 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
     c.stepsRefused = w.stepsRefused;
     c.wormTicks = w.wormTicks;
     c.familiesFounded = w.families.size();
-    for (const Family& f : w.families) if (f.living <= 0) ++c.familiesExtinct;
+    for (const Family& f : w.families) {
+        if (f.living <= 0) ++c.familiesExtinct;
+        if (f.parentFamily != 0) ++c.familySplits;
+    }
     c.strandedTicks = w.strandedTicks;
     c.flows = w.flows;
     return c;

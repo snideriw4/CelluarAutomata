@@ -70,6 +70,7 @@ struct Family {
     uint64_t extinctTick = 0;     // tick its last living member died; 0 while it has living members
     int      living = 0;          // living members now
     uint32_t members = 0;         // members ever, the founder included
+    int      peakLiving = 0;      // most living members at once (living <= peakLiving <= members)
     Rgb      color;               // the founder's color (display; I20)
 };
 

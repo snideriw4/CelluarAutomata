@@ -94,7 +94,8 @@
  *                   (founderId = its id, parentFamily 0, depth 0); a laid worm is in its
  *                   parent's family or founds a daughter of it (depth + 1). A family's founder
  *                   is a member, parentFamily < its id, bornTick and color are the founder's,
- *                   living / members match a recount, extinctTick is 0 while living > 0 and
+ *                   living / members match a recount, max(living, 1) <= peakLiving <= members,
+ *                   extinctTick is 0 while living > 0 and
  *                   within bornTick..tick after. Which choice an egg makes (Genome::distance to
  *                   the frozen founder genome vs SPECIATION_STEPS) is tested at laying, not by
  *                   validate(): tests edit genomes after birth.

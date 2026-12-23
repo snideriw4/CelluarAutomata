@@ -298,13 +298,21 @@ namespace th {
         w.layEgg(0, 56, 5);                                          // family 3 (depth 1)
         const Census c = takeCensus(w, 0, 50);                        // living: family 1: 1, family 2: 3, family 3: 1
         const double diversity = std::exp(-(2 * 0.2 * std::log(0.2) + 0.6 * std::log(0.6)));
+        double drift = 0.0;                                           // each living worm against its family's founder genome
+        for (const Organism& o : w.orgs) drift += Genome::distance(o.genome, w.families[o.familyId - 1].founderGenome);
+        drift /= 5.0;
+        const Genome& f1 = w.families[0].founderGenome, & f2 = w.families[1].founderGenome, & f3 = w.families[2].founderGenome;
+        const double gap = (Genome::distance(f1, f2) + Genome::distance(f1, f3) + Genome::distance(f2, f3)) / 3.0;
         const bool counts = c.alive == 5 && c.families == 3 && std::fabs(c.largestFamilyShare - 0.6) < 1e-9
             && std::fabs(c.familyDiversity - diversity) < 1e-9 && c.familyDepthMax == 1
-            && c.familiesFounded == 3 && c.familiesExtinct == 0;
+            && std::fabs(c.familyDrift - drift) < 1e-9 && std::fabs(c.familyGap - gap) < 1e-9
+            && c.familiesFounded == 3 && c.familiesExtinct == 0 && c.familySplits == 1 && w.families[1].peakLiving == 3;
         w.kill(w.orgs[0]);                                           // family 1 dies out
         const Census after = takeCensus(w, 0, 50);
-        check(s, counts && after.families == 2 && after.familiesFounded == 3 && after.familiesExtinct == 1 && w.validate().empty(),
-            "the census counts living families, the largest share, the effective number, the deepest family, and families founded and extinct",
+        check(s, counts && after.families == 2 && after.familiesFounded == 3 && after.familiesExtinct == 1 && after.familySplits == 1
+            && w.families[0].peakLiving == 1 && w.validate().empty(),
+            "the census counts living families, the largest share, the effective number, the deepest family, drift from founders, "
+            "the gap between founders, and families founded, split and extinct; families record their peak",
             "families " + std::to_string(c.families) + ", largest " + std::to_string(c.largestFamilyShare) +
             ", diversity " + std::to_string(c.familyDiversity) + ", depth " + std::to_string(c.familyDepthMax));
     }

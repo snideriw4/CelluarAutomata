@@ -3,12 +3,14 @@
  * @brief Headless calibration runner: runs each fertility map for several seeds, takes a census every
  *        `every` ticks, and writes one CSV row per window to a file, plus a one-line summary per run.
  *
- * Settings: the defaults in Config below, overridable with key=value arguments, e.g.
- *     Calibrate ticks=5000 every=250 seeds=2 map=Islands out=islands.csv validate=100
- * Keys: width height worms warmup inject injectEvery rescueBelow ticks every seeds firstSeed infantAge map out validate.
+ * Settings: the defaults in Config below, overridable with key=value arguments, 
+ *           e.g. Calibrate ticks=5000 every=250 seeds=2 map=Islands out=islands.csv validate=100
+ * Keys: width height worms warmup inject injectEvery rescueBelow ticks every seeds firstSeed infantAge map out families validate.
+ * Family tree: at the end of each run every family record (alive or extinct) is written to a second CSV, by default
+ *              `out` with "_families" before ".csv" (families=none to skip, or families=name.csv).
  * Injection: every injectEvery ticks, spawnRandom(inject) more worms; with rescueBelow > 0, only while fewer
- * than rescueBelow worms are alive (a rescue for a dying population that leaves healthy ones alone).
- * map=all runs every preset.
+ *            than rescueBelow worms are alive (a rescue for a dying population that leaves healthy ones alone).
+ *            map=all runs every preset.
  *
  * Every column is declared once in makeColumns() as a name plus a function, so the header and the
  * rows cannot drift apart. Rates are per tick, averaged over the window since the previous row.
@@ -43,7 +45,8 @@ struct Config {
     uint32_t firstSeed = 1000;
     int infantAge = 50;                // deaths younger than this many ticks are infant deaths
     std::string map = "all";           // a preset name, or "all"
-    std::string out = "calibration_E.csv";
+    std::string out = "calibration_S5.csv";
+    std::string families = "auto";     // family tree CSV: "auto" (out + _families), "none", or a file name
     int validate = 0;                  // run World::validate() every this many ticks; 0 = never
 };
 
@@ -122,6 +125,15 @@ static std::vector<Column> makeColumns() {
         // lineages
         { "lineages",       [](const Window& x) { return whole(x.now.lineages); } },
         { "lineage_top",    [](const Window& x) { return num(x.now.largestLineageShare); } },
+        // families (I20): splits and extinctions over the window
+        { "families",       [](const Window& x) { return whole(x.now.families); } },
+        { "fam_split",      [](const Window& x) { return whole((long long)(x.now.familySplits - x.prev.familySplits)); } },
+        { "fam_lost",       [](const Window& x) { return whole((long long)(x.now.familiesExtinct - x.prev.familiesExtinct)); } },
+        { "fam_top",        [](const Window& x) { return num(x.now.largestFamilyShare); } },
+        { "fam_diversity",  [](const Window& x) { return num(x.now.familyDiversity); } },
+        { "fam_depth",      [](const Window& x) { return whole(x.now.familyDepthMax); } },
+        { "fam_drift",      [](const Window& x) { return num(x.now.familyDrift); } },
+        { "fam_gap",        [](const Window& x) { return num(x.now.familyGap); } },
         // gene means
         { "g_target",       [](const Window& x) { return num(x.now.targetLength); } },
         { "g_mature",       [](const Window& x) { return num(x.now.matureLength); } },
@@ -182,6 +194,7 @@ static bool parseArgs(int argc, char** argv, Config& cfg) {
         else if (key == "infantAge") cfg.infantAge = n;
         else if (key == "map")       cfg.map = val;
         else if (key == "out")       cfg.out = val;
+        else if (key == "families")  cfg.families = val;
         else if (key == "validate")  cfg.validate = n;
         else { std::printf("unknown key '%s'\n", key.c_str()); return false; }
     }
@@ -202,12 +215,47 @@ static void writeLine(std::ofstream& csv, const std::vector<Column>& cols, const
     csv << '\n';
 }
 
+/** @brief The family tree file name for cfg: "" for none. */
+static std::string familiesFile(const Config& cfg) {
+    if (cfg.families == "none") return "";
+    if (cfg.families != "auto") return cfg.families;
+    const size_t dot = cfg.out.rfind(".csv");
+    return dot == std::string::npos ? cfg.out + "_families.csv" : cfg.out.substr(0, dot) + "_families.csv";
+}
+
+/** @brief Header of the family tree CSV: one row per family, its record then its founder's genes. */
+static const char* FAMILY_HEADER =
+"map,seed,family,parent,depth,founder,born,extinct,living,members,peak,r,g,b,"
+"period,pattern,target,mature,grow_int,grow_thr,agility,bite,lay_thr,lay_int,egg,heal_thr,heal_rate,maint,stay\n";
+
+/** @brief Write every family of w (alive or extinct) as rows of the family tree CSV. extinct is blank while alive. */
+static void writeFamilies(std::ofstream& out, const World& w, const std::string& map, uint32_t seed) {
+    static const char LETTER[T_COUNT] = { '.', 'H', 'M', 'S', 'D', 'O', 'T' };   // by CellType
+    for (size_t k = 0; k < w.families.size(); ++k) {
+        const Family& f = w.families[k];
+        const Genome& g = f.founderGenome;
+        std::string pattern;
+        for (int i = 0; i < Genome::PATTERN_SLOTS; ++i) pattern += g.pattern[i] < T_COUNT ? LETTER[g.pattern[i]] : '?';
+        double weights = 0.0;
+        for (float x : g.moveWeight) weights += x;
+        out << map << ',' << seed << ',' << (k + 1) << ',' << f.parentFamily << ',' << f.depth << ',' << f.founderId << ','
+            << f.bornTick << ',' << (f.living > 0 ? std::string() : std::to_string(f.extinctTick)) << ','
+            << f.living << ',' << f.members << ',' << f.peakLiving << ','
+            << int(f.color.r) << ',' << int(f.color.g) << ',' << int(f.color.b) << ','
+            << int(g.period) << ',' << pattern << ',' << int(g.targetLength) << ',' << int(g.matureLength) << ','
+            << int(g.growInterval) << ',' << int(g.growThreshold) << ',' << num(g.agility) << ',' << g.biteSize << ','
+            << int(g.layThreshold) << ',' << g.layInterval << ',' << g.eggEnergy << ',' << int(g.healThreshold) << ','
+            << g.healRate << ',' << num(g.maintenance) << ',' << num(weights > 0.0 ? g.moveWeight[Genome::STAY] / weights : 0.0) << '\n';
+    }
+}
+
 /**
  * @brief Run one map with one seed, writing a CSV row every cfg.every ticks (and at extinction or the end).
- * Prints a one-line summary when done. @return false if validation failed (the run stops there).
+ * Prints a one-line summary when done, and writes the family tree to `tree` if it is open.
+ * @return false if validation failed (the run stops there).
  */
 static bool runOne(const Config& cfg, const Fert::Map& map, uint32_t seed,
-    std::ofstream& csv, const std::vector<Column>& cols) {
+    std::ofstream& csv, const std::vector<Column>& cols, std::ofstream& tree) {
     const auto start = std::chrono::steady_clock::now();
     World w(cfg.width, cfg.height);
     w.rng.seed(seed);
@@ -254,16 +302,18 @@ static bool runOne(const Config& cfg, const Fert::Map& map, uint32_t seed,
         }
     }
 
+    if (tree.is_open()) writeFamilies(tree, w, map.name, seed);
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     const Census& c = prev;                      // the last row written
     const double n = c.alive > 0 ? double(c.alive) : 1.0;
     std::printf("  %-8s seed %-5u tick %6llu  alive %5d (peak %5d @%6llu)  births %6llu  deaths %6llu "
-        "(starved %llu, combat %llu, infant %lld)  lineages %3d (top %3.0f%%)  gen %4u  "
+        "(starved %llu, combat %llu, infant %lld)  lineages %3d (top %3.0f%%)  families %4d of %5llu (%llu splits)  gen %4u  "
         "M/S/D/O/X/- %3.0f/%3.0f/%3.0f/%3.0f/%3.0f/%3.0f%%  injected %lld  %s  %.1fs\n",
         map.name.c_str(), seed, (unsigned long long)c.tick, c.alive, peakAlive, (unsigned long long)peakTick,
         (unsigned long long)c.births, (unsigned long long)c.deaths,
         (unsigned long long)c.starvations, (unsigned long long)(c.deaths - c.starvations), totalInfant,
-        c.lineages, 100.0 * c.largestLineageShare, c.maxGeneration,
+        c.lineages, 100.0 * c.largestLineageShare, c.families, (unsigned long long)c.familiesFounded,
+        (unsigned long long)c.familySplits, c.maxGeneration,
         100.0 * c.strategy[STRAT_MOVER] / n, 100.0 * c.strategy[STRAT_STORAGE] / n,
         100.0 * c.strategy[STRAT_DEFENSE] / n, 100.0 * c.strategy[STRAT_OFFENSE] / n,
         100.0 * c.strategy[STRAT_MIXED] / n, 100.0 * c.strategy[STRAT_NONE] / n,
@@ -275,7 +325,7 @@ int main(int argc, char** argv) {
     Config cfg;
     if (!parseArgs(argc, argv, cfg)) {
         std::printf("usage: Calibrate [width=] [height=] [worms=] [warmup=] [inject=] [injectEvery=] [rescueBelow=] "
-            "[ticks=] [every=] [seeds=] [firstSeed=] [infantAge=] [map=Name|all] [out=file.csv] [validate=N]\n");
+            "[ticks=] [every=] [seeds=] [firstSeed=] [infantAge=] [map=Name|all] [out=file.csv] [families=auto|none|file.csv] [validate=N]\n");
         return 1;
     }
 
@@ -289,12 +339,21 @@ int main(int argc, char** argv) {
     const std::vector<Column> cols = makeColumns();
     writeLine(csv, cols, nullptr);
 
-    std::printf("Calibrate: %dx%d, %d worms, %d ticks, row every %d, %d seed(s) from %u -> %s\n",
-        cfg.width, cfg.height, cfg.worms, cfg.ticks, cfg.every, cfg.seeds, cfg.firstSeed, cfg.out.c_str());
+    std::ofstream tree;
+    const std::string treeName = familiesFile(cfg);
+    if (!treeName.empty()) {
+        tree.open(treeName);
+        if (!tree) { std::printf("cannot open '%s' for writing\n", treeName.c_str()); return 1; }
+        tree << FAMILY_HEADER;
+    }
+
+    std::printf("Calibrate: %dx%d, %d worms, %d ticks, row every %d, %d seed(s) from %u -> %s%s%s\n",
+        cfg.width, cfg.height, cfg.worms, cfg.ticks, cfg.every, cfg.seeds, cfg.firstSeed, cfg.out.c_str(),
+        treeName.empty() ? "" : " + ", treeName.c_str());
     bool allOk = true;
     for (const Fert::Map* m : maps)
         for (int s = 0; s < cfg.seeds; ++s)
-            allOk = runOne(cfg, *m, cfg.firstSeed + uint32_t(s), csv, cols) && allOk;
+            allOk = runOne(cfg, *m, cfg.firstSeed + uint32_t(s), csv, cols, tree) && allOk;
 
     std::printf("%s\n", allOk ? "done" : "done, with validation failures (see above)");
     return allOk ? 0 : 1;
