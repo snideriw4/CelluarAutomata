@@ -278,6 +278,50 @@ namespace th {
     }
 
     /**
+     * Joining a daughter (SPECIATION_JOIN_STEPS): an egg beyond SPECIATION_STEPS of its family founder joins
+     * the living daughter of that family whose founder is within the join radius (members, living, joined
+     * and peak go up; its color drifts from the daughter founder's), and founds a new daughter of the same
+     * parent family when no living daughter is that close; once the daughter dies out, crossing eggs
+     * found a new one instead. The crossings are forced by editing the frozen founder genome, and the
+     * second daughter by editing the parent's genome (validate() checks neither).
+     */
+    static void testDaughterJoining(Stats& s) {
+        const double J = double(Tune::SPECIATION_JOIN_STEPS);
+        World w(10, 10);
+        w.spawn(55, eagerLayer());                                   // id 1, family 1
+        Genome far = w.families[0].founderGenome;                     // every egg of family 1 now crosses
+        far.layInterval = uint16_t(Tune::LAY_INTERVAL.limit[1]);
+        far.biteSize = uint16_t(Tune::BITE.limit[1]);
+        w.families[0].founderGenome = far;
+        auto lay = [&](int cell) { setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0])); w.layEgg(0, cell, 5); };
+
+        lay(56);                                                     // id 2 founds daughter family 2
+        lay(54);                                                     // id 3: a sibling, a mutation or two from id 2
+        const Family& d = w.families[1];
+        const double sibling = Genome::distance(w.orgs[2].genome, d.founderGenome);
+        const bool joins = w.families.size() == 2 && w.orgs[1].familyId == 2 && sibling <= J && w.orgs[2].familyId == 2
+            && d.living == 2 && d.members == 2 && d.joined == 1 && d.peakLiving == 2 && w.families[0].living == 1
+            && std::max({ std::abs(int(w.orgs[2].color.r) - int(d.color.r)), std::abs(int(w.orgs[2].color.g) - int(d.color.g)),
+                          std::abs(int(w.orgs[2].color.b) - int(d.color.b)) }) <= Tune::COLOR_DRIFT;
+        check(s, joins && w.validate().empty(), "a crossing egg within SPECIATION_JOIN_STEPS of a living daughter's founder joins it",
+            "distance to the daughter " + std::to_string(sibling) + "; " + w.validate());
+
+        w.orgs[0].genome.biteSize = uint16_t(Tune::BITE.limit[0]);      // the parent drifts elsewhere: its next egg is far from family 2
+        w.orgs[0].genome.layThreshold = 0;
+        w.orgs[0].genome.healRate = uint16_t(Tune::HEAL_RATE.limit[1]);
+        lay(45);                                                     // id 4: crosses, nowhere to join
+        check(s, Genome::distance(w.orgs[3].genome, w.families[1].founderGenome) > J && w.families.size() == 3
+            && w.orgs[3].familyId == 3 && w.families[2].parentFamily == 1 && w.families[2].joined == 0 && w.validate().empty(),
+            "a crossing egg with no living daughter within the join radius founds a new daughter of the same family", w.validate());
+
+        w.tick += 1;
+        w.kill(w.orgs[3]);                                           // daughter 3 dies out
+        lay(46);                                                     // id 5: like id 4, but daughter 3 is extinct
+        check(s, w.orgs[4].familyId == 4 && w.families[2].living == 0 && w.families[2].members == 1 && w.validate().empty(),
+            "an extinct daughter takes no joiners: a crossing egg founds a new one", w.validate());
+    }
+
+    /**
      * Family census: living families, the largest family's share, the effective number of families
      * (exp of the Shannon entropy of the shares), the deepest living family, and the cumulative counts of
      * families founded and extinct.
@@ -416,6 +460,7 @@ namespace th {
         testLineage(s);
         testColors(s);
         testFamilies(s);
+        testDaughterJoining(s);
         testFamilyCensus(s);
         testClassifyBody(s);
         testCensusCounts(s);

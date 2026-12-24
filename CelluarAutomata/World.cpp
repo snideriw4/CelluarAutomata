@@ -148,16 +148,20 @@ void World::layEgg(size_t parentIndex, int cell, int egg) {
 
     const uint32_t id = uint32_t(orgs.size() + 1);                 // its id once pushed (I1)
     const uint32_t parentFamily = orgs[parentIndex].familyId;
-    const bool founds = Genome::distance(child.genome, families[parentFamily - 1].founderGenome) > double(Tune::SPECIATION_STEPS);
-    child.color = childColor(orgs[parentIndex].color, id, founds ? Tune::COLOR_JUMP : Tune::COLOR_DRIFT);   // a new family jumps
-    if (founds) {
-        child.familyId = foundFamily(id, child.genome, child.color, parentFamily);   // drifted too far: a daughter family
+    const bool leaves = Genome::distance(child.genome, families[parentFamily - 1].founderGenome) > double(Tune::SPECIATION_STEPS);
+    const uint32_t daughter = leaves ? nearestDaughter(parentFamily, child.genome) : 0;
+    if (leaves && daughter == 0) {                                  // nowhere to join: a new daughter family
+        child.color = childColor(orgs[parentIndex].color, id, Tune::COLOR_JUMP);
+        child.familyId = foundFamily(id, child.genome, child.color, parentFamily);
     }
-    else {
-        Family& f = families[parentFamily - 1];
-        child.familyId = parentFamily;
+    else {                                                          // stays in its family, or joins a daughter
+        const uint32_t fid = leaves ? daughter : parentFamily;
+        Family& f = families[fid - 1];
+        child.color = childColor(leaves ? f.color : orgs[parentIndex].color, id, Tune::COLOR_DRIFT);
+        child.familyId = fid;
         ++f.living;
         ++f.members;
+        if (leaves) ++f.joined;
         f.peakLiving = std::max(f.peakLiving, f.living);
     }
 
@@ -185,6 +189,18 @@ uint32_t World::foundFamily(uint32_t founderId, const Genome& g, Rgb color, uint
     f.peakLiving = 1;
     families.push_back(f);
     return uint32_t(families.size());
+}
+
+uint32_t World::nearestDaughter(uint32_t parentFamily, const Genome& g) const {
+    uint32_t best = 0;
+    double bestSteps = double(Tune::SPECIATION_JOIN_STEPS);
+    for (size_t k = parentFamily; k < families.size(); ++k) {     // daughters always have larger ids (I20)
+        const Family& f = families[k];
+        if (f.parentFamily != parentFamily || f.living <= 0) continue;
+        const double steps = Genome::distance(g, f.founderGenome);
+        if (steps <= bestSteps && (best == 0 || steps < bestSteps)) { best = uint32_t(k + 1); bestSteps = steps; }
+    }
+    return best;
 }
 
 void World::kill(Organism& o, DeathCause cause) {
@@ -943,6 +959,7 @@ namespace {
     std::string checkFamilies(const World& w) {
         std::vector<int> livingIn(w.families.size() + 1, 0);
         std::vector<uint32_t> membersIn(w.families.size() + 1, 0);
+        std::vector<uint32_t> joinedIn(w.families.size() + 1, 0);
         for (size_t k = 0; k < w.orgs.size(); ++k) {
             const Organism& o = w.orgs[k];
             const uint32_t id = uint32_t(k + 1);
@@ -957,9 +974,11 @@ namespace {
             }
             else {
                 const uint32_t parentFamily = w.orgs[o.parentId - 1].familyId;    // parentId < id, checked in B
-                if (founder ? f.parentFamily != parentFamily : o.familyId != parentFamily)
+                const bool joinedDaughter = !founder && o.familyId != parentFamily && f.parentFamily == parentFamily;
+                if (founder ? f.parentFamily != parentFamily : (o.familyId != parentFamily && !joinedDaughter))
                     return who + " is in family " + to_string(o.familyId) + " but its parent is in family " +
-                        to_string(parentFamily) + ", and it is not the founder of a daughter of that family (I20)";
+                    to_string(parentFamily) + ", and it did not found or join a daughter of that family (I20)";
+                if (joinedDaughter) ++joinedIn[o.familyId];
             }
             ++membersIn[o.familyId];
             if (o.alive) ++livingIn[o.familyId];
@@ -982,6 +1001,8 @@ namespace {
             if (f.living != livingIn[fid] || f.members != membersIn[fid])
                 return fam + ": living count " + to_string(f.living) + " / members " + to_string(f.members) +
                     " but it has " + to_string(livingIn[fid]) + " living of " + to_string(membersIn[fid]) + " (I20)";
+            if (f.joined != joinedIn[fid])
+                return fam + ": joined count " + to_string(f.joined) + " but " + to_string(joinedIn[fid]) + " members joined it (I20)";
             if (f.peakLiving < std::max(f.living, 1) || uint32_t(f.peakLiving) > f.members)
                 return fam + ": peakLiving " + to_string(f.peakLiving) + " is outside max(living, 1)..members (I20)";
             if (f.living > 0 && f.extinctTick != 0)

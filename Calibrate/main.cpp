@@ -45,7 +45,7 @@ struct Config {
     uint32_t firstSeed = 1000;
     int infantAge = 50;                // deaths younger than this many ticks are infant deaths
     std::string map = "all";           // a preset name, or "all"
-    std::string out = "calibration_S5.csv";
+    std::string out = "calibration_S7.csv";
     std::string families = "auto";     // family tree CSV: "auto" (out + _families), "none", or a file name
     int validate = 0;                  // run World::validate() every this many ticks; 0 = never
 };
@@ -128,6 +128,7 @@ static std::vector<Column> makeColumns() {
         // families (I20): splits and extinctions over the window
         { "families",       [](const Window& x) { return whole(x.now.families); } },
         { "fam_split",      [](const Window& x) { return whole((long long)(x.now.familySplits - x.prev.familySplits)); } },
+        { "fam_joined",     [](const Window& x) { return whole((long long)(x.now.familyJoins - x.prev.familyJoins)); } },
         { "fam_lost",       [](const Window& x) { return whole((long long)(x.now.familiesExtinct - x.prev.familiesExtinct)); } },
         { "fam_top",        [](const Window& x) { return num(x.now.largestFamilyShare); } },
         { "fam_diversity",  [](const Window& x) { return num(x.now.familyDiversity); } },
@@ -225,7 +226,7 @@ static std::string familiesFile(const Config& cfg) {
 
 /** @brief Header of the family tree CSV: one row per family, its record then its founder's genes. */
 static const char* FAMILY_HEADER =
-"map,seed,family,parent,depth,founder,born,extinct,living,members,peak,r,g,b,"
+"map,seed,family,parent,depth,founder,born,extinct,living,members,joined,peak,r,g,b,"
 "period,pattern,target,mature,grow_int,grow_thr,agility,bite,lay_thr,lay_int,egg,heal_thr,heal_rate,maint,stay\n";
 
 /** @brief Write every family of w (alive or extinct) as rows of the family tree CSV. extinct is blank while alive. */
@@ -240,7 +241,7 @@ static void writeFamilies(std::ofstream& out, const World& w, const std::string&
         for (float x : g.moveWeight) weights += x;
         out << map << ',' << seed << ',' << (k + 1) << ',' << f.parentFamily << ',' << f.depth << ',' << f.founderId << ','
             << f.bornTick << ',' << (f.living > 0 ? std::string() : std::to_string(f.extinctTick)) << ','
-            << f.living << ',' << f.members << ',' << f.peakLiving << ','
+            << f.living << ',' << f.members << ',' << f.joined << ',' << f.peakLiving << ','
             << int(f.color.r) << ',' << int(f.color.g) << ',' << int(f.color.b) << ','
             << int(g.period) << ',' << pattern << ',' << int(g.targetLength) << ',' << int(g.matureLength) << ','
             << int(g.growInterval) << ',' << int(g.growThreshold) << ',' << num(g.agility) << ',' << g.biteSize << ','

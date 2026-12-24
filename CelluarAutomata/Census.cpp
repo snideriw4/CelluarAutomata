@@ -174,6 +174,7 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
     for (const Family& f : w.families) {
         if (f.living <= 0) ++c.familiesExtinct;
         if (f.parentFamily != 0) ++c.familySplits;
+        c.familyJoins += f.joined;
     }
     c.strandedTicks = w.strandedTicks;
     c.flows = w.flows;

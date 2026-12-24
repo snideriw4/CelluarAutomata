@@ -92,12 +92,13 @@
  *  I20 Families.    families[k] has id k + 1; records are never removed. Every organism has a
  *                   familyId in 1..families.size(). A spawned worm founds a root family
  *                   (founderId = its id, parentFamily 0, depth 0); a laid worm is in its
- *                   parent's family or founds a daughter of it (depth + 1). A family's founder
+ *                   parent's family, or founds or joins a daughter of it (depth + 1); `joined`
+ *                   counts the members that joined (parent in the parent family, not the founder). A family's founder
  *                   is a member, parentFamily < its id, bornTick and color are the founder's,
  *                   living / members match a recount, max(living, 1) <= peakLiving <= members,
  *                   extinctTick is 0 while living > 0 and
  *                   within bornTick..tick after. Which choice an egg makes (Genome::distance to
- *                   the frozen founder genome vs SPECIATION_STEPS) is tested at laying, not by
+ *                   the frozen founder genomes vs SPECIATION_STEPS / SPECIATION_JOIN_STEPS) is tested at laying, not by
  *                   validate(): tests edit genomes after birth.
  * =============================================================================
  */
@@ -214,10 +215,12 @@ struct World {
      * @brief Lay one egg of `egg` energy from orgs[parentIndex] on the empty `cell`.
      * @pre   The parent qualifies (layPhase); 1 <= egg <= the head's capacity; energy - egg - LAY_COST >= 1.
      * @post  The child: the parent's genome mutated, generation + 1, born now, energy egg. The parent
-     *        pays egg + LAY_COST (flows.outLay) and lastLaidTick = tick; births + 1. The child founds a
-     *        daughter family if Genome::distance to its family founder's frozen genome exceeds
-     *        SPECIATION_STEPS, otherwise joins the family (I20). Its color is childColor of the parent's, 
-     *        with spread COLOR_JUMP if it founds a family, COLOR_DRIFT otherwise.
+     *        pays egg + LAY_COST (flows.outLay) and lastLaidTick = tick; births + 1. Family (I20): within
+     *        SPECIATION_STEPS of its family founder's frozen genome it stays in the family; beyond it, it joins
+     *        the living daughter of that family whose founder is nearest, if within SPECIATION_JOIN_STEPS
+     *        (ties: lowest id), and otherwise founds a new daughter. Color: childColor with spread COLOR_DRIFT
+     *        from the parent's color (staying) or the daughter founder's color (joining); COLOR_JUMP from
+     *        the parent's color when it founds a family.
      * Draws: facing, then Genome::mutate. @warning Reallocates orgs (I2).
      */
     void layEgg(size_t parentIndex, int cell, int egg);
@@ -227,6 +230,12 @@ struct World {
      *        members 1, born now, depth 0 (parentFamily 0) or the parent family's depth + 1. @return Its id.
      */
     uint32_t foundFamily(uint32_t founderId, const Genome& g, Rgb color, uint32_t parentFamily);
+
+    /**
+     * @brief The living daughter of `parentFamily` whose founder genome is nearest `g`, if within
+     *        SPECIATION_JOIN_STEPS (ties: lowest id). @return Its id, or 0 if none. Pure; no draws.
+     */
+    uint32_t nearestDaughter(uint32_t parentFamily, const Genome& g) const;
 
     /** @brief A founder's color: hashed from its id, redrawn until Tune::colorAllowed. Pure; draws no rng (I11). */
     static Rgb founderColor(uint32_t id);

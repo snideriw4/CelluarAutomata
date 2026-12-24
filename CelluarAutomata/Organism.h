@@ -59,7 +59,8 @@ struct Organism {
 /**
  * @brief One family: a founder and every descendant that stayed within Tune::SPECIATION_STEPS of the
  *        founder's genome (S2). Spawned worms found root families; an egg too far from its family's
- *        founder founds a daughter family. Records are never removed, so ids never change (I20).
+ *        founder joins a living daughter of that family whose founder is within SPECIATION_JOIN_STEPS,
+ *        or founds a new daughter. Records are never removed, so ids never change (I20).
  */
 struct Family {
     uint32_t parentFamily = 0;    // family of the founder's parent; 0 for a root family (a spawned founder)
@@ -71,6 +72,7 @@ struct Family {
     int      living = 0;          // living members now
     uint32_t members = 0;         // members ever, the founder included
     int      peakLiving = 0;      // most living members at once (living <= peakLiving <= members)
+    uint32_t joined = 0;          // members that left the parent family and joined this one (not the founder)
     Rgb      color;               // the founder's color (display; I20)
 };
 

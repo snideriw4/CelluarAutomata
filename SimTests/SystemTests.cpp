@@ -188,6 +188,7 @@ namespace th {
             { "family color not its founder's",  "founder's color",          [&](World& w) { w.families[0].color.r ^= 1; } },
             { "family living count wrong",       "living count",             [&](World& w) { ++w.families[w.orgs[K].familyId - 1].living; } },
             { "family members count wrong",      "living count",             [&](World& w) { ++w.families[w.orgs[K].familyId - 1].members; } },
+            { "family joined count wrong",       "joined count",             [&](World& w) { ++w.families[w.orgs[K].familyId - 1].joined; } },
             { "family peak below its living",    "peakLiving",               [&](World& w) { w.families[w.orgs[K].familyId - 1].peakLiving = 0; } },
             { "living family marked extinct",    "extinctTick",              [&](World& w) { w.families[w.orgs[K].familyId - 1].extinctTick = w.tick; } },
             // ---- energy pools, food and the ledger (I13-I15) ----
