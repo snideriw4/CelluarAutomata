@@ -161,6 +161,7 @@ static std::vector<Column> makeColumns() {
         { "r_production",   [=](const Window& x) { return num(rate(x, x.now.flows.inProduction, x.prev.flows.inProduction)); } },
         { "r_eaten",        [=](const Window& x) { return num(rate(x, x.now.eaten, x.prev.eaten)); } },
         { "r_upkeep",       [=](const Window& x) { return num(rate(x, x.now.flows.outUpkeep, x.prev.flows.outUpkeep)); } },
+        { "r_juvenile",     [=](const Window& x) { return num(rate(x, x.now.upkeepDiscounted, x.prev.upkeepDiscounted)); } },
         { "r_age",          [=](const Window& x) { return num(rate(x, x.now.flows.outAge, x.prev.flows.outAge)); } },
         { "r_agility",      [=](const Window& x) { return num(rate(x, x.now.flows.outAgility, x.prev.flows.outAgility)); } },
         { "r_move",         [=](const Window& x) { return num(rate(x, x.now.flows.outMove, x.prev.flows.outMove)); } },

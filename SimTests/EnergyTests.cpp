@@ -98,7 +98,7 @@ namespace th {
     static void testEatBeforePaying(Stats& s) {
         World w = makeEater(10, 0, 50);
         Organism& o = w.orgs[0];
-        const int upkeep = w.upkeepCost(o);
+        const int upkeep = w.upkeepDue(o);                 // a newborn: the youth discount applies
         setEnergy(w, o, upkeep);                           // would starve if it had to pay first
         w.step();
         check(s, o.alive && o.energy == upkeep + 10 - upkeep && o.lastAteTick == w.tick - 1,
@@ -230,7 +230,7 @@ namespace th {
                 bad += "length " + std::to_string(len) + "; ";
             prevPlain = p;
         }
-        check(s, bad.empty(), "upkeepCost sums UPKEEP over the body; moveCost matches its formula, is never negative, movers never raise it, length never lowers it", bad);
+        check(s, bad.empty(), "upkeepDue sums UPKEEP over the body; moveCost matches its formula, is never negative, movers never raise it, length never lowers it", bad);
     }
 
     /**
@@ -250,7 +250,7 @@ namespace th {
         rester.genome.agility = 0.0f;
         w.moved.assign(3, 0);
         w.moved[1] = 2;                                              // only the first worm moved: two steps
-        const int upkeep = w.upkeepCost(mover), move = w.moveCost(mover);
+        const int upkeep = w.upkeepDue(mover), move = w.moveCost(mover);
         const int moverBefore = mover.energy, resterBefore = rester.energy;
         const EnergyFlows before = w.flows;
         w.metabolismPhase();
@@ -288,7 +288,7 @@ namespace th {
                 const int before = o.energy;
                 const int64_t booked = w.flows.outAgility;
                 w.metabolismPhase();
-                if (before - o.energy != w.upkeepCost(o) + c.cost || w.flows.outAgility - booked != c.cost)
+                if (before - o.energy != w.upkeepDue(o) + c.cost || w.flows.outAgility - booked != c.cost)
                     bad += "agility " + std::to_string(c.agility) + " tick " + std::to_string(t) + "; ";
             }
         }
@@ -296,20 +296,20 @@ namespace th {
     }
 
     /**
-     * HP3 ageing formulas. ageFactor = 2^(age / D) with D = AGE_DOUBLING x (1 + maintenance); the ageing
-     * cost is upkeep x (factor - 1) + upkeep x MAINTENANCE_UPKEEP_PERCENT / 100 x maintenance
-     * milli-energy; effective agility = agility x factor^(-1 / AGILITY_DECAY_SLOWDOWN). Ages are whole
-     * multiples of D, so the powers of two are exact.
-     */
+     * HP3 ageing formulas. ageFactor = 2^(a / D), a = age past JUVENILE_TICKS (0 in youth), with
+     * D = AGE_DOUBLING x (1 + maintenance); the ageing cost is upkeep x (factor - 1) + upkeep x
+     * MAINTENANCE_UPKEEP_PERCENT / 100 x maintenance; effective agility = agility x
+     * factor^(-1 / AGILITY_DECAY_SLOWDOWN). Ages past youth are whole multiples of D, so the powers of two are exact.     */
     static void testAgeingCosts(Stats& s) {
-        constexpr uint64_t D = uint64_t(Tune::AGE_DOUBLING);
+        constexpr uint64_t D = uint64_t(Tune::AGE_DOUBLING), J = uint64_t(Tune::JUVENILE_TICKS);
         struct Case { const char* name; float maintenance; uint64_t age; double factor; };
         const Case cases[] = {
-            { "newborn, no maintenance: free",           0.0f, 0,     1.0 },
-            { "age D: one doubling",                     0.0f, D,     2.0 },
-            { "age 2D: two doublings",                   0.0f, 2 * D, 4.0 },
-            { "maintenance 1 at age 2D: one doubling",   1.0f, 2 * D, 2.0 },
-            { "maintenance 1 at birth: maintenance only", 1.0f, 0,    1.0 },
+            { "newborn, no maintenance: free",                 0.0f, 0,         1.0 },
+            { "end of youth: still no surcharge",              0.0f, J,         1.0 },
+            { "D past youth: one doubling",                    0.0f, J + D,     2.0 },
+            { "2D past youth: two doublings",                  0.0f, J + 2 * D, 4.0 },
+            { "maintenance 1, 2D past youth: one doubling",    1.0f, J + 2 * D, 2.0 },
+            { "maintenance 1 at birth: maintenance only",      1.0f, 0,         1.0 },
         };
         std::string bad;
         for (const Case& c : cases) {
@@ -321,14 +321,15 @@ namespace th {
             placeWorm(w, p, 0, g, lineFrom(w, p, 3, 3));                                // H M M T, born at tick 0
             const Organism& o = w.orgs[0];
             w.tick = c.age;
-            const int upkeep = w.upkeepCost(o);
+            const int upkeep = w.upkeepDue(o);
             const double cost = upkeep * (c.factor - 1.0)
-                + upkeep * Tune::MAINTENANCE_UPKEEP_PERCENT / 100.0 * double(c.maintenance);            const double agility = 2.0 * std::pow(c.factor, -1.0 / Tune::AGILITY_DECAY_SLOWDOWN);
+                + upkeep * Tune::MAINTENANCE_UPKEEP_PERCENT / 100.0 * double(c.maintenance);            
+            const double agility = 2.0 * std::pow(c.factor, -1.0 / Tune::AGILITY_DECAY_SLOWDOWN);
             if (w.ageFactor(o) != c.factor || w.ageCost(o) != int(std::llround(cost))
                 || std::fabs(w.effectiveAgility(o) - agility) > 1e-5)
                 bad += std::string(c.name) + "; ";
         }
-        check(s, bad.empty(), "ageing: factor 2^(age/D), D stretched by maintenance; cost upkeep x (factor - 1) + maintenance share; agility fades on a slower clock", bad);
+        check(s, bad.empty(), "ageing: factor 2^(age past youth / D), D stretched by maintenance; cost upkeep x (factor - 1) + maintenance share; agility fades on a slower clock", bad);
     }
 
     /**
@@ -338,7 +339,7 @@ namespace th {
      * carry case is checked against the formula, not a fixed number.
      */
     static void testAgeingIsPaid(Stats& s) {
-        constexpr uint64_t D = uint64_t(Tune::AGE_DOUBLING);
+        constexpr uint64_t D = uint64_t(Tune::AGE_DOUBLING) + uint64_t(Tune::JUVENILE_TICKS);   // one doubling past youth
         auto make = [](World& w, float maintenance) -> Organism& {
             const int p = w.grid.idx(7, 4);
             Genome g = makeGenome({ T_MOVER }, 4, Moves::Never);
@@ -352,7 +353,7 @@ namespace th {
         World w(12, 9);
         Organism& o = make(w, 0.0f);
         w.tick = D;
-        const int upkeep = w.upkeepCost(o);
+        const int upkeep = w.upkeepDue(o);
         const bool reserved = w.tickBill(o, 1) == 2 * upkeep + w.moveCost(o);
         setEnergy(w, o, w.energyCapacity(o));
         const int full = o.energy;
@@ -384,6 +385,42 @@ namespace th {
 
     }
 
+    /**
+     * Youth (Tune1): upkeep is discounted JUVENILE_DISCOUNT_PERCENT at birth, fading linearly to nothing at
+     * JUVENILE_TICKS; METABOLISM charges upkeepCost - discount as outUpkeep and counts the discount in
+     * upkeepDiscounted (not a flow); tickBill reserves the discounted upkeep; no ageing surcharge in youth.
+     */
+    static void testJuvenileDiscount(Stats& s) {
+        const int64_t J = Tune::JUVENILE_TICKS;
+        auto expected = [J](int upkeep, int64_t age) {
+            if (age >= J) return 0;
+            return int((int64_t(upkeep) * Tune::JUVENILE_DISCOUNT_PERCENT * (J - age) + 50 * J) / (100 * J));
+            };
+        std::string bad;
+        for (int64_t age : { int64_t(0), J / 2, J - 1, J, J + 10 }) {
+            World w(12, 9);
+            const int p = w.grid.idx(7, 4);
+            placeWorm(w, p, 0, makeGenome({ T_MOVER }, 4, Moves::Never), lineFrom(w, p, 3, 3));   // H M M T, maintenance 0
+            Organism& o = w.orgs[0];
+            w.moved.assign(2, 0);
+            w.tick = uint64_t(age);
+            const int full = w.upkeepCost(o), discount = expected(full, age);
+            setEnergy(w, o, w.energyCapacity(o));
+            const int before = o.energy;
+            w.metabolismPhase();
+            const int aged = w.ageCost(o);                                   // 0 in youth: no surcharge, maintenance 0
+            if (w.juvenileDiscount(o, full) != discount || w.upkeepDue(o) != full - discount || before - o.energy != full - discount + aged
+                || w.flows.outUpkeep != full - discount || w.upkeepDiscounted != discount || w.flows.outAge != aged
+                || (aged != 0) != (int64_t(w.tick) > J) || w.tickBill(o, 1) != full - discount + aged + w.moveCost(o)
+                || !w.validate().empty())
+                bad += "age " + std::to_string(age) + "; ";
+        }
+        const bool fullAtBirth = Tune::JUVENILE_TICKS == 0 || expected(1000, 0) == 10 * Tune::JUVENILE_DISCOUNT_PERCENT;
+        check(s, bad.empty() && fullAtBirth,
+            "youth: upkeep discounted JUVENILE_DISCOUNT_PERCENT at birth, fading linearly to 0 at JUVENILE_TICKS; booked as upkeepDiscounted, reserved by tickBill",
+            bad);
+    }
+
     // =================================================================================
     // D. Health and starvation
     // =================================================================================
@@ -400,19 +437,19 @@ namespace th {
         struct Case { const char* name; Split(*setup)(World&, Organism&); };
         const Case cases[] = {
             { "energy == upkeep, did not move: pays it all, ends at 0 energy", [](World& w, Organism& o) {
-                setEnergy(w, o, w.upkeepCost(o));
-                return Split{ w.upkeepCost(o), 0, 0, 0 }; } },
+                setEnergy(w, o, w.upkeepDue(o));
+                return Split{ w.upkeepDue(o), 0, 0, 0 }; } },
             { "energy == upkeep + move, moved one step: pays both, ends at 0 energy", [](World& w, Organism& o) {
-                setEnergy(w, o, w.upkeepCost(o) + w.moveCost(o));
+                setEnergy(w, o, w.upkeepDue(o) + w.moveCost(o));
                 w.moved[1] = 1;
-                return Split{ w.upkeepCost(o), 0, w.moveCost(o), 0 }; } },
+                return Split{ w.upkeepDue(o), 0, w.moveCost(o), 0 }; } },
             { "owes 2 agility units, energy == upkeep + 1: one unit from health", [](World& w, Organism& o) {
                 o.genome.agility = 2.0f / float(Tune::AGILITY_UPKEEP);
-                setEnergy(w, o, w.upkeepCost(o) + 1);
-                return Split{ w.upkeepCost(o), 1, 0, 1 }; } },
+                setEnergy(w, o, w.upkeepDue(o) + 1);
+                return Split{ w.upkeepDue(o), 1, 0, 1 }; } },
             { "0 energy: all of its upkeep from health", [](World& w, Organism& o) {
                 setEnergy(w, o, 0);
-                return Split{ 0, 0, 0, w.upkeepCost(o) }; } },
+                return Split{ 0, 0, 0, w.upkeepDue(o) }; } },
         };
         std::string bad;
         for (const Case& c : cases) {
@@ -437,7 +474,7 @@ namespace th {
             Organism& o = w.orgs[0];
             w.moved.assign(2, 0);
             setEnergy(w, o, 0);
-            o.hp[0] = w.upkeepCost(o) + spare;
+            o.hp[0] = w.upkeepDue(o) + spare;
             w.retype(o, 1u);
             w.metabolismPhase();
             if (spare == 1) lives = o.alive && o.hp[0] == 1 && w.starvations == 0 && w.validate().empty();
@@ -474,7 +511,7 @@ namespace th {
             const bool moved = w.moved[1] == c.steps && w.stepsRefused == c.refused && w.strandedTicks == c.stranded;
             w.metabolismPhase();
             const bool paid = o.alive && o.hp[0] == Tune::SEGMENT_HP[T_HEAD] && w.hpStarved == 0 && w.movesOnCredit == 0
-                && o.energy == energy - w.upkeepCost(o) - c.steps * w.moveCost(o) && w.validate().empty();
+                && o.energy == energy - w.upkeepDue(o) - c.steps * w.moveCost(o) && w.validate().empty();
             if (!moved || !paid) bad += std::string(c.name) + (moved ? " (payment)" : " (steps)") + "; ";
         }
         check(s, bad.empty(), "a step is taken only if energy covers the tick's whole bill; refused steps are counted and nothing is paid from health", bad);
@@ -720,7 +757,7 @@ namespace th {
         testEatBeforePaying(s);              testGrowthGate(s);
         testGrowCostFollowsTheNewSegment(s); testCostFormulas(s);
         testMetabolismCharges(s);            testAgilityCost(s);
-        testAgeingCosts(s);                  testAgeingIsPaid(s);
+        testAgeingCosts(s);                  testAgeingIsPaid(s);           testAgeingCosts(s);
         testShortfallFromHealth(s);          testStepsNeedEnergy(s);
         testGrowthKeepsTheStepPaid(s);       testSheddingFromTheTail(s);
         testTaillessRegrowsItsTail(s);       testHealing(s);

@@ -42,7 +42,7 @@ void World::clear() {
     segmentsGrown = 0; births = 0;
     hpStarved = segmentsShed = hpHealed = 0;
     stepsRefused = strandedTicks = movesOnCredit = 0;
-    wormTicks = 0;
+    wormTicks = 0; upkeepDiscounted = 0;
 }
 
 void World::step() {
@@ -317,6 +317,19 @@ int World::defensePower(const Organism& o) const {
     return sum;
 }
 
+int World::juvenileDiscount(const Organism& o, int upkeep) const {
+    const int64_t youth = Tune::JUVENILE_TICKS;
+    const int64_t age = int64_t(tick - o.birthTick);
+    if (age >= youth || upkeep <= 0) return 0;
+    const int64_t num = int64_t(upkeep) * Tune::JUVENILE_DISCOUNT_PERCENT * (youth - age);
+    return int((num + 50 * youth) / (100 * youth));                // rounded to the nearest unit
+}
+
+int World::upkeepDue(const Organism& o) const {
+    const int upkeep = upkeepCost(o);
+    return upkeep - juvenileDiscount(o, upkeep);
+}
+
 // ---- growth ----
 
 uint8_t World::growingSegmentType(const Organism& o) const {
@@ -366,14 +379,16 @@ int World::tickBill(const Organism& o, int steps, uint8_t added) const {
     const int upkeep = upkeepCost(o) + (grows ? Tune::UPKEEP[added] : 0);
     const int age = ageCostFor(o, upkeep);                     // priced on the (grown) body's upkeep
     const int move = moveCostFor(int(o.body.size()) + (grows ? 1 : 0), moverCount(o) + (added == T_MOVER ? 1 : 0));
-    return upkeep + age + agilityCost(o) + move * steps;
+    return upkeep - juvenileDiscount(o, upkeep) + age + agilityCost(o) + move * steps;
 }
 
 // ---- ageing ----
 
 double World::ageFactor(const Organism& o) const {
     const double doubling = double(Tune::AGE_DOUBLING) * (1.0 + double(o.genome.maintenance));
-    const double halvings = std::min(double(tick - o.birthTick) / doubling, 60.0);   // 2^60 is already unpayable
+    const uint64_t age = tick - o.birthTick, youth = uint64_t(Tune::JUVENILE_TICKS);
+    const double past = age > youth ? double(age - youth) : 0.0;                    // ageing starts after youth
+    const double halvings = std::min(past / doubling, 60.0);                         // 2^60 is already unpayable
     return std::exp2(halvings);
 }
 
@@ -582,8 +597,10 @@ void World::metabolismPhase() {
         Organism& o = orgs[id - 1];
         if (!o.alive) continue;
         const int steps = (id < moved.size()) ? int(moved[id]) : 0;
-        const int owedUpkeep = upkeepCost(o);
-        const int owedAge = ageCost(o);
+        const int fullUpkeep = upkeepCost(o);
+        const int discount = juvenileDiscount(o, fullUpkeep);
+        upkeepDiscounted += discount;
+        const int owedUpkeep = fullUpkeep - discount;        const int owedAge = ageCost(o);
         const int owedAgility = agilityCost(o);
         const int owedMove = moveCost(o) * steps;
         // Energy pays upkeep -> ageing -> agility -> movement, as far as it goes.

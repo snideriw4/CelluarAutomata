@@ -35,7 +35,7 @@ template <class T> struct GeneRange {
 // One entry per CellType, in enum order (section 12 fails the build if one is missing).
 //                                   EMPTY  HEAD MOVER  STOR   DEF   OFF  TAIL
 inline constexpr int SEGMENT_HP[] = {    0, 1500,  600, 1000, 1500,  600, 1000 };  // hp: damage it takes, credit against starvation
-inline constexpr int CAPACITY[]   = {    0, 5000,  500, 5000,  500,  500,  500 };  // energy it can store
+inline constexpr int CAPACITY[] = { 0, 5000, 1500, 5000, 1500, 1500, 1500 };
 inline constexpr int UPKEEP[]     = {    0,  200,  200,  100,  200,  100,    0 };  // energy it costs per tick
 inline constexpr int GROW_COST[]  = {    0,    0, 1000, 2000, 1000, 1500, 1000 };  // energy to grow it (the head is never grown)
 inline constexpr int ATTACK[]     = {    0,    0,    0,    0,    0,  200,    0 };  // collision damage it deals
@@ -86,12 +86,16 @@ inline constexpr int AGILITY_UPKEEP = 30;      // energy per unit of effective a
 // tail first) and the worm starves when its head is empty. Healing buys hp back:
 inline constexpr int HEAL_ENERGY_PER_HP = 2;   // >= 1, so borrowed health is always repaid at a loss
 
-// ==================================================================== 8. ageing (World::ageFactor, ageCost, effectiveAgility)
-// Doubling time D = AGE_DOUBLING x (1 + maintenance). Per tick, rounded to whole energy:
-//   surcharge   = upkeep x (2^(age/D) - 1)                 (+1 upkeep at age D, +3 at 2D, ...)
-//   maintenance = upkeep x MAINTENANCE_UPKEEP_PERCENT / 100 x maintenance
-// Effective agility = agility x 2^(-age / (AGILITY_DECAY_SLOWDOWN x D)).
-inline constexpr int AGE_DOUBLING               = 100;
+// ==================================================================== 8. ageing (World::juvenileDiscount, ageFactor, ageCost, effectiveAgility)
+// A life in three parts. Youth (age < JUVENILE_TICKS): upkeep is discounted, JUVENILE_DISCOUNT_PERCENT at birth
+// fading linearly to 0 at JUVENILE_TICKS. Then ageing, on the age past youth, a = age - JUVENILE_TICKS:
+// doubling time D = AGE_DOUBLING x (1 + maintenance), and per tick, rounded to whole energy:
+//   surcharge   = upkeep x (2^(a/D) - 1)                   (+1 upkeep at a = D, +3 at 2D, ...)
+//   maintenance = upkeep x MAINTENANCE_UPKEEP_PERCENT / 100 x maintenance   (at every age)
+// Effective agility = agility x 2^(-a / (AGILITY_DECAY_SLOWDOWN x D)).
+inline constexpr int JUVENILE_TICKS = 60;           // youth: the upkeep discount fades out over this many ticks
+inline constexpr int JUVENILE_DISCOUNT_PERCENT = 50;           // upkeep discount at birth
+inline constexpr int AGE_DOUBLING = 250;
 inline constexpr int MAINTENANCE_UPKEEP_PERCENT = 25;           // maintenance 1 costs +25% upkeep and doubles D
 inline constexpr int AGILITY_DECAY_SLOWDOWN     = 2;            // agility fades this many times slower than D
 inline constexpr int AGE_COST_CAP = 1000000;      // overflow guard, far beyond what any worm can pay
@@ -242,6 +246,8 @@ static_assert(HEAL_ENERGY_PER_HP >= 1, "healing must cost at least what health p
 // ---- 8. ageing ----
 static_assert(AGE_DOUBLING >= 1 && MAINTENANCE_UPKEEP_PERCENT >= 0 && AGILITY_DECAY_SLOWDOWN >= 1,
     "ageing parameters must be positive");
+static_assert(JUVENILE_TICKS >= 0 && JUVENILE_DISCOUNT_PERCENT >= 0 && JUVENILE_DISCOUNT_PERCENT <= 100,
+    "youth lasts 0 or more ticks and its discount is a percentage");
 static_assert(double(UPKEEP[T_HEAD] + 1) * MAINTENANCE_UPKEEP_PERCENT * MAINTENANCE.limit[1] < 1.0e9,
     "the maintenance cost must stay far from int overflow");
 static_assert(AGE_COST_CAP >= 1 && double(UPKEEP[T_HEAD] + 1) * MAINTENANCE_UPKEEP_PERCENT / 100.0 * MAINTENANCE.limit[1] < 1.0e6,

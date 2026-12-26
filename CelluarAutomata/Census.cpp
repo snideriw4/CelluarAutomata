@@ -74,7 +74,7 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
         c.meanGeneration += double(o.generation);
         c.maxGeneration = std::max(c.maxGeneration, o.generation);
 
-        const double burn = double(w.upkeepCost(o) + w.moveCost(o) + w.agilityCost(o) + w.ageCost(o));        
+        const double burn = double(w.upkeepDue(o) + w.moveCost(o) + w.agilityCost(o) + w.ageCost(o));
         runway.push_back(burn > 0.0 ? double(o.energy) / burn : 1.0e9);
         mealGap.push_back(double(w.tick - o.lastAteTick));
         ++c.strategy[classifyBody(o)];
@@ -170,6 +170,7 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
     c.hpHealed = w.hpHealed;
     c.stepsRefused = w.stepsRefused;
     c.wormTicks = w.wormTicks;
+    c.upkeepDiscounted = w.upkeepDiscounted;
     c.familiesFounded = w.families.size();
     for (const Family& f : w.families) {
         if (f.living <= 0) ++c.familiesExtinct;

@@ -170,6 +170,7 @@ struct World {
     uint64_t strandedTicks = 0;          // worm-ticks unable to afford even the first step (HP2)
     uint64_t movesOnCredit = 0;          // move cost left unpaid by energy; must stay 0 (I18)
     uint64_t wormTicks = 0;              // living worms summed over ticks: the denominator for per-worm rates
+    int64_t  upkeepDiscounted = 0;       // upkeep not charged thanks to the juvenile discount (not a flow: never owed)
 
     // ==================================================================== 4. scratch (reused every tick, no meaning between ticks)
     std::vector<Intent> intents, winners;
@@ -299,6 +300,13 @@ struct World {
     int attackPower(const Organism& o) const;
     /** @brief Sum of DEFENSE over the body's types (whole body; position ignored for now). */
     int defensePower(const Organism& o) const;
+    /**
+     * @brief The youth discount on `upkeep`: round(upkeep x JUVENILE_DISCOUNT_PERCENT / 100 x (1 - age / JUVENILE_TICKS))
+     *        while age < JUVENILE_TICKS, else 0. Integer arithmetic.
+     */
+    int juvenileDiscount(const Organism& o, int upkeep) const;
+    /** @brief upkeepCost(o) - juvenileDiscount: the upkeep actually charged this tick. */
+    int upkeepDue(const Organism& o) const;
 
     // ---- growth ----
     /**
@@ -329,16 +337,16 @@ struct World {
     int ageCost(const Organism& o) const;
     /**
      * @brief Energy needed to take `steps` steps this tick and pay the whole bill from energy:
-     *        upkeep + ageing + agility + steps x move cost, exactly what METABOLISM will charge (I18).
+     *        upkeep due (after the youth discount) + ageing + agility + steps x move cost, exactly what METABOLISM will charge (I18).
      * @param added A type the body is about to gain (growingSegmentType), to price the grown body;
      *              T_EMPTY for the body as it is.
      */
     int tickBill(const Organism& o, int steps, uint8_t added = T_EMPTY) const;
 
     // ---- ageing (HP3) ----
-    /** @brief 2^(age / D), D = AGE_DOUBLING x (1 + maintenance): 1 at birth, 2 at age D. Exponent capped at 60. */
+    /** @brief 2^(a / D), a = age past JUVENILE_TICKS (0 in youth), D = AGE_DOUBLING x (1 + maintenance). Exponent capped at 60. */
     double ageFactor(const Organism& o) const;
-    /** @brief agility / ageFactor^(1 / AGILITY_DECAY_SLOWDOWN): the gene at birth, halved at age SLOWDOWN x D. */
+    /** @brief agility / ageFactor^(1 / AGILITY_DECAY_SLOWDOWN): the gene through youth, halved SLOWDOWN x D after it. */
     float effectiveAgility(const Organism& o) const;
 
     // ---- health ----
@@ -411,7 +419,7 @@ struct World {
 
     // ---- 4. METABOLISM ----
     /**
-     * @brief Each living worm owes upkeep, ageing, agility and moveCost x steps taken, paid from energy
+     * @brief Each living worm owes upkeepDue (counting the discount in upkeepDiscounted), ageing, agility and moveCost x steps taken, paid from energy
      *        in that order (outUpkeep, outAge, outAgility, outMove). The unpaid rest comes from health
      *        (payFromHealth); unpaid movement goes to movesOnCredit, which must stay 0 (I18). A worm
      *        whose head reaches 0 hp starves. Runs after EAT, so a worm can eat before it pays. No draws.
