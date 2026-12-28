@@ -24,6 +24,7 @@
     <ProjectGuid>{ee9f1a1f-4f57-461c-9dab-37e21b7b9f88}</ProjectGuid>
     <RootNamespace>CelluarAutomata</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <ProjectName>CuppaDirt</ProjectName>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">

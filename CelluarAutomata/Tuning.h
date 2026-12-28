@@ -47,7 +47,7 @@ inline constexpr int FOOD_SEED_PERCENT = 10;   // at startup each tile gets 0..t
 inline constexpr int FOOD_RATE = 4;    // energy per tile per tick, paid out as drops ...
 inline constexpr int FOOD_DROP         = 1200;  // ... of this size, on tiles picked by fertility
 // Eating (World::biteFor, eatPhase): a bigger body has a bigger mouth.
-inline constexpr int BITE_LENGTH_PERCENT = 15; // each segment past the head adds this % of biteSize to every bite
+inline constexpr int BITE_LENGTH_PERCENT = 20; // each segment past the head adds this % of biteSize to every bite
 // Diffusion is the discrete heat equation: each neighbouring pair moves floor(difference x NUM / DEN)
 // toward the emptier tile. NUM/DEN <= 1/6 or it overshoots; differences under DEN/NUM never move, so
 // slow diffusion with the interval rather than the rate.
