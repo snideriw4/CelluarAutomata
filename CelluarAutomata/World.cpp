@@ -600,7 +600,8 @@ void World::metabolismPhase() {
         const int fullUpkeep = upkeepCost(o);
         const int discount = juvenileDiscount(o, fullUpkeep);
         upkeepDiscounted += discount;
-        const int owedUpkeep = fullUpkeep - discount;        const int owedAge = ageCost(o);
+        const int owedUpkeep = fullUpkeep - discount;        
+        const int owedAge = ageCost(o);
         const int owedAgility = agilityCost(o);
         const int owedMove = moveCost(o) * steps;
         // Energy pays upkeep -> ageing -> agility -> movement, as far as it goes.

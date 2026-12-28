@@ -521,7 +521,7 @@ namespace th {
      * HP2 (I18): growth may not leave the step it happens on unpayable. A worm grows only if, after paying
      * growCost, its energy still covers tickBill(o, 1, growingSegmentType(o)), the bill priced with the grown
      * body. Set up so that GROW_RESERVE and the threshold pass and only this rule decides: a long body with no
-     * movers, whose grown bill is larger than GROW_RESERVE.
+     * movers, whose grown bill is larger than GROW_RESERVE. It is past youth, so the bill is not discounted.
      */
     static void testGrowthKeepsTheStepPaid(Stats& s) {
         auto make = [](World& w) -> Organism& {
@@ -529,7 +529,7 @@ namespace th {
             Genome g = makeGenome({ T_STORAGE }, 12, Moves::Straight);
             g.growThreshold = 0;
             placeWorm(w, p, 0, g, lineFrom(w, p, 3, 8));                              // H S S S S S S S T
-            w.tick = 5;                                                                // growth interval elapsed
+            w.tick = uint64_t(Tune::JUVENILE_TICKS) + 5;                              // past youth (no discount); growth interval elapsed
             return w.orgs[0];
             };
         World probe(20, 9);
@@ -757,7 +757,7 @@ namespace th {
         testEatBeforePaying(s);              testGrowthGate(s);
         testGrowCostFollowsTheNewSegment(s); testCostFormulas(s);
         testMetabolismCharges(s);            testAgilityCost(s);
-        testAgeingCosts(s);                  testAgeingIsPaid(s);           testAgeingCosts(s);
+        testAgeingCosts(s);                  testAgeingIsPaid(s);
         testShortfallFromHealth(s);          testStepsNeedEnergy(s);
         testGrowthKeepsTheStepPaid(s);       testSheddingFromTheTail(s);
         testTaillessRegrowsItsTail(s);       testHealing(s);
