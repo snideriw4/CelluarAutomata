@@ -321,7 +321,7 @@ namespace th {
             placeWorm(w, p, 0, g, lineFrom(w, p, 3, 3));                                // H M M T, born at tick 0
             const Organism& o = w.orgs[0];
             w.tick = c.age;
-            const int upkeep = w.upkeepDue(o);
+            const int upkeep = w.upkeepCost(o);
             const double cost = upkeep * (c.factor - 1.0)
                 + upkeep * Tune::MAINTENANCE_UPKEEP_PERCENT / 100.0 * double(c.maintenance);            
             const double agility = 2.0 * std::pow(c.factor, -1.0 / Tune::AGILITY_DECAY_SLOWDOWN);
@@ -353,7 +353,7 @@ namespace th {
         World w(12, 9);
         Organism& o = make(w, 0.0f);
         w.tick = D;
-        const int upkeep = w.upkeepDue(o);
+        const int upkeep = w.upkeepCost(o);
         const bool reserved = w.tickBill(o, 1) == 2 * upkeep + w.moveCost(o);
         setEnergy(w, o, w.energyCapacity(o));
         const int full = o.energy;
