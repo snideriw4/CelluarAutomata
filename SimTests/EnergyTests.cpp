@@ -757,7 +757,8 @@ namespace th {
         testEatBeforePaying(s);              testGrowthGate(s);
         testGrowCostFollowsTheNewSegment(s); testCostFormulas(s);
         testMetabolismCharges(s);            testAgilityCost(s);
-        testAgeingCosts(s);                  testAgeingIsPaid(s);
+        testAgeingCosts(s);                  testJuvenileDiscount(s);
+        testAgeingIsPaid(s);
         testShortfallFromHealth(s);          testStepsNeedEnergy(s);
         testGrowthKeepsTheStepPaid(s);       testSheddingFromTheTail(s);
         testTaillessRegrowsItsTail(s);       testHealing(s);

@@ -661,6 +661,7 @@ void World::layPhase() {
         const Genome& g = p.genome;
         const int egg = std::min(int(g.eggEnergy), Tune::CAPACITY[g.headType]);   // must fit in the newborn's head
         if (egg < 1) continue;
+        if (tick - p.birthTick < uint64_t(Tune::LAY_MIN_AGE)) continue;          // too young
         if (int(p.body.size()) < int(g.matureLength)) continue;                  // not mature
         if (tick - p.lastLaidTick < g.layInterval) continue;                      // cooldown
         if (p.energy * 100 < int(g.layThreshold) * energyCapacity(p)) continue;  // not full enough

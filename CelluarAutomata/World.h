@@ -437,8 +437,8 @@ struct World {
 
     // ---- 6. LAY ----
     /**
-     * @brief Each worm alive at the start of the phase lays one egg beside its tail if: length >=
-     *        matureLength, layInterval has passed, energy >= layThreshold % of capacity,
+     * @brief Each worm alive at the start of the phase lays one egg beside its tail if: age >= LAY_MIN_AGE,
+     *        length >= matureLength, layInterval has passed,     
      *        energy - egg - LAY_COST >= 1 (egg = min(eggEnergy, head capacity)), and a free tile is
      *        next to its tail. Earlier ids pick first; newborns never lay on their birth tick.
      * Draws per egg: the tile, then layEgg's. @warning Reallocates orgs (I2).

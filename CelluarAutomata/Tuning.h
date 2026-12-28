@@ -35,7 +35,7 @@ template <class T> struct GeneRange {
 // One entry per CellType, in enum order (section 12 fails the build if one is missing).
 //                                   EMPTY  HEAD MOVER  STOR   DEF   OFF  TAIL
 inline constexpr int SEGMENT_HP[] = {    0, 1500,  600, 1000, 1500,  600, 1000 };  // hp: damage it takes, credit against starvation
-inline constexpr int CAPACITY[] = { 0, 5000, 1500, 5000, 1500, 1500, 1500 };
+inline constexpr int CAPACITY[]   = {    0, 5000, 1500, 5000, 1500, 1500, 1500 };
 inline constexpr int UPKEEP[]     = {    0,  200,  200,  100,  200,  100,    0 };  // energy it costs per tick
 inline constexpr int GROW_COST[]  = {    0,    0, 1000, 2000, 1000, 1500, 1000 };  // energy to grow it (the head is never grown)
 inline constexpr int ATTACK[]     = {    0,    0,    0,    0,    0,  200,    0 };  // collision damage it deals
@@ -101,11 +101,12 @@ inline constexpr int AGILITY_DECAY_SLOWDOWN     = 2;            // agility fades
 inline constexpr int AGE_COST_CAP = 1000000;      // overflow guard, far beyond what any worm can pay
 
 // ==================================================================== 9. reproduction and mutation (World::layPhase, Genome::mutate)
-inline constexpr int   LAY_COST      = 2500;    // energy lost per egg, on top of the eggEnergy handed to the child
+inline constexpr int   LAY_COST      = 5000;    // energy lost per egg, on top of the eggEnergy handed to the child
 inline constexpr float MUTATION_RATE = 0.05f;   // chance that each gene (each pattern slot, each move weight) mutates
 inline constexpr float MUTATION_STEP = 0.05f;   // int gene: step up to max(1, STEP x value); float gene: up to STEP x start[1]
 inline constexpr float SPECIATION_STEPS = 20.0f; // an egg more than this Genome::distance from its family founder's genome leaves the family ...
 inline constexpr float SPECIATION_JOIN_STEPS = 10.0f; // ... and joins the nearest living daughter of that family within this of the daughter's founder; else founds one
+inline constexpr int   LAY_MIN_AGE = JUVENILE_TICKS;   // no laying before this age: youth is for growing, not breeding
 
 // ==================================================================== 10. genes (Genome::random draws from start; Genome::mutate clamps to limit)
 // Evolutionary bounds. I10 (World.h) is the looser rule the code needs to run, so hand-made test
@@ -119,8 +120,8 @@ inline constexpr GeneRange<float> AGILITY        { { 0.0f, 3.0f },       { 0.0f,
 inline constexpr GeneRange<float> MOVE_WEIGHT    { { 0.0f, 1.0f },       { 0.0f, 10.0f } };           // each move choice, stay included
 inline constexpr GeneRange<int>   BITE           { { 500, 2000 },        { 100, 25500 } };            // most energy eaten per tick
 inline constexpr GeneRange<int>   LAY_THRESHOLD  { { 50,  95 },          {  0,  100 } };              // % of capacity needed to lay
-inline constexpr GeneRange<int>   LAY_INTERVAL   { { 20, 200 },          {  5, 2000 } };              // ticks between eggs
-inline constexpr GeneRange<int>   EGG_ENERGY     { { 500, 3000 },        { 100, CAPACITY[T_HEAD] } }; // energy given to each egg
+inline constexpr GeneRange<int>   LAY_INTERVAL   { { 50, 400 },          {  30, 2000 } };              // ticks between eggs
+inline constexpr GeneRange<int>   EGG_ENERGY     { { 1500, 3000 },        { 1000, CAPACITY[T_HEAD] } }; // energy given to each egg
 inline constexpr GeneRange<int>   HEAL_THRESHOLD { { 40, 100 },          {  0,  100 } };              // heals below this % of full health
 inline constexpr GeneRange<int>   HEAL_RATE      { { 100, 500 },         {  0,  5000 } };             // most hp healed per tick
 inline constexpr GeneRange<float> MAINTENANCE    { { 0.0f, 1.0f },       { 0.0f, 4.0f } };            // slows ageing at a per-tick cost (section 8)
@@ -259,6 +260,9 @@ static_assert(double(AGILITY.limit[1])* AGILITY_UPKEEP <= double(AGILITY_DECAY_S
 
 // ---- 9. reproduction and mutation ----
 static_assert(LAY_COST >= 0, "laying cost cannot be negative");
+static_assert(LAY_MIN_AGE >= 0, "the minimum laying age cannot be negative");
+static_assert(CAPACITY[T_HEAD] + CAPACITY[T_TAIL] >= LAY_COST + EGG_ENERGY.limit[0] + 1,
+    "a head with its tail must be able to afford the smallest egg, or no worm short of a longer body can ever breed");
 static_assert(SPECIATION_STEPS >= 0.0f, "the speciation distance cannot be negative");
 static_assert(SPECIATION_JOIN_STEPS >= 0.0f && SPECIATION_JOIN_STEPS <= SPECIATION_STEPS,
     "the join radius is 0..SPECIATION_STEPS (smaller than family cohesion)");

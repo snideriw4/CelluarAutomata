@@ -37,13 +37,38 @@ namespace th {
         return g;
     }
 
-    /** @brief A founder (id 1) on tile 55, its child (id 2) on 56 and grandchild (id 3) on 57, laid with layEgg in a 10x10 world. */
+    /** @brief Direction of the body that growToLay adds: down and left (SW), away from the eggs the tests lay along a row. */
+    constexpr int BODY_DIR = 4;
+
+    /**
+     * @brief Grow orgs[k] a body, one cell at a time in direction d from its last segment, until its capacity covers
+     *        an egg of `egg` plus LAY_COST and the 1 it must keep (a lone head cannot once LAY_COST >= head capacity - egg).
+     *        Every segment starts at full hp; the cells must be empty. Then fills its energy to capacity.
+     */
+    static void growToLay(World& w, size_t k, int egg = 5, int d = BODY_DIR) {
+        Organism& o = w.orgs[k];
+        while (w.energyCapacity(o) < egg + Tune::LAY_COST + 1 && int(o.body.size()) < int(o.genome.targetLength)) {
+            const int c = w.grid.neighbor(o.body.back(), d);
+            if (c < 0 || w.grid.type[size_t(c)] != T_EMPTY) break;
+            o.body.push_back(c);
+            o.hp.push_back(0);
+            o.tailless = false;
+            for (size_t i = 0; i < o.hp.size(); ++i) o.hp[i] = w.segmentMaxHp(o, int(i));
+            w.retype(o, uint32_t(k + 1));
+        }
+        setEnergy(w, o, w.energyCapacity(o));
+    }
+
+    /**
+     * @brief A founder (id 1) on tile 55, its child (id 2) on 56 and grandchild (id 3) on 57, laid with layEgg in a
+     *        10x10 world. Founder and child are first given bodies (growToLay, toward the row below) so they can afford an egg.
+     */
     static World makeFamily() {
         World w(10, 10);
         w.spawn(55, eagerLayer());
-        setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0]));
+        growToLay(w, 0);
         w.layEgg(0, 56, 5);
-        setEnergy(w, w.orgs[1], w.energyCapacity(w.orgs[1]));
+        growToLay(w, 1);
         w.layEgg(1, 57, 5);
         return w;
     }
@@ -63,7 +88,7 @@ namespace th {
         World w(5, 1);                                     // cells 0..4: head on 3, tail on 2; beside the tail only 1 is free
         placeWorm(w, 3, 0, eagerLayer(2), { 2 });
         setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0]));
-        w.tick = 1;
+        w.tick = std::max<uint64_t>(1, Tune::LAY_MIN_AGE);           // old enough to lay
         const int before = w.orgs[0].energy;
         const Genome parentGenome = w.orgs[0].genome;
         std::mt19937 replay = w.rng;
@@ -85,19 +110,26 @@ namespace th {
               "the child's genome is the parent's mutated with the next random draws (after tile and facing); the parent's is unchanged");
     }
 
-    /** Each laying requirement on its own stops an egg (and then nothing changes): maturity, the cooldown, the lay threshold, affording egg + LAY_COST, a free tile beside the tail. Two parents wanting the one free tile get one egg between them. */
+    /**
+     * Each laying requirement on its own stops an egg (and then nothing changes): age (LAY_MIN_AGE), maturity,
+     * the cooldown, the lay threshold, affording egg + LAY_COST, a free tile beside the tail. Two parents
+     * wanting the one free tile get one egg between them.
+     */
     static void testLayingRequirements(Stats& s) {
-        auto layer = [] {                                  // one full eager layer on tile 55 of a 10x10 world, one tick old
+        const uint64_t adult = std::max<uint64_t>(1, Tune::LAY_MIN_AGE);    // the first tick a worm born at 0 may lay
+        auto layer = [adult] {                             // one full eager layer on tile 55 of a 10x10 world, just old enough
             World w(10, 10);
             w.spawn(55, eagerLayer());
-            setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0]));
-            w.tick = 1;
+            growToLay(w, 0);                // a body that can afford an egg
+            w.tick = adult;
             return w;
-        };
+            };
         struct Case { const char* name; std::function<void(World&)> setup; };
         const Case cases[] = {
-            { "not yet mature",              [](World& w) { w.orgs[0].genome.matureLength = 2; } },
-            { "laid too recently",           [](World& w) { w.orgs[0].genome.layInterval = 5; w.tick = 4; } },
+            { "too young",                   [](World& w) { if (Tune::LAY_MIN_AGE >= 2) w.tick = uint64_t(Tune::LAY_MIN_AGE) - 1;
+                                                            else w.orgs[0].genome.matureLength = uint8_t(w.orgs[0].body.size() + 1); } },   // (no age rule to test: stop it anyway)
+            { "not yet mature",              [](World& w) { w.orgs[0].genome.matureLength = uint8_t(w.orgs[0].body.size() + 1); } },
+            { "laid too recently",           [](World& w) { w.orgs[0].genome.layInterval = 5; w.orgs[0].lastLaidTick = w.tick - 1; } },
             { "below its lay threshold",     [](World& w) { w.orgs[0].genome.layThreshold = 100;
                                                             setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0]) - 1); } },
             { "cannot afford egg plus cost", [](World& w) { setEnergy(w, w.orgs[0], 5 + Tune::LAY_COST); } },
@@ -110,19 +142,19 @@ namespace th {
             w.layPhase();
             if (w.orgs.size() != 1 || w.births != 0 || w.orgs[0].energy != before) bad += std::string(c.name) + "; ";
         }
-        World boxed(1, 1);                                 // a single tile: no neighbor beside the tail at all
-        boxed.spawn(0, eagerLayer());
+        World boxed(2, 1);                                 // head on 0, tail on 1: no free tile beside the tail at all
+        placeWorm(boxed, 0, 0, eagerLayer(2), { 1 });
         setEnergy(boxed, boxed.orgs[0], boxed.energyCapacity(boxed.orgs[0]));
-        boxed.tick = 1;
+        boxed.tick = adult;
         boxed.layPhase();
         if (boxed.orgs.size() != 1 || boxed.births != 0) bad += "no free tile beside the tail; ";
-        check(s, bad.empty(), "no egg (and no change) when a worm is immature, in cooldown, under its threshold, cannot afford it, or has no room", bad);
+        check(s, bad.empty(), "no egg (and no change) when a worm is too young, immature, in cooldown, under its threshold, cannot afford it, or has no room", bad);
 
-        World pair(3, 1);                                  // parents on 0 and 2, one free tile (1) between them
-        pair.spawn(0, eagerLayer());
-        pair.spawn(2, eagerLayer());
+        World pair(5, 1);                                  // heads on 0 and 4, tails on 1 and 3: one free tile (2) between the tails
+        placeWorm(pair, 0, 0, eagerLayer(2), { 1 });
+        placeWorm(pair, 4, 0, eagerLayer(2), { 3 });
         for (Organism& o : pair.orgs) setEnergy(pair, o, pair.energyCapacity(o));
-        pair.tick = 1;
+        pair.tick = adult;
         pair.layPhase();
         check(s, pair.births == 1 && pair.orgs.size() == 3 && pair.validate().empty(),
               "two parents wanting the only free tile lay one egg between them, with no overlap", pair.validate());
@@ -241,7 +273,7 @@ namespace th {
         }
         check(s, roots && w.validate().empty(), "each spawned worm founds a root family with its own genome frozen", w.validate());
 
-        setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0]));
+        growToLay(w, 0);
         w.layEgg(0, 56, 5);                                          // id 3: one mutation from the founder
         const double near = Genome::distance(w.orgs[2].genome, w.families[0].founderGenome);
         check(s, near <= T && w.orgs[2].familyId == 1 && w.families.size() == 2 && w.families[0].living == 2
@@ -252,7 +284,7 @@ namespace th {
         far.layInterval = uint16_t(Tune::LAY_INTERVAL.limit[1]);
         far.biteSize = uint16_t(Tune::BITE.limit[1]);
         w.families[1].founderGenome = far;
-        setEnergy(w, w.orgs[1], w.energyCapacity(w.orgs[1]));
+        growToLay(w, 1);
         w.layEgg(1, 12, 5);                                          // id 4: too far from family 2's founder
         const Family& daughter = w.families.back();
         const bool split = Genome::distance(w.orgs[3].genome, far) > T && w.families.size() == 3 && w.orgs[3].familyId == 3
@@ -262,7 +294,7 @@ namespace th {
         check(s, split && w.validate().empty(),
             "an egg further than SPECIATION_STEPS founds a daughter family (parent family, depth + 1, its own genome frozen)", w.validate());
 
-        setEnergy(w, w.orgs[3], w.energyCapacity(w.orgs[3]));
+        growToLay(w, 3);
         w.layEgg(3, 13, 5);                                          // id 5: measured against the daughter's founder
         check(s, Genome::distance(w.orgs[4].genome, w.families[2].founderGenome) <= T && w.orgs[4].familyId == 3
             && w.families[2].living == 2 && w.validate().empty(),
@@ -293,7 +325,7 @@ namespace th {
         far.layInterval = uint16_t(Tune::LAY_INTERVAL.limit[1]);
         far.biteSize = uint16_t(Tune::BITE.limit[1]);
         w.families[0].founderGenome = far;
-        auto lay = [&](int cell) { setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0])); w.layEgg(0, cell, 5); };
+        auto lay = [&](int cell) { growToLay(w, 0); w.layEgg(0, cell, 5); };
 
         lay(56);                                                     // id 2 founds daughter family 2
         lay(54);                                                     // id 3: a sibling, a mutation or two from id 2
@@ -331,14 +363,14 @@ namespace th {
         w.spawn(55, eagerLayer());                                   // id 1, family 1
         w.spawn(11, eagerLayer());                                   // id 2, family 2
         for (int cell : { 12, 13 }) {                                // two eggs that stay in family 2
-            setEnergy(w, w.orgs[1], w.energyCapacity(w.orgs[1]));
+            growToLay(w, 1);
             w.layEgg(1, cell, 5);
         }
         Genome far = w.families[0].founderGenome;                     // force worm 1's egg into a daughter family
         far.layInterval = uint16_t(Tune::LAY_INTERVAL.limit[1]);
         far.biteSize = uint16_t(Tune::BITE.limit[1]);
         w.families[0].founderGenome = far;
-        setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0]));
+        growToLay(w, 0);
         w.layEgg(0, 56, 5);                                          // family 3 (depth 1)
         const Census c = takeCensus(w, 0, 50);                        // living: family 1: 1, family 2: 3, family 3: 1
         const double diversity = std::exp(-(2 * 0.2 * std::log(0.2) + 0.6 * std::log(0.6)));
