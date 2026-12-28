@@ -494,11 +494,12 @@ namespace th {
         for (int c : path) setFood(w, size_t(c), 30);
         setBudget(w, { 3 });
         w.moveRounds();
+        const int bite = w.biteFor(w.orgs[0]), half = bite / 2;     // a 3-segment body bites more than the gene's 10
         w.eatPhase();
-        check(s, w.grid.food[size_t(p)] == 30 && w.grid.food[size_t(path[0])] == 25 && w.grid.food[size_t(path[1])] == 25
-                 && w.grid.food[size_t(path[2])] == 20 && w.orgs[0].energy == start + 5 + 5 + 10 && w.orgs[0].lastAteTick == w.tick
-                 && w.validate().empty(),
-              "two tiles passed give 5 each, the final tile 10, the starting tile nothing; it counts as a meal", w.validate());
+        check(s, w.grid.food[size_t(p)] == 30 && w.grid.food[size_t(path[0])] == 30 - half && w.grid.food[size_t(path[1])] == 30 - half
+            && w.grid.food[size_t(path[2])] == 30 - bite && w.orgs[0].energy == start + half + half + bite && w.orgs[0].lastAteTick == w.tick
+            && w.validate().empty(),
+              "two tiles passed give half a bite each, the final tile a full bite, the starting tile nothing; it counts as a meal", w.validate());
         const int64_t moveBefore = w.flows.outMove;
         w.metabolismPhase();
         check(s, w.flows.outMove - moveBefore == 3 * w.moveCost(w.orgs[0]), "every step pays the move cost: three steps cost three moves");

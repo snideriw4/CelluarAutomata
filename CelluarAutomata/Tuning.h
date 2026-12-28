@@ -35,8 +35,8 @@ template <class T> struct GeneRange {
 // One entry per CellType, in enum order (section 12 fails the build if one is missing).
 //                                   EMPTY  HEAD MOVER  STOR   DEF   OFF  TAIL
 inline constexpr int SEGMENT_HP[] = {    0, 1500,  600, 1000, 1500,  600, 1000 };  // hp: damage it takes, credit against starvation
-inline constexpr int CAPACITY[]   = {    0, 5000, 1500, 5000, 1500, 1500, 1500 };
-inline constexpr int UPKEEP[]     = {    0,  200,  200,  100,  200,  100,    0 };  // energy it costs per tick
+inline constexpr int CAPACITY[]   = {    0, 5000, 1500, 6000, 1000, 500, 1500 };
+inline constexpr int UPKEEP[]     = {    0,  200,  150,  100,  150,  50,    0 };  // energy it costs per tick
 inline constexpr int GROW_COST[]  = {    0,    0, 1000, 2000, 1000, 1500, 1000 };  // energy to grow it (the head is never grown)
 inline constexpr int ATTACK[]     = {    0,    0,    0,    0,    0,  200,    0 };  // collision damage it deals
 inline constexpr int DEFENSE[]    = {    0,    0,    0,    0,  100,    0,    0 };  // collision damage it blocks
@@ -46,6 +46,8 @@ inline constexpr int FOOD_MAX          = 10000; // most food a tile holds (also 
 inline constexpr int FOOD_SEED_PERCENT = 10;   // at startup each tile gets 0..this % of FOOD_MAX
 inline constexpr int FOOD_RATE = 4;    // energy per tile per tick, paid out as drops ...
 inline constexpr int FOOD_DROP         = 600;  // ... of this size, on tiles picked by fertility
+// Eating (World::biteFor, eatPhase): a bigger body has a bigger mouth.
+inline constexpr int BITE_LENGTH_PERCENT = 15; // each segment past the head adds this % of biteSize to every bite
 // Diffusion is the discrete heat equation: each neighbouring pair moves floor(difference x NUM / DEN)
 // toward the emptier tile. NUM/DEN <= 1/6 or it overshoots; differences under DEN/NUM never move, so
 // slow diffusion with the interval rather than the rate.
@@ -55,8 +57,8 @@ inline constexpr int DIFFUSION_INTERVAL = 5;   // diffuse every this many ticks 
 
 // ==================================================================== 4. birth and growth (World::spawn, applyMove)
 inline constexpr int NEWBORN_ENERGY  = CAPACITY[T_HEAD];   // energy of a spawned worm (hatched worms get their parent's eggEnergy)
-inline constexpr int GROW_RESERVE    = 2000; // energy a worm must still hold after paying GROW_COST
-inline constexpr int GROW_HP_PERCENT = 25;   // a grown segment starts at this % of its SEGMENT_HP; healing fills the rest
+inline constexpr int GROW_RESERVE    = 1000; // energy a worm must still hold after paying GROW_COST
+inline constexpr int GROW_HP_PERCENT = 30;   // a grown segment starts at this % of its SEGMENT_HP; healing fills the rest
 
 /// hp a newly grown segment of `type` starts with: ceil(SEGMENT_HP[type] x GROW_HP_PERCENT / 100), at least 1.
 constexpr int growHp(int type) {
@@ -68,11 +70,11 @@ constexpr int growHp(int type) {
 // Each step costs max(MOVE_COST_MIN, MOVE_COST_BASE + (length / MOVE_DRAG_SEGMENTS) x MOVE_DRAG_COST - MOVER_REDUCTION x movers).
 inline constexpr int   MOVE_COST_BASE     = 300;
 inline constexpr int   MOVE_DRAG_SEGMENTS = 1;      // every this many segments ...
-inline constexpr int   MOVE_DRAG_COST     = 100;    // ... add this much
+inline constexpr int   MOVE_DRAG_COST     = 50;    // ... add this much
 inline constexpr int   MOVER_REDUCTION    = 300;    // each mover segment takes off this much
 inline constexpr int   MOVE_COST_MIN      = 100;
 inline constexpr float EXTRA_STEP_CHANCE  = 0.25f;  // each mover's independent chance of one more step per tick
-inline constexpr float SIZE_BONUS         = 4.0f;   // contest score += SIZE_BONUS / length
+inline constexpr float SIZE_BONUS         = 0.0f;   // contest score += SIZE_BONUS / length
 inline constexpr float JITTER             = 0.5f;   // contest score += random 0..JITTER
 
 // ==================================================================== 6. metabolism (World::metabolismPhase)
@@ -203,6 +205,9 @@ static_assert(segmentHpValid(), "every segment type needs 1..65535 hp (EMPTY has
 static_assert(FOOD_MAX > 0 && FOOD_MAX <= 65535, "food is stored in a uint16_t");
 static_assert(FOOD_SEED_PERCENT >= 0 && FOOD_SEED_PERCENT <= 100, "seed percent is 0..100");
 static_assert(FOOD_RATE >= 0 && FOOD_DROP > 0 && FOOD_DROP <= FOOD_MAX, "food rate is non-negative and a drop fits on a tile");
+static_assert(BITE_LENGTH_PERCENT >= 0
+    && int64_t(BITE.limit[1]) * (100 + int64_t(BITE_LENGTH_PERCENT) * (LENGTH.limit[1] - 1)) < 2147483647,
+    "the length bonus is non-negative and the largest bite fits in an int");
 static_assert(DIFFUSION_NUM >= 0 && DIFFUSION_DEN >= 1 && 6 * DIFFUSION_NUM <= DIFFUSION_DEN,
     "diffusion must be 0..1/6 per neighbour pair, or it overshoots (and could go negative)");
 static_assert(int64_t(FOOD_MAX) * DIFFUSION_NUM < 2147483647, "the flow computation must fit in an int");

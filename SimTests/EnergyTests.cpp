@@ -50,7 +50,10 @@ namespace th {
     // A. Eating
     // =================================================================================
 
-    /** The bite rule: a worm eats the smallest of its biteSize, the food on its tile and its free room; eating only moves energy (tile -> worm) and is counted in energyEaten. */
+    /** 
+     *  The bite rule (a lone head, so biteFor == biteSize): a worm eats the smallest of its bite,
+     *  the food on its tile and its free room; eating only moves energy (tile -> worm) and is counted in energyEaten. 
+     */
     static void testBiteRule(Stats& s) {
         struct Case { const char* name; int bite, room, food, taken; };
         const Case cases[] = {
@@ -73,6 +76,30 @@ namespace th {
         check(s, bad.empty(), "a bite is min(biteSize, tile food, free room), moved from tile to worm and counted in energyEaten", bad);
     }
 
+    /**
+     * Bite scales with length (Tune3): biteFor = biteSize x (100 + BITE_LENGTH_PERCENT x (length - 1)) / 100, rounded
+     * down; a lone head bites its gene; bite 0 stays 0; a longer body never bites less.
+     */
+    static void testBiteScalesWithLength(Stats& s) {
+        std::string bad;
+        for (int bite : { 0, 7, 1000 }) {
+            int previous = -1;
+            for (int len = 1; len <= 6; ++len) {
+                World w(12, 9);
+                const int p = w.grid.idx(10, 4);
+                Genome g = makeGenome({ T_MOVER }, 10, Moves::Never);
+                g.biteSize = uint16_t(bite);
+                placeWorm(w, p, 0, g, lineFrom(w, p, 3, len - 1));
+                const int got = w.biteFor(w.orgs[0]);
+                const int expect = int(int64_t(bite) * (100 + int64_t(Tune::BITE_LENGTH_PERCENT) * (len - 1)) / 100);
+                if (got != expect || (len == 1 && got != bite) || got < previous)
+                    bad += "bite " + std::to_string(bite) + " length " + std::to_string(len) + "; ";
+                previous = got;
+            }
+        }
+        check(s, bad.empty(), "a bite grows by BITE_LENGTH_PERCENT of biteSize per segment past the head; a lone head bites its gene", bad);
+    }
+
     /** Only the head's tile is eaten: the tiles under the rest of the body are untouched, and a dead worm's former tile is not eaten at all. */
     static void testOnlyLivingHeadsEat(Stats& s) {
         World w(12, 9);
@@ -88,10 +115,11 @@ namespace th {
         placeWorm(w, q, 0, g);
         w.kill(w.orgs[1]);
         setFood(w, size_t(q), 60);
+        const int bite = w.biteFor(w.orgs[0]);                     // a 3-segment body: more than the gene's 7
         w.eatPhase();
-        check(s, w.grid.food[size_t(p)] == 43 && w.grid.food[size_t(body[0])] == 50 && w.grid.food[size_t(body[1])] == 50
-                 && w.orgs[0].energy == 8 && w.grid.food[size_t(q)] == 60 && w.orgs[1].energy == 0 && w.validate().empty(),
-              "only the head's tile loses a bite, the body's tiles are untouched, and a dead worm eats nothing", w.validate());
+        check(s, w.grid.food[size_t(p)] == 50 - bite && w.grid.food[size_t(body[0])] == 50 && w.grid.food[size_t(body[1])] == 50
+            && w.orgs[0].energy == 1 + bite && w.grid.food[size_t(q)] == 60 && w.orgs[1].energy == 0 && w.validate().empty(),
+            "only the head's tile loses a bite, the body's tiles are untouched, and a dead worm eats nothing", w.validate());
     }
 
     /** Phase order: EAT runs before METABOLISM, so a worm with exactly one tick of upkeep left, standing on food, eats first and survives. */
@@ -753,7 +781,8 @@ namespace th {
 
     void runEnergyTests(Stats& s) {
         std::printf("[energy]\n");
-        testBiteRule(s);                     testOnlyLivingHeadsEat(s);
+        testBiteRule(s);                     testBiteScalesWithLength(s);
+        testOnlyLivingHeadsEat(s);
         testEatBeforePaying(s);              testGrowthGate(s);
         testGrowCostFollowsTheNewSegment(s); testCostFormulas(s);
         testMetabolismCharges(s);            testAgilityCost(s);

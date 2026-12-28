@@ -300,6 +300,8 @@ struct World {
     int attackPower(const Organism& o) const;
     /** @brief Sum of DEFENSE over the body's types (whole body; position ignored for now). */
     int defensePower(const Organism& o) const;
+    /** @brief The worm's bite: biteSize x (100 + BITE_LENGTH_PERCENT x (length - 1)) / 100, rounded down. */
+    int biteFor(const Organism& o) const;
     /**
      * @brief The youth discount on `upkeep`: round(upkeep x JUVENILE_DISCOUNT_PERCENT / 100 x (1 - age / JUVENILE_TICKS))
      *        while age < JUVENILE_TICKS, else 0. Integer arithmetic.
@@ -409,8 +411,8 @@ struct World {
 
     // ---- 3. EAT ----
     /**
-     * @brief Graze, then bite: each grazeCells tile gives its worm up to biteSize / 2 (in the order
-     *        left), then each living head eats up to biteSize from its tile. Energy only moves;
+     * @brief Graze, then bite: each grazeCells tile gives its worm up to biteFor / 2 (in the order
+     *        left), then each living head eats up to biteFor from its tile. Energy only moves;
      *        energyEaten counts it; lastAteTick = tick if anything was eaten.
      */
     void eatPhase();

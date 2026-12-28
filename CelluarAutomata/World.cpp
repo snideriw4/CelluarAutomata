@@ -317,6 +317,11 @@ int World::defensePower(const Organism& o) const {
     return sum;
 }
 
+int World::biteFor(const Organism& o) const {
+    const int64_t scale = 100 + int64_t(Tune::BITE_LENGTH_PERCENT) * (int64_t(o.body.size()) - 1);
+    return int(int64_t(o.genome.biteSize) * scale / 100);
+}
+
 int World::juvenileDiscount(const Organism& o, int upkeep) const {
     const int64_t youth = Tune::JUVENILE_TICKS;
     const int64_t age = int64_t(tick - o.birthTick);
@@ -569,13 +574,13 @@ void World::applyDamage() {
 void World::eatPhase() {
     for (const auto& [id, cell] : grazeCells) {             // tiles passed through, in the order left: half a bite
         Organism& o = orgs[id - 1];
-        if (o.alive && takeBite(o, size_t(cell), int(o.genome.biteSize) / 2) > 0) o.lastAteTick = tick;
+        if (o.alive && takeBite(o, size_t(cell), biteFor(o) / 2) > 0) o.lastAteTick = tick;
     }
     grazeCells.clear();
     for (uint32_t id : living) {                             // then the full bite at the head
         Organism& o = orgs[id - 1];
         if (!o.alive) continue;
-        if (takeBite(o, size_t(o.body.front()), int(o.genome.biteSize)) > 0) o.lastAteTick = tick;
+        if (takeBite(o, size_t(o.body.front()), biteFor(o)) > 0) o.lastAteTick = tick;
     }
 }
 
