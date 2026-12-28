@@ -35,7 +35,7 @@ template <class T> struct GeneRange {
 // One entry per CellType, in enum order (section 12 fails the build if one is missing).
 //                                   EMPTY  HEAD MOVER  STOR   DEF   OFF  TAIL
 inline constexpr int SEGMENT_HP[] = {    0, 1500,  600, 1000, 1500,  600, 1000 };  // hp: damage it takes, credit against starvation
-inline constexpr int CAPACITY[]   = {    0, 5000, 1500, 6000, 1000, 500, 1500 };
+inline constexpr int CAPACITY[]   = {    0, 5000, 1000, 6000, 1000, 500, 1500 };
 inline constexpr int UPKEEP[]     = {    0,  200,  150,  100,  150,  50,    0 };  // energy it costs per tick
 inline constexpr int GROW_COST[]  = {    0,    0, 1000, 2000, 1000, 1500, 1000 };  // energy to grow it (the head is never grown)
 inline constexpr int ATTACK[]     = {    0,    0,    0,    0,    0,  200,    0 };  // collision damage it deals
@@ -45,7 +45,7 @@ inline constexpr int DEFENSE[]    = {    0,    0,    0,    0,  100,    0,    0 }
 inline constexpr int FOOD_MAX          = 10000; // most food a tile holds (also the food view's full scale)
 inline constexpr int FOOD_SEED_PERCENT = 10;   // at startup each tile gets 0..this % of FOOD_MAX
 inline constexpr int FOOD_RATE = 4;    // energy per tile per tick, paid out as drops ...
-inline constexpr int FOOD_DROP         = 600;  // ... of this size, on tiles picked by fertility
+inline constexpr int FOOD_DROP         = 1200;  // ... of this size, on tiles picked by fertility
 // Eating (World::biteFor, eatPhase): a bigger body has a bigger mouth.
 inline constexpr int BITE_LENGTH_PERCENT = 15; // each segment past the head adds this % of biteSize to every bite
 // Diffusion is the discrete heat equation: each neighbouring pair moves floor(difference x NUM / DEN)
@@ -114,8 +114,8 @@ inline constexpr int   LAY_MIN_AGE = JUVENILE_TICKS;   // no laying before this 
 // Evolutionary bounds. I10 (World.h) is the looser rule the code needs to run, so hand-made test
 // genomes may sit outside these; nothing random or mutated can.
 //                                                 start (founders)      limit (evolution)
-inline constexpr GeneRange<int>   LENGTH         { {  3,  14 },          {  3,   40 } };              // targetLength, segments
-inline constexpr GeneRange<int>   MATURE_LENGTH  { {  3,  LENGTH.start[1] }, { 3, LENGTH.limit[1] } }; // only [0] is used: the top is the worm's own targetLength
+inline constexpr GeneRange<int>   LENGTH         { {  6,  14 },          {  5,   40 } };              // targetLength, segments
+inline constexpr GeneRange<int>   MATURE_LENGTH  { {  5,  LENGTH.start[1] }, { 5, LENGTH.limit[1] } }; // only [0] is used: the top is the worm's own targetLength
 inline constexpr GeneRange<int>   GROW_INTERVAL  { {  3,   5 },          {  1,   50 } };              // ticks between growths
 inline constexpr GeneRange<int>   GROW_THRESHOLD { { 30,  90 },          {  0,  100 } };              // % of capacity needed to grow
 inline constexpr GeneRange<float> AGILITY        { { 0.0f, 3.0f },       { 0.0f, 10.0f } };           // contest strength
