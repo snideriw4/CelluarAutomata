@@ -255,11 +255,15 @@ namespace th {
      * alter behavior. If a pure refactor changes a golden, the refactor changed behavior.
      * @warning A golden is valid only for the compiler + standard library that recorded it (I11).
      */
+     /** Ticks of food growth with no worms before a regression scenario spawns, so founders start fed
+      *  (the same idea as Calibrate's warmup). Changing it changes every golden. */
+    constexpr int SCENARIO_WARMUP = 500;
+
     static const Scenario SCENARIOS[] = {
         // name        w   h  worms ticks  map        golden (0 = not recorded)
-        { "standard", 60, 40,   40,  600, "Uniform",  0x8c66283b652be02c },
-        { "crowded",  30, 20,  120,  800, "Uniform",  0x1729478798f97709 },
-        { "oasis",    60, 40,   60,  800, "Oasis",    0xd3a65cefb224129f },
+        { "standard", 120, 80,   60,  600, "Uniform",  0x98274019bfdd4b7dULL },
+        { "crowded",   30, 20,  120,  800, "Uniform",  0x04a31bf9283e3cdcULL },
+        { "oasis",    120, 80,   60,  800, "Oasis",    0xd15466209a8a60dbULL },
     };
 
     /**
@@ -275,6 +279,7 @@ namespace th {
         if (map) w.setTerrain(Fert::rasterizeTerrain(*map, sc.width, sc.height));
         else { check(s, false, std::string(sc.name) + ": its map '" + sc.map + "' is a preset"); clean = false; }
         w.seedFood(Tune::FOOD_SEED_PERCENT);
+        for (int t = 0; t < SCENARIO_WARMUP; ++t) w.step();   // grow food with no worms first
         w.spawnRandom(sc.worms);
         for (int t = 0; t < sc.ticks; ++t) {
             w.step();
