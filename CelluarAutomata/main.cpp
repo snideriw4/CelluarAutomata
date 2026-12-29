@@ -9,18 +9,18 @@
  *     HexGrid.h         flat structure-of-arrays grid + neighbor table
  *     Genome.h/.cpp     heritable body plan and behavior parameters
  *     Organism.h        per-worm state, Intent (a proposed move)
- *     World.h/.cpp      invariants I1-I17 and the tick pipeline (DECIDE -> RESOLVE
+ *     World.h/.cpp      invariants I1-I21 and the tick pipeline (DECIDE -> RESOLVE
  *                       -> APPLY -> EAT -> METABOLISM -> LAY -> ENVIRONMENT)
  *     Fertility.h/.cpp  terrain maps (shaped regions on four layers) and the preset list
  *     Presentation (the only code allowed to include raylib.h)
- *     Render.h/.cpp     hex geometry, colors, view modes, drawing
+ *     Render.h/.cpp     hex geometry, colors, the worm and ground views, drawing
  *     main.cpp          this file
  *
  * LAYERING RULES
  *   - Simulation files never include raylib.h or Render.h.
  *   - The render layer reads the grid; it never mutates the World.
  *   - World state changes only through World::step(), spawn(), spawnRandom(),
- *     seedFood(), setFertility() and clear(), called from the driver and never while drawing.
+ *     seedFood(), setTerrain() and clear(), called from the driver and never while drawing.
  */
 
  /*
@@ -29,7 +29,8 @@
  *        S            : spawn 20 random babies
  *        Right drag   : pan          Mouse wheel : zoom
  *        SPACE        : pause/resume Up/Down     : sim speed
- *        TAB          : cycle view: type -> energy -> family
+ *        TAB          : cycle the worm view   (WORM_VIEW_NAMES: type -> family)
+ *        G            : cycle the ground view (GROUND_VIEW_NAMES: food -> fertility -> capacity -> roughness)
  *        M            : cycle map (Fert::presets); food stays, except under rock, and worms under rock die
  *        R            : clear world (keeps the map)
  *        H            : hide/show the HUD      F1-F5 : toggle HUD groups (see HudSettings)
@@ -42,7 +43,7 @@
 #include <vector>
 
 #include "Genome.h"     // Genome::random (click-to-spawn)
-#include "Render.h"     // HexLayout, ViewMode, drawGrid
+#include "Render.h"     // HexLayout, View, WORM_/GROUND_VIEW_NAMES, drawGrid
 #include "Tuning.h"     // Tune::FOOD_SEED_PERCENT
 #include "Fertility.h"   // Fert::presets, Fert::rasterize (map selection), Fert::rasterizeTerrain
 #include "World.h"      // World
@@ -54,7 +55,7 @@
  */
 struct HudSettings {
     bool visible    = true;    // H : the whole panel
-    bool sim        = true;    // F1: tick, speed, paused, view, map
+    bool sim        = true;    // F1: tick, speed, paused, map; the worm and ground views
     bool population = true;    // F2: alive / total, births, highest living generation
     bool combat     = true;    // F3: contests, deaths (starved)
     bool energy     = true;    // F4: food on the ground, energy in worms
@@ -72,7 +73,6 @@ struct HudSettings {
  * Calls: HexLayout::pixelToCell/center, drawGrid, raylib input/draw functions.
  * @note Simulation speed is independent of frame rate. Drawing never changes
  *       the world.
- * @warning VIEW_NAMES[] below must list one name per ViewMode, in enum order.
  */
 int main() {
     InitWindow(1280, 800, "Cuppa Dirt Prototype");
@@ -88,10 +88,9 @@ int main() {
     world.seedFood(Tune::FOOD_SEED_PERCENT);
 
     bool paused = false;
-    int view = VIEW_TYPE;
+    View view;                                    // worm view (TAB) and ground view (G)
     float ticksPerSec = 10.0f;
     float accum = 0.0f;
-    static const char* VIEW_NAMES[VIEW_COUNT] = { "type", "energy", "family" };   // sidelined: "organism", "health", "fertility"
     const std::vector<Fert::Map>& maps = Fert::presets();
     size_t mapIndex = 0;                          // presets()[0] is Uniform, which every new World already is
     HudSettings hudOn;
@@ -116,7 +115,8 @@ int main() {
     while (!WindowShouldClose()) {
         // ---- input ----
         if (IsKeyPressed(KEY_SPACE)) paused = !paused;
-        if (IsKeyPressed(KEY_TAB))   view = (view + 1) % VIEW_COUNT;
+        if (IsKeyPressed(KEY_TAB))   view.worm = (view.worm + 1) % WORM_VIEW_COUNT;
+        if (IsKeyPressed(KEY_G))     view.ground = (view.ground + 1) % GROUND_VIEW_COUNT;
         if (IsKeyPressed(KEY_R)) { world.clear(); world.seedFood(Tune::FOOD_SEED_PERCENT); worldError.clear(); checkWorld("clear"); }
         if (IsKeyPressed(KEY_S)) { world.spawnRandom(20); checkWorld("spawnRandom"); }
         if (IsKeyPressed(KEY_UP))    ticksPerSec = std::min(240.0f, ticksPerSec * 1.5f);
@@ -173,8 +173,7 @@ int main() {
         ClearBackground(BLACK);
         BeginMode2D(cam);
         ViewData viewData;
-        if (view == VIEW_ENERGY)  viewData.energyFill = world.energyFillById();
-        if (view == VIEW_FAMILY) {
+        if (view.worm == WORM_FAMILY) {
             const std::vector<Rgb> colors = world.colorById();
             viewData.wormColor.reserve(colors.size());
             for (const Rgb& c : colors) viewData.wormColor.push_back(Color{ c.r, c.g, c.b, 255 });
@@ -185,10 +184,12 @@ int main() {
         EndMode2D();
 
         std::vector<HudLine> hudLines;
-        if (hudOn.sim)
-            hudLines.push_back({ std::format("Tick {}   {:.1f} t/s{}   View: {}   Map: {}",
-                world.tick, ticksPerSec, paused ? "   [PAUSED]" : "", VIEW_NAMES[view], maps[mapIndex].name), RAYWHITE });
-        if (hudOn.population)
+        if (hudOn.sim) {
+            hudLines.push_back({ std::format("Tick {}   {:.1f} t/s{}   Map: {}",
+                world.tick, ticksPerSec, paused ? "   [PAUSED]" : "", maps[mapIndex].name), RAYWHITE });
+            hudLines.push_back({ std::format("Worms: {}   Ground: {}",
+                WORM_VIEW_NAMES[view.worm], GROUND_VIEW_NAMES[view.ground]), RAYWHITE });
+        }        if (hudOn.population)
             hudLines.push_back({ std::format("Alive {} / {}   Births {}   Gen {}",
                 world.aliveCount(), world.orgs.size(), world.births, world.maxLivingGeneration()), RAYWHITE });
         if (hudOn.combat)
@@ -198,7 +199,7 @@ int main() {
             hudLines.push_back({ std::format("Food {}   Worms {}", world.foodEnergy(), world.wormEnergy()), RAYWHITE });
         if (hudOn.controls) {
             hudLines.push_back({ "Click: spawn | S: spawn 20 | Space: pause | Up/Down: speed | R: clear", GRAY });
-            hudLines.push_back({ "Tab: view | M: map | H: hide HUD | F1-F5: HUD groups", GRAY });
+            hudLines.push_back({ "Tab: worm view | G: ground view | M: map | H: hide HUD | F1-F5: HUD groups", GRAY });
         }
         int panelBottom = 10;
         if (hudOn.visible) panelBottom = drawTextPanel(hudLines, 10, 10, 18);

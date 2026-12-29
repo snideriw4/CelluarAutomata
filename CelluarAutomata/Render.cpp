@@ -7,7 +7,7 @@
 #include <algorithm>   // std::clamp
 #include <cmath>       // std::fmod, std::pow
 #include "CellType.h"  // T_EMPTY, T_HEAD, T_COUNT, T_ROCK
-#include "Tuning.h"    // Tune::FOOD_MAX (food view), COLOR_MIN_BRIGHT (rock color), SEGMENT_HP (sidelined health view)
+#include "Tuning.h"    // Tune::FOOD_MAX (food, capacity views), ROUGHNESS_MIN (roughness view), COLOR_MIN_BRIGHT (rock), SEGMENT_HP (sidelined)
 
 static const Color TYPE_COLOR[] = {
     { 0,   0,   0, 255 },      // empty    --  black
@@ -25,21 +25,48 @@ static_assert(sizeof(TYPE_COLOR) / sizeof(TYPE_COLOR[0]) == T_COUNT, "TYPE_COLOR
 static_assert(ROCK_COLOR.r < Tune::COLOR_MIN_BRIGHT&& ROCK_COLOR.g < Tune::COLOR_MIN_BRIGHT&& ROCK_COLOR.b < Tune::COLOR_MIN_BRIGHT,
     "rock must be dimmer than Tune::colorAllowed lets a worm be");
 
-/** Hue (degrees) of food; saturation is always full and brightness rises with the amount. */
-static constexpr float FOOD_HUE = 120.0f;     // green
-/** Brightness curve exponent. Below 1 lifts small amounts so a little food is still visible. */
-static constexpr float FOOD_GAMMA = 0.7f;
+/** Brightness curve exponent for every ground view. Below 1 lifts small values so a little is still visible. */
+static constexpr float GROUND_GAMMA = 0.7f;
 
-/** Color of a tile's food: black for none, fully saturated FOOD_HUE at Tune::FOOD_MAX. */
-static Color foodColor(int food) {
-    const float frac = std::clamp(float(food) / float(Tune::FOOD_MAX), 0.0f, 1.0f);
-    return ColorFromHSV(FOOD_HUE, 1.0f, std::pow(frac, FOOD_GAMMA));
+/** @brief Ground color: `hue` at saturation `sat`, brightness frac^GROUND_GAMMA (frac clamped to 0..1, 0 = black). */
+static Color groundShade(float hue, float sat, float frac) {
+    return ColorFromHSV(hue, sat, std::pow(std::clamp(frac, 0.0f, 1.0f), GROUND_GAMMA));
 }
 
-/** Energy view: one gold hue; brightness goes from ENERGY_DIM (empty) to 1 (full). */
-static constexpr float ENERGY_HUE = 45.0f;    // gold: distinct from green food and the red-green health view
-static constexpr float ENERGY_SAT = 0.9f;
-static constexpr float ENERGY_DIM = 0.2f;     // an almost-empty worm stays visible against black tiles
+/** Food view: green, full at Tune::FOOD_MAX (a tile above 100% capacity stays full). */
+static constexpr float FOOD_HUE = 120.0f;
+/** Fertility view: blue, full at FERTILITY_FULL_SCALE x the mean (I17). */
+static constexpr float FERTILITY_HUE = 200.0f;
+static constexpr float FERTILITY_SAT = 0.7f;
+static constexpr float FERTILITY_FULL_SCALE = 2.0f;
+/** Capacity view: amber, full at CAPACITY_FULL_SCALE x Tune::FOOD_MAX, so 100% shows mid-bright and higher caps stand out. */
+static constexpr float CAPACITY_HUE = 40.0f;
+static constexpr float CAPACITY_SAT = 0.75f;
+static constexpr float CAPACITY_FULL_SCALE = 2.0f;
+/** Roughness view: rough ground brown (full at ROUGH_VIEW_SCALE %), smooth ground cyan (full at Tune::ROUGHNESS_MIN), 0 black. */
+static constexpr float ROUGH_HUE = 20.0f;
+static constexpr float ROUGH_SAT = 0.8f;
+static constexpr float ROUGH_VIEW_SCALE = 500.0f;
+static constexpr float SMOOTH_HUE = 185.0f;
+static constexpr float SMOOTH_SAT = 0.7f;
+static_assert(Tune::ROUGHNESS_MIN < 0, "the smooth half of the roughness view divides by ROUGHNESS_MIN");
+
+/** Color of open tile i under ground view `ground`. Reads the grid only. */
+static Color groundColor(const HexGrid& g, size_t i, int ground) {
+    switch (ground) {
+    case GROUND_FERTILITY:
+        return groundShade(FERTILITY_HUE, FERTILITY_SAT, float(g.fertility[i]) / (FERTILITY_FULL_SCALE * float(HexGrid::FERTILITY_MEAN)));
+    case GROUND_CAPACITY:
+        return groundShade(CAPACITY_HUE, CAPACITY_SAT, float(g.foodCap[i]) / (CAPACITY_FULL_SCALE * float(Tune::FOOD_MAX)));
+    case GROUND_ROUGHNESS: {
+        const int r = g.roughness[i];
+        return r >= 0 ? groundShade(ROUGH_HUE, ROUGH_SAT, float(r) / ROUGH_VIEW_SCALE)
+            : groundShade(SMOOTH_HUE, SMOOTH_SAT, float(r) / float(Tune::ROUGHNESS_MIN));
+    }
+    default:
+        return groundShade(FOOD_HUE, 1.0f, float(g.food[i]) / float(Tune::FOOD_MAX));
+    }
+}
 
 /** Family view: a head is its worm's color blended this far toward white, so heads stand out. */
 static constexpr float HEAD_BLEND = 0.6f;
@@ -49,44 +76,11 @@ static Color towardWhite(Color c, float t) {
     return Color{ lift(c.r), lift(c.g), lift(c.b), c.a };
 }
 
-/*
- * ---- Sidelined views, kept for the HUD rework (data overhaul) ----
- * To bring one back: add its ViewMode before VIEW_COUNT, its name to main's VIEW_NAMES, and its case below.
- *
- * Fertility view: empty tiles show fertility instead of food (black = barren, I17); worms show their type.
- *   static constexpr float FERTILITY_HUE = 200.0f;          // blue: distinct from green food and gold energy
- *   static constexpr float FERTILITY_SAT = 0.7f;
- *   static constexpr float FERTILITY_FULL_SCALE = 2.0f;     // tiles at 2x the mean or more are full brightness
- *   static Color fertilityColor(uint32_t fertility) {
- *       const float frac = std::clamp(float(fertility) / (FERTILITY_FULL_SCALE * float(HexGrid::FERTILITY_MEAN)), 0.0f, 1.0f);
- *       return ColorFromHSV(FERTILITY_HUE, FERTILITY_SAT, std::pow(frac, FOOD_GAMMA));
- *   }
- *   in cellColor, empty branch:  if (view == VIEW_FERTILITY) return fertilityColor(g.fertility[size_t(i)]);
- *
- * Organism view: each worm a hue hashed from its id.
- *   case VIEW_ORGANISM: {
- *       float hue = std::fmod(float(g.orgId[i]) * 137.5f, 360.0f);
- *       return ColorFromHSV(hue, t == T_HEAD ? 0.25f : 0.65f, 0.95f);
- *   }
- *
- * Health view: each segment red (hurt) to green (full).
- *   case VIEW_HEALTH: {
- *       float frac = std::clamp(float(g.hp[i]) / float(Tune::SEGMENT_HP[t]), 0.0f, 1.0f);
- *       return ColorFromHSV(120.0f * frac, 0.85f, 0.9f);
- *   }
- */
-
-Color cellColor(const HexGrid& g, int i, int view, const ViewData& data) {
-    uint8_t t = g.type[i];
-    if (t == T_ROCK) return ROCK_COLOR;                  // before any table lookup: rock has no column
-    else if (t == T_EMPTY) return foodColor(int(g.food[size_t(i)]));
-    const uint32_t id = g.orgId[i];
-    switch (view) {
-    case VIEW_ENERGY: {
-        const float frac = (id < data.energyFill.size()) ? float(data.energyFill[id]) / 255.0f : 0.0f;
-        return ColorFromHSV(ENERGY_HUE, ENERGY_SAT, ENERGY_DIM + (1.0f - ENERGY_DIM) * frac);
-    }
-    case VIEW_FAMILY: {
+/** Color of worm cell i (type t, not empty or rock) under worm view `worm`. */
+static Color wormColor(const HexGrid& g, int i, uint8_t t, int worm, const ViewData& data) {
+    switch (worm) {
+    case WORM_FAMILY: {
+        const uint32_t id = g.orgId[i];
         const Color c = (id < data.wormColor.size()) ? data.wormColor[id] : GRAY;
         return t == T_HEAD ? towardWhite(c, HEAD_BLEND) : c;
     }
@@ -95,7 +89,43 @@ Color cellColor(const HexGrid& g, int i, int view, const ViewData& data) {
     }
 }
 
-void drawGrid(const HexGrid& g, const HexLayout& L, bool outlines, int view, const ViewData& data) {
+/*
+ * ---- Sidelined worm views, kept for the data overhaul ----
+ * To bring one back: add its WormView before WORM_VIEW_COUNT and its name to WORM_VIEW_NAMES (Render.h),
+ * any per-organism data it needs to ViewData (filled by main), and its case in wormColor.
+ *
+ * Energy view: the whole worm one gold hue, brighter when fuller. ViewData gets
+ *   std::vector<uint8_t> energyFill;   // fullness 0..255 per id (World::energyFillById)
+ *   static constexpr float ENERGY_HUE = 45.0f, ENERGY_SAT = 0.9f;
+ *   static constexpr float ENERGY_DIM = 0.2f;     // an almost-empty worm stays visible against black tiles
+ *   case WORM_ENERGY: {
+ *       const uint32_t id = g.orgId[i];
+ *       const float frac = (id < data.energyFill.size()) ? float(data.energyFill[id]) / 255.0f : 0.0f;
+ *       return ColorFromHSV(ENERGY_HUE, ENERGY_SAT, ENERGY_DIM + (1.0f - ENERGY_DIM) * frac);
+ *   }
+ *
+ * Organism view: each worm a hue hashed from its id.
+ *   case WORM_ORGANISM: {
+ *       float hue = std::fmod(float(g.orgId[i]) * 137.5f, 360.0f);
+ *       return ColorFromHSV(hue, t == T_HEAD ? 0.25f : 0.65f, 0.95f);
+ *   }
+ *
+ * Health view: each segment red (hurt) to green (full). Reads grid.hp, only a mirror (I6): correct as of
+ * the last retype(), for display only.
+ *   case WORM_HEALTH: {
+ *       float frac = std::clamp(float(g.hp[i]) / float(Tune::SEGMENT_HP[t]), 0.0f, 1.0f);
+ *       return ColorFromHSV(120.0f * frac, 0.85f, 0.9f);
+ *   }
+ */
+
+Color cellColor(const HexGrid& g, int i, const View& view, const ViewData& data) {
+    const uint8_t t = g.type[i];
+    if (t == T_ROCK) return ROCK_COLOR;                  // before any table lookup: rock has no column
+    if (t == T_EMPTY) return groundColor(g, size_t(i), view.ground);
+    return wormColor(g, i, t, view.worm, data);
+}
+
+void drawGrid(const HexGrid& g, const HexLayout& L, bool outlines, const View& view, const ViewData& data) {
     for (int r = 0; r < g.h; ++r) {
         for (int c = 0; c < g.w; ++c) {
             Vector2 ctr = L.center(c, r);

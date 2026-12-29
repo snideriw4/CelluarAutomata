@@ -1,7 +1,7 @@
 #pragma once
 /**
  * @file Render.h
- * @brief Drawing layer: hex geometry, view modes, and grid rendering.
+ * @brief Drawing layer: hex geometry, the two view axes (worm view, ground view), and grid rendering.
  * Dependencies: raylib, HexGrid.h (read-only access). CellType.h and Tuning.h
  * are needed only by Render.cpp.
  *
@@ -58,45 +58,70 @@ struct HexLayout {
     }
 };
 
-// Views in TAB order. Sidelined until the HUD rework (data overhaul), kept commented out in Render.cpp:
-// VIEW_ORGANISM, VIEW_HEALTH, VIEW_FERTILITY.
-enum ViewMode { VIEW_TYPE = 0, VIEW_ENERGY, VIEW_FAMILY, VIEW_COUNT };
-
-/**
- * @brief Per-organism data some views need, indexed by organism id (I1; index 0 = no organism).
- *        The driver builds it from World each frame. Only the vector for the current view has
- *        to be filled; the others may stay empty (cellColor then falls back to a default).
+/*
+ * Two independent view axes. The worm view colors cells a worm stands on; the ground view colors open
+ * tiles (empty cells). Rock is always ROCK_COLOR. To add a view: add its enumerator before the COUNT,
+ * its name at the same position in the NAMES table (the static_asserts check the length), and its
+ * case in Render.cpp (wormColor or groundColor).
+ * Sidelined worm views, kept commented out in Render.cpp: energy, organism, health.
  */
-struct ViewData {
-    std::vector<uint8_t> energyFill;   // VIEW_ENERGY:  fullness 0..255 (World::energyFillById)
-    std::vector<Color>   wormColor;    // VIEW_FAMILY:  each worm's color (World::colorById)
+
+/** @brief How worm cells are colored, in TAB order. */
+enum WormView { WORM_TYPE = 0, WORM_FAMILY, WORM_VIEW_COUNT };
+inline constexpr const char* WORM_VIEW_NAMES[] = { "type", "family" };
+
+/** @brief How open tiles are colored, in G order. */
+enum GroundView { GROUND_FOOD = 0, GROUND_FERTILITY, GROUND_CAPACITY, GROUND_ROUGHNESS, GROUND_VIEW_COUNT };
+inline constexpr const char* GROUND_VIEW_NAMES[] = { "food", "fertility", "capacity", "roughness" };
+
+/** @brief The current view: one choice on each axis. The driver owns it and cycles each axis with its own key. */
+struct View {
+    int worm = WORM_TYPE;       // a WormView
+    int ground = GROUND_FOOD;   // a GroundView
 };
 
 /**
- * @brief Color for one cell under the current view mode.
+ * @brief Per-organism data some worm views need, indexed by organism id (I1; index 0 = no organism).
+ *        The driver builds it from World each frame, only for the current worm view; it may stay
+ *        empty otherwise (the view then falls back to a default). Ground views read the grid only.
+ */
+struct ViewData {
+    std::vector<Color> wormColor;    // WORM_FAMILY: each worm's color (World::colorById)
+};
+
+static_assert(sizeof(WORM_VIEW_NAMES) / sizeof(WORM_VIEW_NAMES[0]) == WORM_VIEW_COUNT, "one name per WormView");
+static_assert(sizeof(GROUND_VIEW_NAMES) / sizeof(GROUND_VIEW_NAMES[0]) == GROUND_VIEW_COUNT, "one name per GroundView");
+
+
+/**
+ * @brief Color for one cell under the current view: rock is ROCK_COLOR, an empty cell its ground
+ *        view's color, a worm cell its worm view's color.
  * @param g    Grid to read (read-only).
  * @param i    Flat cell index.
- * @param view A ViewMode.
- * @param data Per-organism data; VIEW_ENERGY reads data.energyFill and VIEW_FAMILY reads
- *             data.wormColor. Other views read neither, and either vector may be empty.
- * Empty cells show their food: black for none up to fully saturated green at Tune::FOOD_MAX.
- * Type view: one color per cell type. Energy view: the whole worm one gold, brighter when fuller.
- * Family view: each worm's own color (World::colorById), its head blended toward white.
- * @note Reads grid.hp, which is only a mirror (I6). It is correct as of the
- *       last retype() and is for display only.
+ * @param view The current worm and ground views.
+ * @param data Per-organism data; WORM_FAMILY reads data.wormColor (may be empty: gray).
+ * Ground views (black = none or zero in each):
+ *   food      green, brighter with more food, full at Tune::FOOD_MAX (more stays full).
+ *   fertility blue, full at 2x FERTILITY_MEAN (I17).
+ *   capacity  amber, full at 200% of FOOD_MAX (100% is dimmer than full; above 200% stays full).
+ *   roughness brown for rough ground, full at 500%; cyan for smooth, full at Tune::ROUGHNESS_MIN; black at 0.
+ * Worm views: type, one color per cell type; family, each worm's own color (World::colorById),
+ * its head blended toward white.
  * Called by: drawGrid.
  */
-Color cellColor(const HexGrid& g, int i, int view, const ViewData& data);
+Color cellColor(const HexGrid& g, int i, const View& view, const ViewData& data);
 
 /**
  * @brief Draw every cell as a filled hex (one DrawPoly per cell per frame).
  * @param outlines Draw cell outlines too (main passes zoom > 0.6).
+ * @param view     The current worm and ground views.
+ * @param data     Per-organism data for the current worm view (see cellColor).
  * @param data     Per-organism data for the current view (see cellColor).
  * @note O(w*h) draw calls. Fine at this size; this is the first thing to
  *       replace with a single mesh/texture if the grid gets large.
  * Must be called between BeginMode2D and EndMode2D.
  */
-void drawGrid(const HexGrid& g, const HexLayout& L, bool outlines, int view, const ViewData& data);
+void drawGrid(const HexGrid& g, const HexLayout& L, bool outlines, const View& view, const ViewData& data);
 
 /** @brief One line of a text panel: its text and color. */
 struct HudLine {
