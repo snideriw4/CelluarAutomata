@@ -36,7 +36,7 @@ inline constexpr int DIRS[2][6][2] = {
  * Edges are hard walls (no wrapping).
  *
  * Arrays: type (CellType), orgId (see I1), hp (render mirror only, see I6), and
- *         food (energy lying on each tile, 0..Tune::FOOD_MAX), and fertility (each
+ *         food (energy lying on each tile, 0..foodCap), and fertility (each
  *         tile's share of food production, normalized so the average tile is
  *         FERTILITY_MEAN; see World I17). 
  *         Food belongs to the TILE: it is independent of what stands on the tile, 
@@ -54,9 +54,9 @@ struct HexGrid {
     std::vector<uint8_t>  type;    // CellType
     std::vector<uint32_t> orgId;   // 0 = none, else index+1 into World::orgs
     std::vector<uint16_t> hp;      // mirror of segment hp, for rendering
-    std::vector<uint16_t> food;    // energy on each tile (0..Tune::FOOD_MAX); NOT cleared by clearCell
+    std::vector<uint16_t> food;    // energy on each tile (0..foodCap, I14); NOT cleared by clearCell
     std::vector<uint32_t> fertility;  // share of food production; average tile == FERTILITY_MEAN (I17); kept by clear()
-    std::vector<uint16_t> foodCap;    // most food the tile may hold; 0 on rock (I21); kept by clear()
+    std::vector<uint16_t> foodCap;    // most food the tile may hold (I14): FOOD_MAX unless the map says otherwise; 0 on rock (I21); kept by clear()
     std::vector<int16_t>  roughness;  // percent movement surcharge per segment on the tile; 0 on rock (I21); kept by clear()
 
     /** Fertility of an average tile. A tile at 2 * FERTILITY_MEAN gets twice the average production. */
@@ -118,7 +118,6 @@ struct HexGrid {
     void clear() {
         for (uint8_t& t : type) if (t != T_ROCK) t = T_EMPTY;
         std::fill(type.begin(), type.end(), uint8_t(T_EMPTY));
-        std::fill(orgId.begin(), orgId.end(), 0u);
         std::fill(hp.begin(), hp.end(), uint16_t(0));
         std::fill(food.begin(), food.end(), uint16_t(0));
     }

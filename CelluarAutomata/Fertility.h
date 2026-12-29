@@ -11,7 +11,10 @@
  * Tune::FOOD_MAX), roughness from 0 (percent), rock from 0 (rock where the sum is above 0, so a
  * -1 region carves a gap through a +1 wall).
  *
- ...(coordinate paragraph unchanged)...
+ * Coordinates are integer permille (0..1000) of the world's width and height, so a map fits any
+ * world size. A disc's radius is permille of the world's smaller side, measured in real hex
+ * distance (rows are sqrt(3)/2 of a hex width apart), so discs come out round. All arithmetic is
+ * integer, so a map produces identical tiles on every compiler (I11).
  *
  * No raylib and no World dependency: the caller passes the world's size. Values are only clamped to
  * their storage types here; World::setTerrain applies the game's limits.

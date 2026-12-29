@@ -10,6 +10,8 @@
  *   D. Maps: region shapes, stacking and clamping, and the preset list.
  *   E. Terrain: the four map layers, setTerrain (I21), rock on the ground (seeding, production,
  *      diffusion, spreading) and rock as an obstacle (spawning, moving).
+ *   F. Food capacity per tile (I14): seeding, drops, diffusion, spreading and death respect each
+ *      tile's capacity, and setTerrain trims food above a lowered one.
  * 
  * Expected flows are computed from Tune::DIFFUSION_NUM / DIFFUSION_DEN and expected production
  * from FOOD_RATE / FOOD_DROP, so retuning those values does not break these tests.
@@ -525,6 +527,116 @@ namespace th {
         check(s, r.aliveCount() <= 2 && r.validate().empty(), "spawnRandom on a mostly rock world only lands on the open tiles", r.validate());
     }
 
+    // =================================================================================
+    // F. Food capacity
+    // =================================================================================
+
+    /** @brief openTerrain with capacity `leftPercent` on columns left of the middle and `rightPercent` on the rest. */
+    static Fert::Terrain halvesTerrain(int w, int h, int leftPercent, int rightPercent) {
+        Fert::Terrain t = openTerrain(w, h);
+        for (int i = 0; i < w * h; ++i) t.foodCap[size_t(i)] = uint16_t(i % w < w / 2 ? leftPercent : rightPercent);
+        return t;
+    }
+
+    /**
+     * Seeding and drops follow each tile's capacity (I14): seedFood(100) gives a 50% tile at most half of
+     * FOOD_MAX and lets a 300% tile go past FOOD_MAX; with every tile one short of its capacity, enough
+     * drops fill every tile exactly to it and create exactly one unit per tile.
+     */
+    static void testCapacitySeedAndDrops(Stats& s) {
+        const int W = 12, H = 8, cells = W * H;
+        World w(W, H);
+        w.setTerrain(halvesTerrain(W, H, 50, 300));
+        w.seedFood(100);
+        bool low = true, high = false;
+        for (int i = 0; i < cells; ++i) {
+            const int f = w.grid.food[size_t(i)];
+            if (i% W < W / 2) low = low && f <= Tune::FOOD_MAX / 2;
+            else high = high || f > Tune::FOOD_MAX;
+        }
+        check(s, low && high && w.validate().empty(), "seeding scales with capacity: a 50% tile gets at most half, a 300% tile can pass FOOD_MAX",
+            w.validate());
+
+        World f(W, H);
+        f.setTerrain(halvesTerrain(W, H, 50, 300));
+        for (int i = 0; i < cells; ++i) setFood(f, size_t(i), f.grid.foodCap[size_t(i)] - 1);
+        const int ticks = int(16LL * Tune::FOOD_DROP / std::max(1, Tune::FOOD_RATE));   // about 16 drops per tile
+        for (int t = 0; t < ticks; ++t) f.step();
+        bool full = true;
+        for (int i = 0; i < cells; ++i) full = full && f.grid.food[size_t(i)] == f.grid.foodCap[size_t(i)];
+        check(s, full && f.flows.inProduction == cells && f.validate().empty(),
+            "drops top each tile up to its own capacity and only what lands is created (one unit per tile here)",
+            "production created " + std::to_string(f.flows.inProduction) + " for " + std::to_string(cells) + " tiles");
+    }
+
+    /**
+     * Diffusion into a small tile: a 20% tile ringed by full 300% tiles receives from each neighbor only a
+     * sixth of its free room, so one step leaves it at or under its capacity; after many more steps it is
+     * still within it, and food is conserved.
+     */
+    static void testCapacityDiffusion(Stats& s) {
+        const int W = 9, H = 9, cells = W * H;
+        World w(W, H);
+        Fert::Terrain t = openTerrain(W, H);
+        std::fill(t.foodCap.begin(), t.foodCap.end(), uint16_t(300));
+        const int center = w.grid.idx(4, 4);
+        t.foodCap[size_t(center)] = 20;
+        w.setTerrain(t);
+        const int cap = w.grid.foodCap[size_t(center)], big = w.grid.foodCap[0];
+        for (int i = 0; i < cells; ++i) if (i != center) setFood(w, size_t(i), big);
+        const int64_t total = w.foodEnergy();
+        w.diffuseFood();
+        const int each = std::min(flowFor(big), cap / 6);
+        check(s, w.grid.food[size_t(center)] == 6 * each && w.grid.food[size_t(center)] <= cap && w.foodEnergy() == total,
+            "a small tile takes at most a sixth of its free room from each neighbor, so one step never overfills it",
+            "center " + std::to_string(w.grid.food[size_t(center)]) + ", capacity " + std::to_string(cap));
+        for (int k = 0; k < 100; ++k) w.diffuseFood();
+        check(s, w.grid.food[size_t(center)] <= cap && w.foodEnergy() == total && w.validate().empty(),
+            "after 100 more steps the small tile is still within its capacity and no food was created or lost", w.validate());
+    }
+
+    /**
+     * Spreading and death respect capacity: a worm dying on a 0% tile ringed by 0% tiles leaves none of its
+     * energy there; it all goes to the nearest tiles with room, crossing the 0% ring (unlike rock).
+     */
+    static void testCapacitySpread(Stats& s) {
+        const int W = 9, H = 9;
+        World w(W, H);
+        Fert::Terrain t = openTerrain(W, H);
+        const int center = w.grid.idx(4, 4);
+        t.foodCap[size_t(center)] = 0;
+        for (int d = 0; d < 6; ++d) t.foodCap[size_t(w.grid.neighbor(center, d))] = 0;
+        w.setTerrain(t);
+        const size_t k = placeWorm(w, center, 0, makeGenome({ T_MOVER }, 1, Moves::Never));
+        setEnergy(w, w.orgs[k], 3000);
+        w.kill(w.orgs[k]);
+        int ring = w.grid.food[size_t(center)];
+        for (int d = 0; d < 6; ++d) ring += w.grid.food[size_t(w.grid.neighbor(center, d))];
+        check(s, ring == 0 && w.foodEnergy() == 3000 && w.flows.outSpill == 0 && w.validate().empty(),
+            "a worm dying on 0% tiles puts its energy past them onto the nearest tiles with room", w.validate());
+    }
+
+    /**
+     * setTerrain with lower capacities trims every tile to its new capacity and books the excess out (the
+     * ledger stays exact); raising them again restores nothing.
+     */
+    static void testCapacityTrim(Stats& s) {
+        const int W = 12, H = 8;
+        World w(W, H);
+        w.seedFood(100);
+        const int64_t before = w.foodEnergy();
+        Fert::Terrain t = openTerrain(W, H);
+        std::fill(t.foodCap.begin(), t.foodCap.end(), uint16_t(25));
+        w.setTerrain(t);
+        bool trimmed = true;
+        for (uint16_t f : w.grid.food) trimmed = trimmed && f <= Tune::FOOD_MAX / 4;
+        const int64_t after = w.foodEnergy();
+        check(s, trimmed && after < before && w.flows.outExternal == before - after && w.validate().empty(),
+            "a lower capacity trims every tile to it and books the excess out", w.validate());
+        w.setTerrain(openTerrain(W, H));
+        check(s, w.foodEnergy() == after && w.validate().empty(), "raising capacity again restores nothing", w.validate());
+    }
+
     void runGroundTests(Stats& s) {
         std::printf("[ground]\n");
         testProductionRate(s);
@@ -541,6 +653,10 @@ namespace th {
         testSetTerrain(s);
         testRockGround(s);
         testRockBlocks(s);
+        testCapacitySeedAndDrops(s);
+        testCapacityDiffusion(s);
+        testCapacitySpread(s);
+        testCapacityTrim(s);
     }
 
 } // namespace th

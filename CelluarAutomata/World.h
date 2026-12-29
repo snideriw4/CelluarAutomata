@@ -69,8 +69,9 @@
  *                   counters. Change it in the same commit as any invariant.
  *  I13 Energy.      Alive: 0 <= energy <= energyCapacity(); dead: 0. A worm at 0 energy lives:
  *                   what it cannot pay comes from health, and it starves when its head hits 0 hp.
- *  I14 Food.        Each tile holds 0..FOOD_MAX. Food belongs to the tile (clearCell keeps it;
- *                   a tile with food is still T_EMPTY) and diffuses under worms too.
+ *  I14 Food.        Each tile holds 0..grid.foodCap (FOOD_MAX unless the map says otherwise; 0 on
+ *                   rock). Food belongs to the tile (clearCell keeps it; a tile with food is still
+ *                   T_EMPTY) and diffuses under worms too. Nothing adds food past a tile's capacity.
  *                   0 <= foodAccum < FOOD_DROP.
  *  I15 Ledger.      totalEnergy() == energyIn() - energyOut(), always. Energy is created or
  *                   destroyed only by booking it in `flows`; otherwise it only moves (worm <->
@@ -264,7 +265,7 @@ struct World {
 
     /**
      * @brief Hand a dying worm's energy (call before its body is cleared) to its tiles: split evenly,
-     *        the remainder one unit each from the head; what a full tile cannot take overflows to the
+     *        the remainder one unit each from the head, each up to its capacity; what a full tile cannot take overflows to the
      *        nearest tiles with room (spreadFood). Only with every tile full is the rest destroyed
      *        (flows.outSpill). @post o.energy == 0.
      */
@@ -272,7 +273,7 @@ struct World {
 
     /**
      * @brief Put `amount` food on the tiles nearest `sources` (breadth-first, neighbors in direction order, 
-     *        the sources themselves excluded, rock neither filled nor crossed), each up to FOOD_MAX. Deterministic, no draws.
+     *        the sources themselves excluded, rock neither filled nor crossed), each up to its capacity. Deterministic, no draws.
      * @return What could not be placed (0 unless every reachable tile is full).
      */
     int spreadFood(const std::deque<int>& sources, int amount);
@@ -458,21 +459,24 @@ struct World {
     /**
      * @brief Diffusion every DIFFUSION_INTERVAL ticks (if > 0), then production: FOOD_RATE x openTiles a tick
      *        into foodAccum, each whole FOOD_DROP a drop on a tile drawn by fertility (I17; rng() % cells
-     *        when uniform, so old seeds replay), topped up only to FOOD_MAX. Only food that lands counts
+     *        when uniform, so old seeds replay), topped up only to the tile's capacity. Only food that lands counts
      *        in flows.inProduction. Draws: one per drop.
      */
     void environmentPhase();
 
     /**
      * @brief One explicit diffusion step: across each neighboring pair, floor(|a - b| x DIFFUSION_NUM /
-     *        DIFFUSION_DEN) moves from fuller to emptier (start-of-call values; nothing leaves the map; 
-     *        nothing flows into or out of rock). Conserves food, keeps every tile within its old range, order-independent, no draws.
+     *        DIFFUSION_DEN) moves from fuller to emptier (start-of-call values; nothing leaves the map;
+     *        nothing flows into or out of rock), but at most a sixth of the receiver's free room (capacity
+     *        minus its start-of-call food), so even six inflows cannot overfill it. With every capacity equal
+     *        and NUM/DEN <= 1/6 that limit never binds. Conserves food, keeps every tile within its old range
+     *        and its capacity, order-independent, no draws.
      */
     void diffuseFood();
 
     // ==================================================================== 9. the ground: food, fertility and terrain
     /**
-     * @brief Give every open tile a random 0..percentOfMax % (clamped 0..100) of FOOD_MAX (flows.inSeed).
+     * @brief Give every open tile a random 0..percentOfMax % (clamped 0..100) of its capacity, never past it (flows.inSeed).
      *        Draws: one per tile, rock included (it gets nothing), so the draw count does not depend on the map.
      */
     void seedFood(int percentOfMax);
@@ -482,7 +486,8 @@ struct World {
      *        65535), roughness clamped to ROUGHNESS_MIN..MAX, fertility from t.fertility (setFertility). Rock
      *        tiles get 0 in each. A living worm with any segment on new rock is killed (External) first,
      *        its energy going to its tiles as usual; then food on new rock is destroyed (flows.outExternal).
-     *        Rock the map no longer has becomes empty ground. Food elsewhere stays. No draws.
+     *        Rock the map no longer has becomes empty ground. Food elsewhere stays, trimmed to the new
+     *        capacity (the excess also booked to flows.outExternal, I14). No draws.
      * @return false, changing nothing, if a layer has the wrong size, every tile would be rock, or the
      *         fertility total overflows 32 bits.
      * Called by: main (map selection), Calibrate, tests.
@@ -520,7 +525,7 @@ struct World {
      * Order: A grid array sizes · B per organism: lineage (I16), dead worms empty and without energy,
      *        genome (I10), facing, body and every segment against the grid (I3-I6, I8), hp ranges,
      *        energy (I13) · B2 living list (I19) · B3 families (I20) · C grid sweep: no stale or orphan
-     *        cells (I5/I6), food <= FOOD_MAX (I14), rock bare and open roughness in range (I21) ·
+     *        cells (I5/I6), rock bare and open roughness in range (I21), food <= foodCap (I14) ·
      *        D deaths / starvations / births counters · E ledger (I15) · F foodAccum (I14) ·
      *        G fertility sum (I17) · H openTiles (I21).
      * Not visible in the data: I2, I7, I11. Const and draw-free: validating never changes a run.

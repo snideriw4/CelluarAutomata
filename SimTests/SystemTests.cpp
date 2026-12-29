@@ -195,7 +195,9 @@ namespace th {
             { "living worm with negative energy","outside 0..",              [&](World& w) { w.orgs[K].energy = -1; } },
             { "energy above capacity",           "outside 0..",              [&](World& w) { w.orgs[K].energy = w.energyCapacity(w.orgs[K]) + 1; } },
             { "dead worm still holds energy",    "dead but still holds energy", [&](World& w) { w.kill(w.orgs[K]); w.orgs[K].energy = 5; } },
-            { "food above FOOD_MAX",             "above FOOD_MAX",           [&](World& w) { w.grid.food[size_t(emptyCell)] = uint16_t(Tune::FOOD_MAX + 1); } },
+            { "food above its capacity",         "above its capacity",       [&](World& w) { w.grid.food[size_t(emptyCell)] = uint16_t(Tune::FOOD_MAX + 1); } },
+            { "capacity lowered under food",     "above its capacity",       [&](World& w) { for (size_t c = 0; c < w.grid.food.size(); ++c)
+                                                                                                if (w.grid.food[c] > 0) { w.grid.foodCap[c] = uint16_t(w.grid.food[c] - 1); break; } } },
             { "tile food changed, no ledger",    "energy ledger broken",     [&](World& w) { uint16_t& f = w.grid.food[size_t(emptyCell)];
                                                                                             f = uint16_t(f < Tune::FOOD_MAX ? f + 1 : f - 1); } },
             { "worm energy changed, no ledger",  "energy ledger broken",     [&](World& w) { w.orgs[K].energy = (w.orgs[K].energy == 1) ? 2 : 1; } },

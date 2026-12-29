@@ -232,8 +232,9 @@ void World::returnEnergyToTiles(Organism& o) {
     int overflow = 0;
     for (int i = 0; i < n; ++i) {
         const int amount = share + (i < extra ? 1 : 0);
-        uint16_t& tile = grid.food[size_t(o.body[size_t(i)])];
-        const int put = std::min(amount, std::max(0, Tune::FOOD_MAX - int(tile)));
+        const size_t c = size_t(o.body[size_t(i)]);
+        uint16_t& tile = grid.food[c];
+        const int put = std::min(amount, std::max(0, int(grid.foodCap[c]) - int(tile)));   // I14
         tile = uint16_t(tile + put);
         overflow += amount - put;
     }
@@ -257,7 +258,7 @@ int World::spreadFood(const std::deque<int>& sources, int amount) {
             if (grid.isRock(size_t(nb))) continue;        // rock is neither filled nor crossed (I21)
             queue.push_back(nb);
             uint16_t& tile = grid.food[size_t(nb)];
-            const int put = std::min(amount, std::max(0, Tune::FOOD_MAX - int(tile)));
+            const int put = std::min(amount, std::max(0, int(grid.foodCap[size_t(nb)]) - int(tile)));   // I14
             tile = uint16_t(tile + put);
             amount -= put;
         }
@@ -699,7 +700,7 @@ void World::environmentPhase() {
     for (int64_t d = 0; d < drops; ++d) {
         const size_t tile = uniform ? size_t(rng() % uint32_t(cells))   // the original pick: old seeds replay
             : pickFertileTile();                                        // weighted by fertility (I17)
-        const int room = std::max(0, Tune::FOOD_MAX - int(grid.food[tile]));
+        const int room = std::max(0, int(grid.foodCap[tile]) - int(grid.food[tile]));   // I14
         const int added = std::min(Tune::FOOD_DROP, room);
         grid.food[tile] = uint16_t(grid.food[tile] + added);
         flows.inProduction += added;
@@ -716,12 +717,14 @@ void World::diffuseFood() {
             if (grid.isRock(size_t(i)) || grid.isRock(size_t(j))) continue;   // rock: no flux either (I21)
             const int a = foodSnapshot[size_t(i)];
             const int b = foodSnapshot[size_t(j)];
-            const int flow = std::abs(a - b) * Tune::DIFFUSION_NUM / Tune::DIFFUSION_DEN;
-            if (flow == 0) continue;
             const size_t from = size_t(a > b ? i : j);
             const size_t to = size_t(a > b ? j : i);
-            // In place is safe: with NUM/DEN <= 1/6 a tile's total outflow <= its snapshot value and its
-            // total inflow <= FOOD_MAX - its snapshot value, so every intermediate value stays in range.
+            const int room = int(grid.foodCap[to]) - int(foodSnapshot[to]);      // >= 0 by I14
+            const int flow = std::min(std::abs(a - b) * Tune::DIFFUSION_NUM / Tune::DIFFUSION_DEN, room / 6);
+            if (flow == 0) continue;
+            // In place is safe: with NUM/DEN <= 1/6 a tile's total outflow <= its snapshot value, and each
+            // of its at most six inflows <= a sixth of its snapshot room, so every intermediate value stays
+            // within 0..its capacity. With equal capacities room / 6 >= |a - b| / 6 >= the flow: never binds.
             grid.food[from] = uint16_t(grid.food[from] - flow);
             grid.food[to] = uint16_t(grid.food[to] + flow);
         }
@@ -731,11 +734,12 @@ void World::diffuseFood() {
 // ==================================================================== 9. the ground: food, fertility and terrain
 
 void World::seedFood(int percentOfMax) {
-    const int top = Tune::FOOD_MAX * std::clamp(percentOfMax, 0, 100) / 100;
+    const int percent = std::clamp(percentOfMax, 0, 100);
     for (size_t i = 0; i < grid.food.size(); ++i) {
         uint16_t& f = grid.food[i];
+        const int top = int(grid.foodCap[i]) * percent / 100;                // 0 on rock (I21)
         const int want = int(rng() % uint32_t(top + 1));                     // drawn for rock too (see World.h)
-        const int room = grid.isRock(i) ? 0 : std::max(0, Tune::FOOD_MAX - int(f));
+        const int room = std::max(0, int(grid.foodCap[i]) - int(f));         // I14
         const int added = std::min(want, room);
         f = uint16_t(f + added);
         flows.inSeed += added;
@@ -771,6 +775,10 @@ bool World::setTerrain(const Fert::Terrain& t) {
         }
         if (grid.isRock(i)) grid.type[i] = T_EMPTY;   // rock this map does not have
         grid.foodCap[i] = uint16_t(std::min<int64_t>(int64_t(Tune::FOOD_MAX) * t.foodCap[i] / 100, 65535));
+        if (grid.food[i] > grid.foodCap[i]) {    // a lower capacity: the excess goes the way buried food does (I14, I15)
+            flows.outExternal += grid.food[i] - grid.foodCap[i];
+            grid.food[i] = grid.foodCap[i];
+        }
         grid.roughness[i] = int16_t(std::clamp<int>(t.roughness[i], Tune::ROUGHNESS_MIN, Tune::ROUGHNESS_MAX));
     }
     openTiles = open;
@@ -1084,14 +1092,11 @@ namespace {
         return {};
     }
 
-    /** C: food in range (I14); rock bare and open roughness in range (I21); empty cells clean and occupied cells owned by a living body (I5/I6). */
+    /** C: rock bare and open roughness in range (I21); food within its tile's capacity (I14); empty cells clean and occupied cells owned by a living body (I5/I6). */
     std::string checkGridSweep(const World& w, const std::vector<uint32_t>& owner) {
         const HexGrid& g = w.grid;
         for (int i = 0; i < g.w * g.h; ++i) {
             const size_t c = size_t(i);
-            if (g.food[c] > Tune::FOOD_MAX)
-                return cellStr(g, i) + " holds food " + to_string(int(g.food[c])) +
-                    ", above FOOD_MAX " + to_string(Tune::FOOD_MAX) + " (I14)";
             if (g.isRock(c)) {
                 if (g.orgId[c] != 0 || g.hp[c] != 0 || owner[c] != 0)
                     return cellStr(g, i) + " is rock but has an owner or hp (I21)";
@@ -1102,6 +1107,9 @@ namespace {
             if (g.roughness[c] < Tune::ROUGHNESS_MIN || g.roughness[c] > Tune::ROUGHNESS_MAX)
                 return cellStr(g, i) + " has roughness " + to_string(int(g.roughness[c])) + ", outside " +
                 to_string(Tune::ROUGHNESS_MIN) + ".." + to_string(Tune::ROUGHNESS_MAX) + " (I21)";
+            if (g.food[c] > g.foodCap[c])
+                return cellStr(g, i) + " holds food " + to_string(int(g.food[c])) +
+                ", above its capacity " + to_string(int(g.foodCap[c])) + " (I14)";
             if (g.type[c] == T_EMPTY) {
                 if (g.orgId[c] != 0 || g.hp[c] != 0) return cellStr(g, i) + " is empty but has stale orgId/hp (I5)";
             }

@@ -42,8 +42,8 @@ inline constexpr int ATTACK[]     = {    0,    0,    0,    0,    0,  200,    0 }
 inline constexpr int DEFENSE[]    = {    0,    0,    0,    0,  100,    0,    0 };  // collision damage it blocks
 
 // ==================================================================== 3. ground (World::seedFood, environmentPhase, diffuseFood)
-inline constexpr int FOOD_MAX          = 10000; // most food a tile holds (also the food view's full scale)
-inline constexpr int FOOD_SEED_PERCENT = 10;   // at startup each tile gets 0..this % of FOOD_MAX
+inline constexpr int FOOD_MAX = 10000; // 100% food capacity: what a tile holds unless its map says otherwise (also the food view's full scale)
+inline constexpr int FOOD_SEED_PERCENT = 10;   // at startup each tile gets 0..this % of its capacity
 inline constexpr int FOOD_RATE = 4;    // energy per tile per tick, paid out as drops ...
 inline constexpr int FOOD_DROP         = 1200;  // ... of this size, on tiles picked by fertility
 // Eating (World::biteFor, eatPhase): a bigger body has a bigger mouth.
@@ -215,7 +215,7 @@ static_assert(BITE_LENGTH_PERCENT >= 0
     "the length bonus is non-negative and the largest bite fits in an int");
 static_assert(DIFFUSION_NUM >= 0 && DIFFUSION_DEN >= 1 && 6 * DIFFUSION_NUM <= DIFFUSION_DEN,
     "diffusion must be 0..1/6 per neighbour pair, or it overshoots (and could go negative)");
-static_assert(int64_t(FOOD_MAX) * DIFFUSION_NUM < 2147483647, "the flow computation must fit in an int");
+static_assert(int64_t(65535)* DIFFUSION_NUM < 2147483647, "the flow computation must fit in an int at any tile capacity");
 static_assert(DIFFUSION_INTERVAL >= 0, "diffusion interval cannot be negative (0 = off)");
 static_assert(ROUGHNESS_MIN >= -100 && ROUGHNESS_MIN <= 0 && ROUGHNESS_MAX >= 0 && ROUGHNESS_MAX <= 32767,
     "roughness spans -100..0..ROUGHNESS_MAX and fits HexGrid's int16_t");
