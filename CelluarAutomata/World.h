@@ -179,6 +179,7 @@ struct World {
     uint64_t movesOnCredit = 0;          // move cost left unpaid by energy; must stay 0 (I18)
     uint64_t wormTicks = 0;              // living worms summed over ticks: the denominator for per-worm rates
     int64_t  upkeepDiscounted = 0;       // upkeep not charged thanks to the juvenile discount (not a flow: never owed)
+    int64_t  terrainCharged = 0;         // net part of outMove due to terrain (negative where smooth ground saved more); not a flow
 
     // ==================================================================== 4. scratch (reused every tick, no meaning between ticks)
     std::vector<Intent> intents, winners;
@@ -331,10 +332,16 @@ struct World {
     // ---- per-tick costs ----
     /** @brief Sum of UPKEEP over the body's types: paid every tick. */
     int upkeepCost(const Organism& o) const;
-    /** @brief moveCostFor(length, moverCount): the extra cost of each step. */
+    /** @brief moveCostFor(length, moverCount, o.footing): the cost of each step this tick. */
     int moveCost(const Organism& o) const;
-    /** @brief max(MOVE_COST_MIN, MOVE_COST_BASE + (length / MOVE_DRAG_SEGMENTS) x MOVE_DRAG_COST - MOVER_REDUCTION x movers). */
-    static int moveCostFor(int length, int movers);
+    /**
+     * @brief max(MOVE_COST_MIN, MOVE_COST_BASE + (length / MOVE_DRAG_SEGMENTS) x MOVE_DRAG_COST - MOVER_REDUCTION x movers
+     *        + TERRAIN_SEGMENT_COST x footing / 100). The terrain term rounds toward zero; the floor applies to the total,
+     *        so smooth ground never makes a step cheaper than MOVE_COST_MIN.
+     */
+    static int moveCostFor(int length, int movers, int footing = 0);
+    /** @brief Sum of grid.roughness over the cells of o's body (percent): what ROLL stores in o.footing. */
+    int footingOf(const Organism& o) const;
     /** @brief round(effectiveAgility x AGILITY_UPKEEP): paid every tick, moving or not (HP3). */
     int agilityCost(const Organism& o) const;
     /**
@@ -347,7 +354,8 @@ struct World {
     int ageCost(const Organism& o) const;
     /**
      * @brief Energy needed to take `steps` steps this tick and pay the whole bill from energy:
-     *        upkeep due (after the youth discount) + ageing + agility + steps x move cost, exactly what METABOLISM will charge (I18).
+     *        upkeep due (after the youth discount) + ageing + agility + steps x move cost (with this tick's
+     *        footing), exactly what METABOLISM will charge (I18).
      * @param added A type the body is about to gain (growingSegmentType), to price the grown body;
      *              T_EMPTY for the body as it is.
      */
@@ -372,8 +380,9 @@ struct World {
     // ==================================================================== 8. the tick, phase by phase
     // ---- 1. ROLL ----
     /**
-     * @brief Each living worm gets 1 step, plus 1 per mover segment that passes EXTRA_STEP_CHANCE.
-     * Draws: one per mover, in id order. Mutates: stepBudget, maxSteps.
+     * @brief Each living worm records its footing (footingOf), then gets 1 step, plus 1 per mover segment
+     *        that passes EXTRA_STEP_CHANCE.
+     * Draws: one per mover, in id order. Mutates: stepBudget, maxSteps, each living worm's footing.
      */
     void rollSteps();
 
@@ -429,7 +438,8 @@ struct World {
 
     // ---- 4. METABOLISM ----
     /**
-     * @brief Each living worm owes upkeepDue (counting the discount in upkeepDiscounted), ageing, agility and moveCost x steps taken, paid from energy
+     * @brief Each living worm owes upkeepDue (counting the discount in upkeepDiscounted), ageing, agility and moveCost x steps taken
+     *        (counting the terrain part in terrainCharged), paid from energy
      *        in that order (outUpkeep, outAge, outAgility, outMove). The unpaid rest comes from health
      *        (payFromHealth); unpaid movement goes to movesOnCredit, which must stay 0 (I18). A worm
      *        whose head reaches 0 hp starves. Runs after EAT, so a worm can eat before it pays. No draws.

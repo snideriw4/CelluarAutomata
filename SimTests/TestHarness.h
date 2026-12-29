@@ -216,7 +216,7 @@ namespace th {
     // ============================== test groups ==============================
     // Each defined in its own .cpp and called from main.cpp in this order.
     void runWorldTests(Stats& s);       // WorldTests.cpp:  geometry, genomes, spawning, movement, contests
-    void runGroundTests(Stats& s);      // GroundTests.cpp: food production, diffusion, fertility, maps, terrain, food capacity
+    void runGroundTests(Stats& s);      // GroundTests.cpp: food production, diffusion, fertility, maps, terrain, food capacity, rough ground
     void runEnergyTests(Stats& s);      // EnergyTests.cpp: eating, growth, metabolism, health and starvation, death, energy view
     void runLifeTests(Stats& s);        // LifeTests.cpp:   laying, lineage (hues, generations), census
     void runSystemTests(Stats& s);      // SystemTests.cpp: validator soak, corruption catalogue, goldens

@@ -82,6 +82,7 @@ struct Census {
     uint64_t hpStarved = 0, segmentsShed = 0, hpHealed = 0;
     uint64_t stepsRefused = 0, strandedTicks = 0, wormTicks = 0;
     int64_t  upkeepDiscounted = 0;                       // upkeep the juvenile discount saved (World::upkeepDiscounted)
+    int64_t  terrainCharged = 0;                         // net terrain part of movement cost (World::terrainCharged)
     uint64_t familiesFounded = 0, familiesExtinct = 0;   // families ever (roots included); of them, with no living member
     uint64_t familySplits = 0;                           // families founded by an egg (not a spawned root)
     uint64_t familyJoins = 0;                            // eggs that left their family and joined an existing daughter

@@ -42,7 +42,7 @@ void World::clear() {
     segmentsGrown = 0; births = 0;
     hpStarved = segmentsShed = hpHealed = 0;
     stepsRefused = strandedTicks = movesOnCredit = 0;
-    wormTicks = 0; upkeepDiscounted = 0;
+    wormTicks = 0; upkeepDiscounted = 0; terrainCharged = 0;
 }
 
 void World::step() {
@@ -359,12 +359,19 @@ int World::upkeepCost(const Organism& o) const {
 }
 
 int World::moveCost(const Organism& o) const {
-    return moveCostFor(int(o.body.size()), moverCount(o));
+    return moveCostFor(int(o.body.size()), moverCount(o), o.footing);
 }
 
-int World::moveCostFor(int length, int movers) {
+int World::moveCostFor(int length, int movers, int footing) {
     return std::max(Tune::MOVE_COST_MIN,
-        Tune::MOVE_COST_BASE + (length / Tune::MOVE_DRAG_SEGMENTS) * Tune::MOVE_DRAG_COST - Tune::MOVER_REDUCTION * movers);
+        Tune::MOVE_COST_BASE + (length / Tune::MOVE_DRAG_SEGMENTS) * Tune::MOVE_DRAG_COST - Tune::MOVER_REDUCTION * movers
+        + Tune::TERRAIN_SEGMENT_COST * footing / 100);                 // rounds toward zero either way
+}
+
+int World::footingOf(const Organism& o) const {
+    int sum = 0;
+    for (int c : o.body) sum += grid.roughness[size_t(c)];
+    return sum;
 }
 
 int World::agilityCost(const Organism& o) const {
@@ -385,7 +392,7 @@ int World::tickBill(const Organism& o, int steps, uint8_t added) const {
     const bool grows = added != T_EMPTY;
     const int upkeep = upkeepCost(o) + (grows ? Tune::UPKEEP[added] : 0);
     const int age = ageCostFor(o, upkeep);                     // priced on the (grown) body's upkeep
-    const int move = moveCostFor(int(o.body.size()) + (grows ? 1 : 0), moverCount(o) + (added == T_MOVER ? 1 : 0));
+    const int move = moveCostFor(int(o.body.size()) + (grows ? 1 : 0), moverCount(o) + (added == T_MOVER ? 1 : 0), o.footing);
     return upkeep - juvenileDiscount(o, upkeep) + age + agilityCost(o) + move * steps;
 }
 
@@ -433,6 +440,7 @@ void World::rollSteps() {
     std::uniform_real_distribution<float> u01(0.0f, 1.0f);
     for (uint32_t id : living) {
         if (!orgs[id - 1].alive) continue;
+        orgs[id - 1].footing = footingOf(orgs[id - 1]);   // fixed for the tick: every step costs the same (I18)
         int steps = 1;
         const int movers = moverCount(orgs[id - 1]);
         for (int m = 0; m < movers; ++m)                  // each mover rolls on its own
@@ -611,6 +619,7 @@ void World::metabolismPhase() {
         const int owedAge = ageCost(o);
         const int owedAgility = agilityCost(o);
         const int owedMove = moveCost(o) * steps;
+        terrainCharged += int64_t(moveCost(o) - moveCostFor(int(o.body.size()), moverCount(o))) * steps;   // all paid (I18)
         // Energy pays upkeep -> ageing -> agility -> movement, as far as it goes.
         int left = o.energy;
         const int payUpkeep = std::min(owedUpkeep, left);    left -= payUpkeep;

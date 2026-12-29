@@ -6,7 +6,7 @@
  *
  * Groups, in order (each in its own file, all sharing the fixtures in TestHarness.h):
  *   world   WorldTests.cpp   geometry, genomes and mutation, spawning and clear, movement, contests
- *   ground  GroundTests.cpp  food production and seeding, diffusion, fertility, maps, terrain, food capacity
+ *   ground  GroundTests.cpp  food production and seeding, diffusion, fertility, maps, terrain, food capacity, rough ground
  *   energy  EnergyTests.cpp  eating, growth, metabolism, starvation, death and overflow
  *   life    LifeTests.cpp    laying, lineage, census
  *   system  SystemTests.cpp  validator soak, corruption catalogue, regression goldens

@@ -165,6 +165,7 @@ static std::vector<Column> makeColumns() {
         { "r_age",          [=](const Window& x) { return num(rate(x, x.now.flows.outAge, x.prev.flows.outAge)); } },
         { "r_agility",      [=](const Window& x) { return num(rate(x, x.now.flows.outAgility, x.prev.flows.outAgility)); } },
         { "r_move",         [=](const Window& x) { return num(rate(x, x.now.flows.outMove, x.prev.flows.outMove)); } },
+        { "r_terrain",      [=](const Window& x) { return num(rate(x, x.now.terrainCharged, x.prev.terrainCharged)); } },
         { "r_grow",         [=](const Window& x) { return num(rate(x, x.now.flows.outGrow, x.prev.flows.outGrow)); } },
         { "r_heal",         [=](const Window& x) { return num(rate(x, x.now.flows.outHeal, x.prev.flows.outHeal)); } },
         { "r_lay",          [=](const Window& x) { return num(rate(x, x.now.flows.outLay, x.prev.flows.outLay)); } },

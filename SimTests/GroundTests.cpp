@@ -12,6 +12,7 @@
  *      diffusion, spreading) and rock as an obstacle (spawning, moving).
  *   F. Food capacity per tile (I14): seeding, drops, diffusion, spreading and death respect each
  *      tile's capacity, and setTerrain trims food above a lowered one.
+ *   G. Rough ground: footing, the terrain term of the step cost, its charge and affordability (I18).
  * 
  * Expected flows are computed from Tune::DIFFUSION_NUM / DIFFUSION_DEN and expected production
  * from FOOD_RATE / FOOD_DROP, so retuning those values does not break these tests.
@@ -637,6 +638,103 @@ namespace th {
         check(s, w.foodEnergy() == after && w.validate().empty(), "raising capacity again restores nothing", w.validate());
     }
 
+    // =================================================================================
+    // G. Rough ground
+    // =================================================================================
+
+    /** @brief openTerrain with every tile at `percent` roughness. */
+    static Fert::Terrain roughTerrain(int w, int h, int percent) {
+        Fert::Terrain t = openTerrain(w, h);
+        std::fill(t.roughness.begin(), t.roughness.end(), int16_t(percent));
+        return t;
+    }
+
+    /** @brief A 3-segment worm (head, storage, tail; no movers: one step a tick) heading E from (3, 3), full of energy. */
+    static size_t placeWalker(World& w) {
+        const int head = w.grid.idx(3, 3);
+        const size_t k = placeWorm(w, head, 0, makeGenome({ T_STORAGE }, 3, Moves::Straight), lineFrom(w, head, 3, 2));
+        setEnergy(w, w.orgs[k], w.energyCapacity(w.orgs[k]));
+        return k;
+    }
+
+    /**
+     * moveCostFor with footing: 0 is the old formula; each 100% adds TERRAIN_SEGMENT_COST; the term rounds
+     * toward zero; smooth ground lowers the cost but never below MOVE_COST_MIN.
+     */
+    static void testTerrainCostFormula(Stats& s) {
+        const int c = Tune::TERRAIN_SEGMENT_COST;
+        const int base = World::moveCostFor(4, 0);
+        const bool plain = World::moveCostFor(4, 0, 0) == base;
+        const bool rough = World::moveCostFor(4, 0, 200) == std::max(Tune::MOVE_COST_MIN, base + 2 * c)
+            && World::moveCostFor(4, 0, 50) == std::max(Tune::MOVE_COST_MIN, base + c / 2);
+        const bool toward = World::moveCostFor(4, 0, 1) == World::moveCostFor(4, 0, 0) + c / 100
+            && World::moveCostFor(4, 0, -1) == std::max(Tune::MOVE_COST_MIN, base - c / 100);
+        const bool floor = World::moveCostFor(4, 0, -100000) == Tune::MOVE_COST_MIN;
+        check(s, plain && rough && toward && floor,
+            "footing adds TERRAIN_SEGMENT_COST per 100%, rounds toward zero, and smooth ground stops at MOVE_COST_MIN");
+    }
+
+    /**
+     * ROLL records the body's footing, and METABOLISM charges every step at the cost with that footing:
+     * on 200% ground a 3-segment worm's step costs moveCostFor(3, 0, 600), on -100% ground
+     * moveCostFor(3, 0, -300); terrainCharged counts the difference from flat ground (negative when smooth).
+     */
+    static void testFootingAndCharge(Stats& s) {
+        const int W = 12, H = 8;
+        const int percents[2] = { 200, -100 };
+        for (int p : percents) {
+            World w(W, H);
+            w.setTerrain(roughTerrain(W, H, p));
+            const size_t k = placeWalker(w);
+            const int head = w.orgs[k].body.front();
+            w.step();
+            const Organism& o = w.orgs[k];
+            const int cost = World::moveCostFor(3, 0, 3 * p);
+            check(s, o.alive && o.body.front() != head && o.footing == 3 * p && w.flows.outMove == cost
+                && w.terrainCharged == cost - World::moveCostFor(3, 0) && w.validate().empty(),
+                "on " + std::to_string(p) + "% ground ROLL sets footing to the body's sum and the step costs moveCostFor with it",
+                "footing " + std::to_string(o.footing) + ", outMove " + std::to_string(w.flows.outMove) + ", expected " + std::to_string(cost));
+        }
+    }
+
+    /**
+     * Affordability includes the terrain (I18): on 500% ground, a worm with one unit less than tickBill(o, 1)
+     * is refused the step it could have paid on flat ground, and nothing is ever moved on credit.
+     */
+    static void testTerrainAffordability(Stats& s) {
+        const int W = 12, H = 8;
+        World w(W, H);
+        w.setTerrain(roughTerrain(W, H, 500));
+        const size_t k = placeWalker(w);
+        const int head = w.orgs[k].body.front();
+        w.rollSteps();                                              // sets footing as step() will (no movers: no draws)
+        const int bill = w.tickBill(w.orgs[k], 1);
+        w.orgs[k].footing = 0;
+        const int flat = w.tickBill(w.orgs[k], 1);
+        setEnergy(w, w.orgs[k], bill - 1);
+        w.step();
+        check(s, flat < bill - 1 && w.orgs[k].body.front() == head && w.stepsRefused == 1 && w.movesOnCredit == 0 && w.validate().empty(),
+            "on rough ground a worm short of tickBill(o, 1) by one unit is refused a step flat ground would have allowed", w.validate());
+    }
+
+    /** A soak on a half rough (+400%), half smooth (-100%) map: valid every tick, terrain charged, nothing on credit (I18). */
+    static void testRoughSoak(Stats& s) {
+        using Fert::Layer;
+        const int W = 30, H = 20;
+        World w(W, H);
+        w.rng.seed(3);
+        w.setTerrain(Fert::rasterizeTerrain({ "rough", 100,{
+            Fert::rect(0, 0, 500, 1000, +400, Layer::Roughness), Fert::rect(500, 0, 1000, 1000, -100, Layer::Roughness) } }, W, H));
+        w.seedFood(Tune::FOOD_SEED_PERCENT);
+        w.spawnRandom(40);
+        std::string e;
+        int t = 0;
+        for (; t < 300 && e.empty(); ++t) { w.step(); e = w.validate(); }
+        check(s, e.empty() && w.terrainCharged != 0 && w.movesOnCredit == 0,
+            "a world on rough and smooth ground stays valid for 300 ticks, pays terrain and moves nothing on credit",
+            e.empty() ? "terrainCharged " + std::to_string(w.terrainCharged) : "tick " + std::to_string(t) + ": " + e);
+    }
+
     void runGroundTests(Stats& s) {
         std::printf("[ground]\n");
         testProductionRate(s);
@@ -657,6 +755,10 @@ namespace th {
         testCapacityDiffusion(s);
         testCapacitySpread(s);
         testCapacityTrim(s);
+        testTerrainCostFormula(s);
+        testFootingAndCharge(s);
+        testTerrainAffordability(s);
+        testRoughSoak(s);
     }
 
 } // namespace th

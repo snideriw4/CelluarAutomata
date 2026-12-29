@@ -171,6 +171,7 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
     c.stepsRefused = w.stepsRefused;
     c.wormTicks = w.wormTicks;
     c.upkeepDiscounted = w.upkeepDiscounted;
+    c.terrainCharged = w.terrainCharged;
     c.familiesFounded = w.families.size();
     for (const Family& f : w.families) {
         if (f.living <= 0) ++c.familiesExtinct;

@@ -56,7 +56,7 @@ inline constexpr int DIFFUSION_DEN      = 6;
 inline constexpr int DIFFUSION_INTERVAL = 5;   // diffuse every this many ticks (0 = off)
 // Terrain (World::setTerrain from a Fert::Terrain). A map gives each tile a food capacity in percent of
 // FOOD_MAX (stored absolute, at most 65535) and a roughness in percent: a surcharge (negative: a discount)
-// on moving for each body segment standing on the tile. Movement reads roughness from M3 on.
+// on moving for each body segment standing on the tile (TERRAIN_SEGMENT_COST, section 5).
 inline constexpr int ROUGHNESS_MIN = -100;     // smoothest ground
 inline constexpr int ROUGHNESS_MAX = 1000;     // roughest ground
 
@@ -72,12 +72,16 @@ constexpr int growHp(int type) {
 }
 
 // ==================================================================== 5. movement and contests (World::rollSteps, moveRounds, resolvePhase)
-// Each step costs max(MOVE_COST_MIN, MOVE_COST_BASE + (length / MOVE_DRAG_SEGMENTS) x MOVE_DRAG_COST - MOVER_REDUCTION x movers).
+// Each step costs max(MOVE_COST_MIN, MOVE_COST_BASE + (length / MOVE_DRAG_SEGMENTS) x MOVE_DRAG_COST - MOVER_REDUCTION x movers
+//                     + TERRAIN_SEGMENT_COST x footing / 100)
+//             footing = the summed roughness (percent) under the body at ROLL.
 inline constexpr int   MOVE_COST_BASE     = 300;
 inline constexpr int   MOVE_DRAG_SEGMENTS = 1;      // every this many segments ...
 inline constexpr int   MOVE_DRAG_COST     = 50;    // ... add this much
 inline constexpr int   MOVER_REDUCTION    = 150;    // each mover segment takes off this much
-inline constexpr int   MOVE_COST_MIN      = 100;
+inline constexpr int   MOVE_COST_MIN      = 10;
+inline constexpr int   TERRAIN_SEGMENT_COST = MOVE_DRAG_COST;   // a segment on 100% rough ground adds this to each step
+// (one more segment's drag); scaled by roughness, negative on smooth ground
 inline constexpr float EXTRA_STEP_CHANCE  = 0.25f;  // each mover's independent chance of one more step per tick
 inline constexpr float SIZE_BONUS         = 0.0f;   // contest score += SIZE_BONUS / length
 inline constexpr float JITTER             = 0.5f;   // contest score += random 0..JITTER
@@ -246,6 +250,8 @@ static_assert(growthIsNotACheapHeal(),
 // ---- 5. movement and contests ----
 static_assert(MOVE_COST_BASE >= 0 && MOVE_DRAG_SEGMENTS >= 1 && MOVE_DRAG_COST >= 0 && MOVER_REDUCTION >= 0 && MOVE_COST_MIN >= 0,
     "move cost parameters are non-negative and the drag divisor is at least 1");
+static_assert(TERRAIN_SEGMENT_COST >= 0 && int64_t(TERRAIN_SEGMENT_COST) * ROUGHNESS_MAX * LENGTH.limit[1] < 2147483647,
+    "the terrain surcharge is non-negative per percent of roughness and fits in an int for the longest body");
 static_assert(EXTRA_STEP_CHANCE >= 0.0f && EXTRA_STEP_CHANCE <= 1.0f, "the extra-step chance is a probability");
 static_assert(1 + LENGTH.limit[1] <= 255, "a step budget (1 + movers) must fit a uint8_t");
 
