@@ -117,7 +117,7 @@ struct HexGrid {
      */
     void clear() {
         for (uint8_t& t : type) if (t != T_ROCK) t = T_EMPTY;
-        std::fill(type.begin(), type.end(), uint8_t(T_EMPTY));
+        std::fill(orgId.begin(), orgId.end(), 0u);
         std::fill(hp.begin(), hp.end(), uint16_t(0));
         std::fill(food.begin(), food.end(), uint16_t(0));
     }

@@ -257,9 +257,9 @@ namespace th {
      */
     static const Scenario SCENARIOS[] = {
         // name        w   h  worms ticks  map        golden (0 = not recorded)
-        { "standard", 60, 40,   40,  600, "Uniform",  0x3b7b1cdcd8d4414f },
-        { "crowded",  30, 20,  120,  800, "Uniform",  0xd1494d91d9ba59b3 },
-        { "oasis",    60, 40,   60,  800, "Oasis",    0x7e23b249f44aa2f2 },
+        { "standard", 60, 40,   40,  600, "Uniform",  0x8c66283b652be02c },
+        { "crowded",  30, 20,  120,  800, "Uniform",  0x1729478798f97709 },
+        { "oasis",    60, 40,   60,  800, "Oasis",    0xd3a65cefb224129f },
     };
 
     /**
@@ -274,6 +274,7 @@ namespace th {
         for (const Fert::Map& m : Fert::presets()) if (m.name == sc.map) map = &m;
         if (map) w.setTerrain(Fert::rasterizeTerrain(*map, sc.width, sc.height));
         else { check(s, false, std::string(sc.name) + ": its map '" + sc.map + "' is a preset"); clean = false; }
+        w.seedFood(Tune::FOOD_SEED_PERCENT);
         w.spawnRandom(sc.worms);
         for (int t = 0; t < sc.ticks; ++t) {
             w.step();
