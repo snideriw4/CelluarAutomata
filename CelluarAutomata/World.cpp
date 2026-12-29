@@ -254,6 +254,7 @@ int World::spreadFood(const std::deque<int>& sources, int amount) {
             const int nb = grid.neighbor(queue[head], d);
             if (nb < 0 || seen[size_t(nb)]) continue;
             seen[size_t(nb)] = 1;
+            if (grid.isRock(size_t(nb))) continue;        // rock is neither filled nor crossed (I21)
             queue.push_back(nb);
             uint16_t& tile = grid.food[size_t(nb)];
             const int put = std::min(amount, std::max(0, Tune::FOOD_MAX - int(tile)));
@@ -691,7 +692,7 @@ void World::environmentPhase() {
         diffuseFood();
 
     const int cells = grid.w * grid.h;
-    foodAccum += int64_t(Tune::FOOD_RATE) * cells;
+    foodAccum += int64_t(Tune::FOOD_RATE) * openTiles;     // rock produces nothing (I21)
     const int64_t drops = foodAccum / Tune::FOOD_DROP;
     foodAccum -= drops * Tune::FOOD_DROP;
     const bool uniform = (drops > 0) ? buildFertilityPrefix() : true;
@@ -712,6 +713,7 @@ void World::diffuseFood() {
         for (int d = 0; d < 3; ++d) {            // E, NE, NW: the other three are the same pairs from the other side
             const int j = grid.neighbor(i, d);
             if (j < 0) continue;                 // edge: no flux
+            if (grid.isRock(size_t(i)) || grid.isRock(size_t(j))) continue;   // rock: no flux either (I21)
             const int a = foodSnapshot[size_t(i)];
             const int b = foodSnapshot[size_t(j)];
             const int flow = std::abs(a - b) * Tune::DIFFUSION_NUM / Tune::DIFFUSION_DEN;
@@ -726,16 +728,54 @@ void World::diffuseFood() {
     }
 }
 
-// ==================================================================== 9. the ground: food and fertility
+// ==================================================================== 9. the ground: food, fertility and terrain
 
 void World::seedFood(int percentOfMax) {
     const int top = Tune::FOOD_MAX * std::clamp(percentOfMax, 0, 100) / 100;
-    for (uint16_t& f : grid.food) {
-        const int want = int(rng() % uint32_t(top + 1));
-        const int added = std::min(want, std::max(0, Tune::FOOD_MAX - int(f)));
+    for (size_t i = 0; i < grid.food.size(); ++i) {
+        uint16_t& f = grid.food[i];
+        const int want = int(rng() % uint32_t(top + 1));                     // drawn for rock too (see World.h)
+        const int room = grid.isRock(i) ? 0 : std::max(0, Tune::FOOD_MAX - int(f));
+        const int added = std::min(want, room);
         f = uint16_t(f + added);
         flows.inSeed += added;
     }
+}
+
+bool World::setTerrain(const Fert::Terrain& t) {
+    const size_t cells = grid.type.size();
+    if (t.fertility.size() != cells || t.foodCap.size() != cells || t.roughness.size() != cells || t.rock.size() != cells)
+        return false;
+    if (uint64_t(cells) * HexGrid::FERTILITY_MEAN > UINT32_MAX) return false;     // setFertility's limit (I17)
+    int open = 0;
+    for (uint8_t r : t.rock) open += (r == 0);
+    if (open == 0) return false;                 // nothing could live or grow (I21)
+
+    // Nothing can fail from here on. 1: worms caught under new rock die; their energy goes to their tiles
+    // (what lands on new rock is buried with the food in step 2).
+    for (uint32_t id : living) {
+        Organism& o = orgs[id - 1];
+        if (!o.alive) continue;
+        for (int c : o.body)
+            if (t.rock[size_t(c)]) { kill(o, DeathCause::External); break; }
+    }
+    // 2: the grid. Food under new rock is buried (booked as an external flow, I15).
+    for (size_t i = 0; i < cells; ++i) {
+        if (t.rock[i]) {
+            flows.outExternal += grid.food[i];
+            grid.food[i] = 0;
+            grid.type[i] = T_ROCK;               // owner and hp are already 0: no worm stands here now
+            grid.foodCap[i] = 0;
+            grid.roughness[i] = 0;
+            continue;
+        }
+        if (grid.isRock(i)) grid.type[i] = T_EMPTY;   // rock this map does not have
+        grid.foodCap[i] = uint16_t(std::min<int64_t>(int64_t(Tune::FOOD_MAX) * t.foodCap[i] / 100, 65535));
+        grid.roughness[i] = int16_t(std::clamp<int>(t.roughness[i], Tune::ROUGHNESS_MIN, Tune::ROUGHNESS_MAX));
+    }
+    openTiles = open;
+    // 3: fertility, now that rock is in place (it zeroes rock tiles; cannot fail: sizes and open checked above).
+    return setFertility(t.fertility);
 }
 
 bool World::setFertility(const std::vector<uint32_t>& raw) {
@@ -744,17 +784,24 @@ bool World::setFertility(const std::vector<uint32_t>& raw) {
     const uint64_t target = uint64_t(cells) * HexGrid::FERTILITY_MEAN;
     if (target > UINT32_MAX) return false;       // one 32-bit draw must reach every tile (I17)
 
+    std::vector<uint32_t> weight(raw);
     uint64_t sum = 0;
-    for (uint32_t r : raw) sum += r;
-    if (sum == 0) {                              // nothing to scale: uniform
-        std::fill(grid.fertility.begin(), grid.fertility.end(), HexGrid::FERTILITY_MEAN);
-        return true;
+    size_t open = 0;
+    for (size_t i = 0; i < cells; ++i) {
+        if (grid.isRock(i)) weight[i] = 0;       // rock is always barren (I21)
+        else ++open;
+        sum += weight[i];
+    }
+    if (open == 0) return false;
+    if (sum == 0) {                              // nothing to scale: uniform over the open tiles
+        for (size_t i = 0; i < cells; ++i) weight[i] = grid.isRock(i) ? 0u : 1u;
+        sum = open;
     }
 
     std::vector<uint64_t> remainder(cells);
     uint64_t given = 0;
     for (size_t i = 0; i < cells; ++i) {
-        const uint64_t scaled = uint64_t(raw[i]) * target;     // < 2^64
+        const uint64_t scaled = uint64_t(weight[i]) * target;  // < 2^64
         grid.fertility[i] = uint32_t(scaled / sum);
         remainder[i] = scaled % sum;
         given += grid.fertility[i];
@@ -1037,7 +1084,7 @@ namespace {
         return {};
     }
 
-    /** C: food in range (I14); empty cells clean and occupied cells owned by a living body (I5/I6). */
+    /** C: food in range (I14); rock bare and open roughness in range (I21); empty cells clean and occupied cells owned by a living body (I5/I6). */
     std::string checkGridSweep(const World& w, const std::vector<uint32_t>& owner) {
         const HexGrid& g = w.grid;
         for (int i = 0; i < g.w * g.h; ++i) {
@@ -1045,6 +1092,16 @@ namespace {
             if (g.food[c] > Tune::FOOD_MAX)
                 return cellStr(g, i) + " holds food " + to_string(int(g.food[c])) +
                     ", above FOOD_MAX " + to_string(Tune::FOOD_MAX) + " (I14)";
+            if (g.isRock(c)) {
+                if (g.orgId[c] != 0 || g.hp[c] != 0 || owner[c] != 0)
+                    return cellStr(g, i) + " is rock but has an owner or hp (I21)";
+                if (g.food[c] != 0 || g.fertility[c] != 0 || g.foodCap[c] != 0 || g.roughness[c] != 0)
+                    return cellStr(g, i) + " is rock but has food, fertility, foodCap or roughness (I21)";
+                continue;
+            }
+            if (g.roughness[c] < Tune::ROUGHNESS_MIN || g.roughness[c] > Tune::ROUGHNESS_MAX)
+                return cellStr(g, i) + " has roughness " + to_string(int(g.roughness[c])) + ", outside " +
+                to_string(Tune::ROUGHNESS_MIN) + ".." + to_string(Tune::ROUGHNESS_MAX) + " (I21)";
             if (g.type[c] == T_EMPTY) {
                 if (g.orgId[c] != 0 || g.hp[c] != 0) return cellStr(g, i) + " is empty but has stale orgId/hp (I5)";
             }
@@ -1089,7 +1146,7 @@ namespace {
         return {};
     }
 
-    /** F and G: the production carry-over (I14) and the fertility sum (I17). */
+    /** F, G and H: the production carry-over (I14), the fertility sum (I17) and the open-tile count (I21). */
     std::string checkGround(const World& w) {
         if (w.foodAccum < 0 || w.foodAccum >= Tune::FOOD_DROP)
             return "food accumulator " + to_string(w.foodAccum) + " is outside 0.." + to_string(Tune::FOOD_DROP - 1) + " (I14)";
@@ -1099,6 +1156,10 @@ namespace {
         if (target > UINT32_MAX) return "world too large: w*h * FERTILITY_MEAN does not fit in 32 bits (I17)";
         if (sum != target)
             return "fertility sums to " + to_string(sum) + " but must be exactly " + to_string(target) + " (I17)";
+        int open = 0;
+        for (size_t c = 0; c < w.grid.type.size(); ++c) open += !w.grid.isRock(c);
+        if (open < 1 || open != w.openTiles)
+            return "openTiles is " + to_string(w.openTiles) + " but " + to_string(open) + " cells are not rock (I21)";
         return {};
     }
 }
@@ -1106,7 +1167,8 @@ namespace {
 std::string World::validate() const {
     const size_t cells = size_t(grid.w) * size_t(grid.h);   // A: every grid array holds w*h elements
     if (grid.w <= 0 || grid.h <= 0 || grid.type.size() != cells || grid.orgId.size() != cells ||
-        grid.hp.size() != cells || grid.food.size() != cells || grid.fertility.size() != cells)
+        grid.hp.size() != cells || grid.food.size() != cells || grid.fertility.size() != cells ||
+        grid.foodCap.size() != cells || grid.roughness.size() != cells)
         return "grid arrays do not all have exactly w*h elements";
 
     std::vector<uint32_t> owner(cells, 0);       // which living worm holds each cell (filled by B)
@@ -1114,8 +1176,8 @@ std::string World::validate() const {
     if (!(e = checkOrganisms(*this, owner)).empty())  return e;   // B   organisms (I3-I6, I8-I10, I13, I16)
     if (!(e = checkLiving(*this)).empty())            return e;   // B2  living list (I19)
     if (!(e = checkFamilies(*this)).empty())          return e;   // B3  families (I20)
-    if (!(e = checkGridSweep(*this, owner)).empty())  return e;   // C   grid sweep (I5, I6, I14)
+    if (!(e = checkGridSweep(*this, owner)).empty())  return e;   // C   grid sweep (I5, I6, I14, I21)
     if (!(e = checkCounters(*this)).empty())          return e;   // D   counters
     if (!(e = checkLedger(*this)).empty())            return e;   // E   ledger (I15, I18)
-    return checkGround(*this);                                    // F-G food carry-over, fertility (I14, I17)
+    return checkGround(*this);                                    // F-H food carry-over, fertility, open tiles (I14, I17, I21)
 }

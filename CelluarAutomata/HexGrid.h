@@ -3,13 +3,14 @@
  * @file HexGrid.h
  * @brief Flat structure-of-arrays storage for the hex world, plus the
  *        neighbor-direction table.
- * Dependencies: CellType.h (T_EMPTY). No raylib, by design.
+ * Dependencies: CellType.h (T_EMPTY, T_ROCK), Tuning.h (FOOD_MAX, the default capacity). No raylib, by design.
  * Used by: World (owns the grid), the render layer (read-only).
  */
 #include <algorithm>   // std::fill
 #include <cstdint>
 #include <vector>
 #include "CellType.h"
+#include "Tuning.h"
 
 /**
  * @brief Neighbor offsets for odd-r offset coordinates, pointy-top hexes.
@@ -40,7 +41,10 @@ inline constexpr int DIRS[2][6][2] = {
  *         FERTILITY_MEAN; see World I17). 
  *         Food belongs to the TILE: it is independent of what stands on the tile, 
  *         and a tile with food is still T_EMPTY for movement purposes.
- *
+ * Terrain: type T_ROCK marks rock (World I21); foodCap (the most food the tile
+ *         may hold) and roughness (percent movement surcharge) come from the map.
+ *         Only World::setTerrain writes rock, foodCap and roughness.
+ * 
  * @note All arrays always hold exactly w*h elements. Never resize them after
  *       construction.
  * Used by: World (owns it), cellColor/drawGrid (read-only), main (hover/spawn).
@@ -52,6 +56,8 @@ struct HexGrid {
     std::vector<uint16_t> hp;      // mirror of segment hp, for rendering
     std::vector<uint16_t> food;    // energy on each tile (0..Tune::FOOD_MAX); NOT cleared by clearCell
     std::vector<uint32_t> fertility;  // share of food production; average tile == FERTILITY_MEAN (I17); kept by clear()
+    std::vector<uint16_t> foodCap;    // most food the tile may hold; 0 on rock (I21); kept by clear()
+    std::vector<int16_t>  roughness;  // percent movement surcharge per segment on the tile; 0 on rock (I21); kept by clear()
 
     /** Fertility of an average tile. A tile at 2 * FERTILITY_MEAN gets twice the average production. */
     static constexpr uint32_t FERTILITY_MEAN = 1000;
@@ -59,7 +65,8 @@ struct HexGrid {
     HexGrid(int w_, int h_)
         : w(w_), h(h_), type(size_t(w_)* h_, T_EMPTY),
         orgId(size_t(w_)* h_, 0), hp(size_t(w_)* h_, 0), food(size_t(w_)* h_, 0),
-        fertility(size_t(w_)* h_, FERTILITY_MEAN) {
+        fertility(size_t(w_)* h_, FERTILITY_MEAN), foodCap(size_t(w_)* h_, uint16_t(Tune::FOOD_MAX)),
+        roughness(size_t(w_)* h_, 0) {
     }
 
     /**
@@ -70,6 +77,8 @@ struct HexGrid {
     int  idx(int c, int r) const { return r * w + c; }
     /** @brief True if (c, r) lies inside the grid. Cheap; use before idx(). */
     bool inBounds(int c, int r) const { return c >= 0 && c < w && r >= 0 && r < h; }
+    /** @brief True if cell i is rock (terrain, never free, holds no food). */
+    bool isRock(size_t i) const { return type[i] == T_ROCK; }
 
     /**
      * @brief Index of the neighboring cell in direction `dir`.
@@ -101,11 +110,13 @@ struct HexGrid {
     void clearCell(int i) { type[i] = T_EMPTY; orgId[i] = 0; hp[i] = 0; }
 
     /**
-     * @brief Reset every cell to empty and remove all food. Fertility (the landscape) is kept.
+     * @brief Reset every non-rock cell to empty and remove all food. The landscape is kept:
+     *        rock, fertility, foodCap and roughness.
      * @note Grid only. World::clear() pairs this with orgs.clear(); calling it
      *       alone would leave organisms pointing at empty cells (breaks I3/I6).
      */
     void clear() {
+        for (uint8_t& t : type) if (t != T_ROCK) t = T_EMPTY;
         std::fill(type.begin(), type.end(), uint8_t(T_EMPTY));
         std::fill(orgId.begin(), orgId.end(), 0u);
         std::fill(hp.begin(), hp.end(), uint16_t(0));

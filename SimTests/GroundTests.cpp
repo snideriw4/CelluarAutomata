@@ -8,10 +8,12 @@
  *      the maximum principle, the rounding dead zone, and the diffusion interval.
  *   C. Fertility: normalization (I17), degenerate maps, and drops that follow fertility.
  *   D. Maps: region shapes, stacking and clamping, and the preset list.
- *
+ *   E. Terrain: the four map layers, setTerrain (I21), rock on the ground (seeding, production,
+ *      diffusion, spreading) and rock as an obstacle (spawning, moving).
+ * 
  * Expected flows are computed from Tune::DIFFUSION_NUM / DIFFUSION_DEN and expected production
  * from FOOD_RATE / FOOD_DROP, so retuning those values does not break these tests.
- * Dependencies: TestHarness.h (setFood), Tuning.h, Fertility.h, World.h.
+ * Dependencies: TestHarness.h (setFood, setEnergy, placeWorm, makeGenome), Tuning.h, Fertility.h, World.h.
  * Called by: main.cpp (runGroundTests).
  */
 #include "TestHarness.h"
@@ -318,6 +320,211 @@ namespace th {
               "Oasis exists, with its center above the mean and its corner below");
     }
 
+    // =================================================================================
+    // E. Terrain
+    // =================================================================================
+
+    /** @brief Every layer at its default (fertility 1, capacity 100%, roughness 0, no rock) for a w x h world. */
+    static Fert::Terrain openTerrain(int w, int h) {
+        const size_t cells = size_t(w) * size_t(h);
+        return { std::vector<uint32_t>(cells, 1), std::vector<uint16_t>(cells, 100),
+                 std::vector<int16_t>(cells, 0), std::vector<uint8_t>(cells, 0) };
+    }
+
+    /** @brief openTerrain with rock on every cell of column `col`. */
+    static Fert::Terrain wallTerrain(int w, int h, int col) {
+        Fert::Terrain t = openTerrain(w, h);
+        for (int r = 0; r < h; ++r) t.rock[size_t(r * w + col)] = 1;
+        return t;
+    }
+
+    /**
+     * rasterizeTerrain: each region changes only its own layer, from that layer's base (fertility Map::base,
+     * capacity 100, roughness 0, rock 0); rock is where its sum is above 0, so a -1 region carves a gap in a
+     * +1 wall; values clamp to their storage types; rasterize() is exactly the fertility layer; and every
+     * preset is (for now) rock-free, at 100% capacity and 0 roughness, so existing maps are unchanged.
+     */
+    static void testTerrainLayers(Stats& s) {
+        using Fert::Layer;
+        const int W = 20, H = 10;
+        const Fert::Map m{ "layers", 10,{
+            Fert::rect(0, 0, 500, 1000, +5),                                   // fertility: left half
+            Fert::rect(0, 0, 500, 1000, +50, Layer::FoodCap),                  // capacity: left half
+            Fert::rect(500, 0, 1000, 1000, -40, Layer::Roughness),             // smooth: right half
+            Fert::rect(250, 0, 750, 1000, +1, Layer::Rock),                    // a wall down the middle ...
+            Fert::rect(250, 400, 750, 600, -1, Layer::Rock) } };               // ... with a gap
+        const Fert::Terrain t = Fert::rasterizeTerrain(m, W, H);
+        bool layers = t.fertility == Fert::rasterize(m, W, H);
+        bool rockOk = true;
+        int rock = 0;
+        for (int r = 0; r < H; ++r)
+            for (int c = 0; c < W; ++c) {
+                const size_t i = size_t(r * W + c);
+                const bool left = c < W / 2;
+                layers = layers && t.fertility[i] == (left ? 15u : 10u) && t.foodCap[i] == (left ? 150 : 100)
+                    && t.roughness[i] == (left ? 0 : -40);
+                const bool expect = Fert::contains(m.regions[3], c, r, W, H) && !Fert::contains(m.regions[4], c, r, W, H);
+                rockOk = rockOk && t.rock[i] == (expect ? 1 : 0);
+                rock += t.rock[i];
+            }
+        check(s, layers, "each region changes only its own layer, from that layer's base, and rasterize() is the fertility layer");
+        check(s, rockOk && rock > 0 && rock < W * H / 2, "rock is where the rock layer sums above 0: a -1 region carves a gap through a +1 wall",
+            std::to_string(rock) + " rock tiles");
+
+        const Fert::Terrain clamp = Fert::rasterizeTerrain({ "clamp", 1,{
+            Fert::rect(0, 0, 1000, 1000, -500, Layer::FoodCap), Fert::rect(0, 0, 1000, 1000, 40000, Layer::Roughness),
+            Fert::rect(0, 0, 1000, 1000, -3, Layer::Rock) } }, 5, 5);
+        bool clamped = true;
+        for (size_t i = 0; i < 25; ++i) clamped = clamped && clamp.foodCap[i] == 0 && clamp.roughness[i] == 32767 && clamp.rock[i] == 0;
+        check(s, clamped, "capacity floors at 0, roughness clamps to int16_t, and a negative rock sum is open ground");
+
+        std::string changed;
+        for (const Fert::Map& p : Fert::presets()) {
+            const Fert::Terrain pt = Fert::rasterizeTerrain(p, 30, 20);
+            bool plain = true;
+            for (size_t i = 0; i < pt.rock.size(); ++i) plain = plain && pt.rock[i] == 0 && pt.foodCap[i] == 100 && pt.roughness[i] == 0;
+            if (!plain) changed += p.name + "; ";
+        }
+        check(s, changed.empty(), "the presets have no rock, 100% capacity and 0 roughness (M1 changes no map)", changed);
+    }
+
+    /**
+     * setTerrain (I21): rock is placed with no food, fertility, capacity or roughness; fertility still sums to
+     * its target over the open tiles; capacity is FOOD_MAX x percent / 100 and roughness is clamped to
+     * ROUGHNESS_MIN..MAX; a worm with a segment on new rock dies (External) and the others live; food under
+     * rock is booked out (the ledger stays exact). A map without that rock reopens it. clear() keeps the rock.
+     * Wrong sizes and an all-rock map are refused and change nothing.
+     */
+    static void testSetTerrain(Stats& s) {
+        const int W = 12, H = 8, cells = W * H, wall = 6;
+        World w(W, H);
+        w.seedFood(50);
+        const size_t under = placeWorm(w, w.grid.idx(wall, 3), 0, makeGenome({ T_MOVER }, 3, Moves::Never));
+        const size_t safe = placeWorm(w, w.grid.idx(2, 3), 0, makeGenome({ T_MOVER }, 3, Moves::Never));
+        Fert::Terrain t = wallTerrain(W, H, wall);
+        t.foodCap[size_t(w.grid.idx(1, 1))] = 250;
+        t.roughness[size_t(w.grid.idx(2, 1))] = int16_t(Tune::ROUGHNESS_MAX + 500);
+        t.roughness[size_t(w.grid.idx(3, 1))] = int16_t(Tune::ROUGHNESS_MIN - 50);
+        const bool set = w.setTerrain(t);
+
+        bool bare = true, uniform = true;
+        uint32_t openFertility = 0;
+        for (int i = 0; i < cells; ++i) {
+            const size_t c = size_t(i);
+            if (i % W == wall) bare = bare && w.grid.isRock(c) && w.grid.food[c] == 0 && w.grid.fertility[c] == 0
+                && w.grid.foodCap[c] == 0 && w.grid.roughness[c] == 0;
+            else if (openFertility == 0) openFertility = w.grid.fertility[c];
+            else uniform = uniform && w.grid.fertility[c] + 1 >= openFertility && w.grid.fertility[c] <= openFertility + 1;
+        }
+        check(s, set && bare && uniform && openFertility > HexGrid::FERTILITY_MEAN && w.openTiles == cells - H,
+            "rock is bare (no food, fertility, capacity or roughness) and the open tiles share all the fertility (I17, I21)");
+        check(s, w.grid.foodCap[size_t(w.grid.idx(1, 1))] == Tune::FOOD_MAX * 250 / 100
+            && w.grid.foodCap[size_t(w.grid.idx(0, 0))] == Tune::FOOD_MAX
+            && w.grid.roughness[size_t(w.grid.idx(2, 1))] == Tune::ROUGHNESS_MAX
+            && w.grid.roughness[size_t(w.grid.idx(3, 1))] == Tune::ROUGHNESS_MIN,
+            "capacity is FOOD_MAX x percent / 100 and roughness is clamped to ROUGHNESS_MIN..ROUGHNESS_MAX");
+        check(s, !w.orgs[under].alive && w.orgs[under].deathCause == DeathCause::External && w.orgs[safe].alive && w.validate().empty(),
+            "a worm on new rock dies (External), the others live, and the world stays valid (ledger included)", w.validate());
+
+        w.clear();
+        bool kept = w.openTiles == cells - H;
+        for (int r = 0; r < H; ++r) kept = kept && w.grid.isRock(size_t(w.grid.idx(wall, r)));
+        check(s, kept && w.validate().empty(), "clear() keeps the rock", w.validate());
+
+        const std::vector<uint8_t> before = w.grid.type;
+        Fert::Terrain shortMap = openTerrain(W, H);
+        shortMap.roughness.pop_back();
+        Fert::Terrain allRock = openTerrain(W, H);
+        std::fill(allRock.rock.begin(), allRock.rock.end(), uint8_t(1));
+        const bool refused = !w.setTerrain(shortMap) && !w.setTerrain(allRock) && w.grid.type == before && w.openTiles == cells - H;
+        check(s, refused, "a layer of the wrong size or a map with no open tile is refused and changes nothing");
+
+        const bool reopened = w.setTerrain(openTerrain(W, H));
+        bool none = w.openTiles == cells;
+        for (int i = 0; i < cells; ++i) none = none && !w.grid.isRock(size_t(i)) && w.grid.fertility[size_t(i)] == HexGrid::FERTILITY_MEAN;
+        check(s, reopened && none && w.validate().empty(), "a map without the rock reopens it, back to uniform fertility", w.validate());
+    }
+
+    /**
+     * Rock on the ground (I21): seeding gives it nothing (one draw per tile all the same); production is
+     * FOOD_RATE x openTiles and never lands on it; diffusion neither feeds nor drains it; spreadFood neither
+     * fills nor crosses it, so food never jumps a wall.
+     */
+    static void testRockGround(Stats& s) {
+        const int W = 12, H = 8, wall = 6;
+        World w(W, H), plain(W, H);
+        w.setTerrain(wallTerrain(W, H, wall));
+        w.seedFood(100);
+        plain.seedFood(100);
+        bool seeded = w.rng() == plain.rng();
+        for (int r = 0; r < H; ++r) seeded = seeded && w.grid.food[size_t(w.grid.idx(wall, r))] == 0;
+        check(s, seeded && w.validate().empty(), "seeding gives rock nothing and draws once per tile, rock included", w.validate());
+
+        World p(W, H);
+        p.setTerrain(wallTerrain(W, H, wall));
+        const int ticks = 50;
+        for (int t = 0; t < ticks; ++t) p.environmentPhase(), ++p.tick;
+        const int64_t produced = int64_t(Tune::FOOD_RATE) * p.openTiles * ticks;
+        bool dry = true;
+        for (int r = 0; r < H; ++r) dry = dry && p.grid.food[size_t(p.grid.idx(wall, r))] == 0;
+        check(s, dry && p.flows.inProduction + p.foodAccum == produced && p.validate().empty(),
+            "production is FOOD_RATE x openTiles and never lands on rock",
+            "produced " + std::to_string(p.flows.inProduction + p.foodAccum) + ", expected " + std::to_string(produced));
+
+        World d(W, H);
+        d.setTerrain(wallTerrain(W, H, wall));
+        const int beside = d.grid.idx(wall - 1, 3);
+        setFood(d, size_t(beside), 600);
+        d.diffuseFood();
+        int open = 0, fed = 0;
+        for (int dir = 0; dir < 6; ++dir) {
+            const int n = d.grid.neighbor(beside, dir);
+            if (n < 0 || d.grid.isRock(size_t(n))) continue;
+            ++open;
+            fed += d.grid.food[size_t(n)] == flowFor(600);
+        }
+        bool rockDry = true;
+        for (int r = 0; r < H; ++r) rockDry = rockDry && d.grid.food[size_t(d.grid.idx(wall, r))] == 0;
+        check(s, rockDry && open < 6 && fed == open && d.grid.food[size_t(beside)] == 600 - open * flowFor(600) && d.foodEnergy() == 600,
+            "diffusion skips rock: a tile beside the wall gives only to its open neighbors");
+
+        World f(W, H);
+        f.setTerrain(wallTerrain(W, H, wall));
+        for (int i = 0; i < W * H; ++i)                               // fill the left side, so spreading must look further
+            if (i % W < wall) setFood(f, size_t(i), Tune::FOOD_MAX);
+        const int left = f.spreadFood({ f.grid.idx(0, 3) }, 500);
+        int right = 0;
+        for (int i = 0; i < W * H; ++i) right += (i % W > wall) ? f.grid.food[size_t(i)] : 0;
+        check(s, left == 500 && right == 0 && f.validate().empty(),
+            "spreadFood never crosses rock: with the near side full, the far side gets nothing and the rest is returned");
+    }
+
+    /**
+     * Rock as an obstacle: nothing spawns on it, and a worm whose only move is onto rock stays put (it is
+     * boxed in: no draw). spawnRandom on a mostly rock world only ever lands on open tiles.
+     */
+    static void testRockBlocks(Stats& s) {
+        const int W = 12, H = 8, wall = 6;
+        World w(W, H);
+        w.setTerrain(wallTerrain(W, H, wall));
+        const bool refused = !w.spawn(w.grid.idx(wall, 2), Genome());
+        const int head = w.grid.idx(wall - 1, 4);
+        const size_t k = placeWorm(w, head, 0, makeGenome({ T_MOVER }, 1, Moves::Straight));   // facing E: into the wall
+        setEnergy(w, w.orgs[k], w.energyCapacity(w.orgs[k]));
+        for (int t = 0; t < 5; ++t) w.step();
+        check(s, refused && w.orgs[k].alive && w.orgs[k].body.front() == head && w.validate().empty(),
+            "nothing spawns on rock, and a worm that only steps straight into rock stays where it is", w.validate());
+
+        World r(W, H);
+        Fert::Terrain t = openTerrain(W, H);
+        std::fill(t.rock.begin(), t.rock.end(), uint8_t(1));
+        t.rock[size_t(r.grid.idx(3, 3))] = 0;
+        t.rock[size_t(r.grid.idx(8, 5))] = 0;
+        r.setTerrain(t);
+        r.spawnRandom(10);
+        check(s, r.aliveCount() <= 2 && r.validate().empty(), "spawnRandom on a mostly rock world only lands on the open tiles", r.validate());
+    }
+
     void runGroundTests(Stats& s) {
         std::printf("[ground]\n");
         testProductionRate(s);
@@ -330,6 +537,10 @@ namespace th {
         testDropsFollowFertility(s);
         testRegionShapes(s);
         testPresets(s);
+        testTerrainLayers(s);
+        testSetTerrain(s);
+        testRockGround(s);
+        testRockBlocks(s);
     }
 
 } // namespace th

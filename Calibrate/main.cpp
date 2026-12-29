@@ -1,6 +1,6 @@
 /**
  * @file main.cpp (Calibrate)
- * @brief Headless calibration runner: runs each fertility map for several seeds, takes a census every
+ * @brief Headless calibration runner: runs each map for several seeds, takes a census every
  *        `every` ticks, and writes one CSV row per window to a file, plus a one-line summary per run.
  *
  * Settings: the defaults in Config below, overridable with key=value arguments, 
@@ -261,7 +261,7 @@ static bool runOne(const Config& cfg, const Fert::Map& map, uint32_t seed,
     const auto start = std::chrono::steady_clock::now();
     World w(cfg.width, cfg.height);
     w.rng.seed(seed);
-    w.setFertility(Fert::rasterize(map, cfg.width, cfg.height));   // draws no random numbers
+    w.setTerrain(Fert::rasterizeTerrain(map, cfg.width, cfg.height));   // draws no random numbers
     w.seedFood(Tune::FOOD_SEED_PERCENT);
     for (int t = 0; t < cfg.warmup; ++t) w.step();               // food builds up with nobody eating it
     w.spawnRandom(cfg.worms);

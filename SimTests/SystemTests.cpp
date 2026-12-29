@@ -206,6 +206,12 @@ namespace th {
             { "food accumulator too large",      "food accumulator",         [&](World& w) { w.foodAccum = int64_t(Tune::FOOD_DROP); } },
             // ---- fertility (I17) ----
             { "fertility not normalized",        "fertility sums",           [&](World& w) { w.grid.fertility[0] += 1; } },
+            // ---- terrain (I21) ----
+            { "rock with fertility and food",    "is rock but",              [&](World& w) { w.grid.type[size_t(emptyCell)] = T_ROCK; } },
+            { "rock under a living worm",        "grid type",                [&](World& w) { w.grid.type[size_t(w.orgs[K].body[1])] = T_ROCK; } },
+            { "roughness out of range",          "roughness",                [&](World& w) { w.grid.roughness[size_t(emptyCell)] = int16_t(Tune::ROUGHNESS_MAX + 1); } },
+            { "openTiles miscounted",            "openTiles",                [&](World& w) { ++w.openTiles; } },
+            { "head type = rock",                "invalid cell type",        [&](World& w) { w.orgs[K].genome.headType = T_ROCK; } },
         };
 
         std::string missed;
@@ -264,7 +270,7 @@ namespace th {
         w.rng.seed(12345);
         const Fert::Map* map = nullptr;
         for (const Fert::Map& m : Fert::presets()) if (m.name == sc.map) map = &m;
-        if (map) w.setFertility(Fert::rasterize(*map, sc.width, sc.height));
+        if (map) w.setTerrain(Fert::rasterizeTerrain(*map, sc.width, sc.height));
         else { check(s, false, std::string(sc.name) + ": its map '" + sc.map + "' is a preset"); clean = false; }
         w.spawnRandom(sc.worms);
         for (int t = 0; t < sc.ticks; ++t) {

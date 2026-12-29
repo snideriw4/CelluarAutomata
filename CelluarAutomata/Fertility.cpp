@@ -1,6 +1,6 @@
 /**
  * @file Fertility.cpp
- * @brief Implementation of fertility maps. Contracts are documented in Fertility.h.
+ * @brief Implementation of terrain maps. Contracts are documented in Fertility.h.
  */
 #include "Fertility.h"
 #include <algorithm>   // std::min, std::clamp
@@ -15,6 +15,18 @@ namespace Fert {
         int64_t centerY(int row) { return int64_t(row) * ROW_PITCH + 500; }
         int64_t worldW(int w) { return int64_t(2 * w + 1) * 500; }            // right edge of the widest row
         int64_t worldH(int h) { return int64_t(h - 1) * ROW_PITCH + 1000; }    // last row's center + 500
+
+        /** One layer's unclamped value per tile: `base` plus the delta of every region of `layer` containing the tile. */
+        std::vector<int64_t> sumLayer(const Map& m, Layer layer, int64_t base, int w, int h) {
+            std::vector<int64_t> v(size_t(w) * size_t(h), base);
+            for (const Region& r : m.regions) {
+                if (r.layer != layer) continue;
+                for (int row = 0; row < h; ++row)
+                    for (int col = 0; col < w; ++col)
+                        if (contains(r, col, row, w, h)) v[size_t(row) * size_t(w) + size_t(col)] += r.delta;
+            }
+            return v;
+        }
     }
 
     bool contains(const Region& r, int col, int row, int w, int h) {
@@ -33,16 +45,28 @@ namespace Fert {
     }
 
     std::vector<uint32_t> rasterize(const Map& m, int w, int h) {
-        std::vector<uint32_t> raw(size_t(w) * size_t(h), 0);
-        for (int row = 0; row < h; ++row) {
-            for (int col = 0; col < w; ++col) {
-                int64_t v = m.base;
-                for (const Region& r : m.regions)
-                    if (contains(r, col, row, w, h)) v += r.delta;
-                raw[size_t(row) * size_t(w) + size_t(col)] = uint32_t(std::clamp<int64_t>(v, 0, int64_t(UINT32_MAX)));
-            }
-        }
+        const std::vector<int64_t> v = sumLayer(m, Layer::Fertility, m.base, w, h);
+        std::vector<uint32_t> raw(v.size());
+        for (size_t i = 0; i < v.size(); ++i) raw[i] = uint32_t(std::clamp<int64_t>(v[i], 0, int64_t(UINT32_MAX)));
         return raw;
+    }
+
+    Terrain rasterizeTerrain(const Map& m, int w, int h) {
+        Terrain t;
+        t.fertility = rasterize(m, w, h);
+        const std::vector<int64_t> cap = sumLayer(m, Layer::FoodCap, 100, w, h);
+        const std::vector<int64_t> rough = sumLayer(m, Layer::Roughness, 0, w, h);
+        const std::vector<int64_t> rock = sumLayer(m, Layer::Rock, 0, w, h);
+        const size_t cells = t.fertility.size();
+        t.foodCap.resize(cells);
+        t.roughness.resize(cells);
+        t.rock.resize(cells);
+        for (size_t i = 0; i < cells; ++i) {
+            t.foodCap[i] = uint16_t(std::clamp<int64_t>(cap[i], 0, 65535));
+            t.roughness[i] = int16_t(std::clamp<int64_t>(rough[i], -32768, 32767));
+            t.rock[i] = rock[i] > 0 ? 1 : 0;
+        }
+        return t;
     }
 
     const std::vector<Map>& presets() {

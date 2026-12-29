@@ -11,7 +11,7 @@
  *     Organism.h        per-worm state, Intent (a proposed move)
  *     World.h/.cpp      invariants I1-I17 and the tick pipeline (DECIDE -> RESOLVE
  *                       -> APPLY -> EAT -> METABOLISM -> LAY -> ENVIRONMENT)
- *     Fertility.h/.cpp  fertility maps (shaped regions) and the preset list
+ *     Fertility.h/.cpp  terrain maps (shaped regions on four layers) and the preset list
  *     Presentation (the only code allowed to include raylib.h)
  *     Render.h/.cpp     hex geometry, colors, view modes, drawing
  *     main.cpp          this file
@@ -30,8 +30,8 @@
  *        Right drag   : pan          Mouse wheel : zoom
  *        SPACE        : pause/resume Up/Down     : sim speed
  *        TAB          : cycle view: type -> energy -> family
- *        M            : cycle fertility map (Fert::presets); food on the ground stays
- *        R            : clear world (keeps the fertility map)
+ *        M            : cycle map (Fert::presets); food stays, except under rock, and worms under rock die
+ *        R            : clear world (keeps the map)
  *        H            : hide/show the HUD      F1-F5 : toggle HUD groups (see HudSettings)
  */
 
@@ -44,7 +44,7 @@
 #include "Genome.h"     // Genome::random (click-to-spawn)
 #include "Render.h"     // HexLayout, ViewMode, drawGrid
 #include "Tuning.h"     // Tune::FOOD_SEED_PERCENT
-#include "Fertility.h"   // Fert::presets, Fert::rasterize (map selection)
+#include "Fertility.h"   // Fert::presets, Fert::rasterize (map selection), Fert::rasterizeTerrain
 #include "World.h"      // World
 
 /**
@@ -123,7 +123,7 @@ int main() {
         if (IsKeyPressed(KEY_DOWN))  ticksPerSec = std::max(0.5f, ticksPerSec / 1.5f);
         if (IsKeyPressed(KEY_M)) {
             mapIndex = (mapIndex + 1) % maps.size();
-            world.setFertility(Fert::rasterize(maps[mapIndex], world.grid.w, world.grid.h));
+            world.setTerrain(Fert::rasterizeTerrain(maps[mapIndex], world.grid.w, world.grid.h));   // kills worms under new rock
             checkWorld("map");
         }
         if (IsKeyPressed(KEY_H))  hudOn.visible = !hudOn.visible;
@@ -202,7 +202,8 @@ int main() {
         }
         int panelBottom = 10;
         if (hudOn.visible) panelBottom = drawTextPanel(hudLines, 10, 10, 18);
-        if (!worldError.empty()) drawTextPanel({ { worldError, RED } }, 10, panelBottom + 6, 16);        EndDrawing();
+        if (!worldError.empty()) drawTextPanel({ { worldError, RED } }, 10, panelBottom + 6, 16);        
+        EndDrawing();
     }
     CloseWindow();
     return 0;

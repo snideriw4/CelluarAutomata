@@ -54,6 +54,11 @@ inline constexpr int BITE_LENGTH_PERCENT = 20; // each segment past the head add
 inline constexpr int DIFFUSION_NUM      = 1;
 inline constexpr int DIFFUSION_DEN      = 6;
 inline constexpr int DIFFUSION_INTERVAL = 5;   // diffuse every this many ticks (0 = off)
+// Terrain (World::setTerrain from a Fert::Terrain). A map gives each tile a food capacity in percent of
+// FOOD_MAX (stored absolute, at most 65535) and a roughness in percent: a surcharge (negative: a discount)
+// on moving for each body segment standing on the tile. Movement reads roughness from M3 on.
+inline constexpr int ROUGHNESS_MIN = -100;     // smoothest ground
+inline constexpr int ROUGHNESS_MAX = 1000;     // roughest ground
 
 // ==================================================================== 4. birth and growth (World::spawn, applyMove)
 inline constexpr int NEWBORN_ENERGY  = CAPACITY[T_HEAD];   // energy of a spawned worm (hatched worms get their parent's eggEnergy)
@@ -71,7 +76,7 @@ constexpr int growHp(int type) {
 inline constexpr int   MOVE_COST_BASE     = 300;
 inline constexpr int   MOVE_DRAG_SEGMENTS = 1;      // every this many segments ...
 inline constexpr int   MOVE_DRAG_COST     = 50;    // ... add this much
-inline constexpr int   MOVER_REDUCTION    = 300;    // each mover segment takes off this much
+inline constexpr int   MOVER_REDUCTION    = 150;    // each mover segment takes off this much
 inline constexpr int   MOVE_COST_MIN      = 100;
 inline constexpr float EXTRA_STEP_CHANCE  = 0.25f;  // each mover's independent chance of one more step per tick
 inline constexpr float SIZE_BONUS         = 0.0f;   // contest score += SIZE_BONUS / length
@@ -212,6 +217,8 @@ static_assert(DIFFUSION_NUM >= 0 && DIFFUSION_DEN >= 1 && 6 * DIFFUSION_NUM <= D
     "diffusion must be 0..1/6 per neighbour pair, or it overshoots (and could go negative)");
 static_assert(int64_t(FOOD_MAX) * DIFFUSION_NUM < 2147483647, "the flow computation must fit in an int");
 static_assert(DIFFUSION_INTERVAL >= 0, "diffusion interval cannot be negative (0 = off)");
+static_assert(ROUGHNESS_MIN >= -100 && ROUGHNESS_MIN <= 0 && ROUGHNESS_MAX >= 0 && ROUGHNESS_MAX <= 32767,
+    "roughness spans -100..0..ROUGHNESS_MAX and fits HexGrid's int16_t");
 
 // ---- 4. birth and growth ----
 static_assert(NEWBORN_ENERGY <= CAPACITY[T_HEAD] && NEWBORN_ENERGY > UPKEEP[T_HEAD],

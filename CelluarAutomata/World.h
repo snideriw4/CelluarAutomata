@@ -11,7 +11,7 @@
  * Layout of struct World:
  *   1 state · 2 energy ledger · 3 statistics · 4 scratch buffers · 5 lifecycle ·
  *   6 population (birth, death, families) · 7 body and costs (pure) · 8 the tick, phase by phase ·
- *   9 the ground (food and fertility) · 10 views · 11 diagnostics
+ *   9 the ground (food, fertility and terrain) · 10 views · 11 diagnostics
  *
  * Doc conventions: @brief says what it does; "Draws" lists random draws in order (I11);
  * "Mutates" is given where it is not obvious from the name. Pure functions change nothing.
@@ -22,6 +22,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "Fertility.h"
 #include "Genome.h"
 #include "HexGrid.h"
 #include "Organism.h"
@@ -64,7 +65,7 @@
  *  I11 Randomness.  Everything random comes from rng. Never two rng-consuming calls in one
  *                   argument list. A seed replays only on the same compiler + library.
  *  I12 Validation.  validate() is this list made executable: I1, I3-I6, I8 (no shared
- *                   cells), I9 (facing), I10, I13-I20 and the deaths / starvations / births
+ *                   cells), I9 (facing), I10, I13-I21 and the deaths / starvations / births
  *                   counters. Change it in the same commit as any invariant.
  *  I13 Energy.      Alive: 0 <= energy <= energyCapacity(); dead: 0. A worm at 0 energy lives:
  *                   what it cannot pay comes from health, and it starves when its head hits 0 hp.
@@ -81,7 +82,7 @@
  *                   lineageHue is in [0, 360), color passes Tune::colorAllowed, set once at birth (display only).
  *  I17 Fertility.   grid.fertility has w*h entries summing to exactly w*h * FERTILITY_MEAN (fits
  *                   in 32 bits): a share of fixed production, so raising some tiles lowers the
- *                   rest. Only setFertility writes it.
+ *                   rest. Rock tiles are 0 (I21). Only setFertility writes it.
  *  I18 Credit.      Movement is never paid from health: movesOnCredit == 0. Step k needs energy
  *                   >= tickBill(o, k); growth needs the step to stay affordable with the grown
  *                   body. Health pays upkeep, ageing and agility only.
@@ -100,6 +101,11 @@
  *                   within bornTick..tick after. Which choice an egg makes (Genome::distance to
  *                   the frozen founder genomes vs SPECIATION_STEPS / SPECIATION_JOIN_STEPS) is tested at laying, not by
  *                   validate(): tests edit genomes after birth.
+ *  I21 Terrain.     A rock cell (type T_ROCK) has no owner, hp, food, fertility, foodCap or roughness,
+ *                   and nothing ever moves, spawns, hatches, drops, diffuses or spreads onto it.
+ *                   Open cells have roughness in ROUGHNESS_MIN..ROUGHNESS_MAX. openTiles is the
+ *                   number of non-rock cells, at least 1. Only setTerrain places or removes rock and
+ *                   writes foodCap and roughness; clear() keeps them.
  * =============================================================================
  */
 
@@ -123,7 +129,7 @@ struct EnergyFlows {
     int64_t outLay = 0;         // LAY_COST per egg (layEgg); the egg's own energy moves
     int64_t outHeal = 0;        // HEAL_ENERGY_PER_HP per hp healed (healPhase)
     int64_t outSpill = 0;       // a dead worm's energy that fit on no tile (world full)
-    int64_t outExternal = 0;    // ledger-safe hand edits (tests, tools)
+    int64_t outExternal = 0;    // ledger-safe hand edits (tests, tools), and food buried under new rock (setTerrain)
 
     int64_t totalIn() const  { return inSpawn + inSeed + inProduction + inExternal; }
     int64_t totalOut() const { return outUpkeep + outAgility + outAge + outMove + outGrow + outLay + outHeal + outSpill + outExternal; }
@@ -142,6 +148,7 @@ struct World {
     std::vector<Family> families;        // every family ever, id = index + 1 (I20)
     std::mt19937 rng{ 12345 };           // the only source of randomness (I11)
     uint64_t tick = 0;
+    int openTiles = 0;                   // cells that are not rock (I21); production scales with it
 
     // ==================================================================== 2. energy ledger (I15)
     EnergyFlows flows;                   // every unit created or destroyed, by cause
@@ -183,7 +190,7 @@ struct World {
     std::vector<uint64_t> fertilityPrefix;   // running total of grid.fertility (buildFertilityPrefix)
 
     // ==================================================================== 5. lifecycle
-    World(int w, int h) : grid(w, h) {}
+    World(int w, int h) : grid(w, h), openTiles(w* h) {}
 
     /** @brief Back to the constructed state: no worms or families, no food, every counter and the ledger 0. Does not reseed rng. */
     void clear();
@@ -264,8 +271,8 @@ struct World {
     void returnEnergyToTiles(Organism& o);
 
     /**
-     * @brief Put `amount` food on the tiles nearest `sources` (breadth-first, neighbors in direction
-     *        order, the sources themselves excluded), each up to FOOD_MAX. Deterministic, no draws.
+     * @brief Put `amount` food on the tiles nearest `sources` (breadth-first, neighbors in direction order, 
+     *        the sources themselves excluded, rock neither filled nor crossed), each up to FOOD_MAX. Deterministic, no draws.
      * @return What could not be placed (0 unless every reachable tile is full).
      */
     int spreadFood(const std::deque<int>& sources, int amount);
@@ -449,7 +456,7 @@ struct World {
 
     // ---- 7. ENVIRONMENT ----
     /**
-     * @brief Diffusion every DIFFUSION_INTERVAL ticks (if > 0), then production: FOOD_RATE x (w*h) a tick
+     * @brief Diffusion every DIFFUSION_INTERVAL ticks (if > 0), then production: FOOD_RATE x openTiles a tick
      *        into foodAccum, each whole FOOD_DROP a drop on a tile drawn by fertility (I17; rng() % cells
      *        when uniform, so old seeds replay), topped up only to FOOD_MAX. Only food that lands counts
      *        in flows.inProduction. Draws: one per drop.
@@ -458,20 +465,37 @@ struct World {
 
     /**
      * @brief One explicit diffusion step: across each neighboring pair, floor(|a - b| x DIFFUSION_NUM /
-     *        DIFFUSION_DEN) moves from fuller to emptier (start-of-call values; nothing leaves the map).
-     *        Conserves food, keeps every tile within its old range, order-independent, no draws.
+     *        DIFFUSION_DEN) moves from fuller to emptier (start-of-call values; nothing leaves the map; 
+     *        nothing flows into or out of rock). Conserves food, keeps every tile within its old range, order-independent, no draws.
      */
     void diffuseFood();
 
-    // ==================================================================== 9. the ground: food and fertility
-    /** @brief Give every tile a random 0..percentOfMax % (clamped 0..100) of FOOD_MAX (flows.inSeed). Draws: one per tile. */
+    // ==================================================================== 9. the ground: food, fertility and terrain
+    /**
+     * @brief Give every open tile a random 0..percentOfMax % (clamped 0..100) of FOOD_MAX (flows.inSeed).
+     *        Draws: one per tile, rock included (it gets nothing), so the draw count does not depend on the map.
+     */
     void seedFood(int percentOfMax);
+
+    /**
+     * @brief Install a whole map (I21): rock where t.rock is 1, foodCap = FOOD_MAX x t.foodCap / 100 (at most
+     *        65535), roughness clamped to ROUGHNESS_MIN..MAX, fertility from t.fertility (setFertility). Rock
+     *        tiles get 0 in each. A living worm with any segment on new rock is killed (External) first,
+     *        its energy going to its tiles as usual; then food on new rock is destroyed (flows.outExternal).
+     *        Rock the map no longer has becomes empty ground. Food elsewhere stays. No draws.
+     * @return false, changing nothing, if a layer has the wrong size, every tile would be rock, or the
+     *         fertility total overflows 32 bits.
+     * Called by: main (map selection), Calibrate, tests.
+     */
+    bool setTerrain(const Fert::Terrain& t);
 
     /**
      * @brief Install fertility from raw non-negative weights, normalized to sum to w*h x FERTILITY_MEAN
      *        (I17): floor shares, leftovers to the largest remainders (ties: lower index). Weight 0 is
-     *        barren; all 0 is uniform; scaling the weights changes nothing. No draws.
-     * @return false, changing nothing, if raw has the wrong size or the total overflows 32 bits.
+     *        barren and rock always counts as 0 (I21); all 0 is uniform over the open tiles; scaling the
+     *        weights changes nothing. No draws.
+     * @return false, changing nothing, if raw has the wrong size, the total overflows 32 bits, or there is
+     *         no open tile.
      */
     bool setFertility(const std::vector<uint32_t>& raw);
 
@@ -496,8 +520,9 @@ struct World {
      * Order: A grid array sizes · B per organism: lineage (I16), dead worms empty and without energy,
      *        genome (I10), facing, body and every segment against the grid (I3-I6, I8), hp ranges,
      *        energy (I13) · B2 living list (I19) · B3 families (I20) · C grid sweep: no stale or orphan
-     *        cells (I5/I6), food <= FOOD_MAX (I14) · D deaths / starvations / births counters ·
-     *        E ledger (I15) · F foodAccum (I14) · G fertility sum (I17).
+     *        cells (I5/I6), food <= FOOD_MAX (I14), rock bare and open roughness in range (I21) ·
+     *        D deaths / starvations / births counters · E ledger (I15) · F foodAccum (I14) ·
+     *        G fertility sum (I17) · H openTiles (I21).
      * Not visible in the data: I2, I7, I11. Const and draw-free: validating never changes a run.
      * Corruption often breaks several rules; only the first found is reported.
      */

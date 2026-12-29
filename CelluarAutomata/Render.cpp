@@ -6,19 +6,24 @@
 #include "Render.h"
 #include <algorithm>   // std::clamp
 #include <cmath>       // std::fmod, std::pow
-#include "CellType.h"  // T_EMPTY, T_HEAD, T_COUNT
-#include "Tuning.h"    // Tune::SEGMENT_HP (full-scale for the health view)
+#include "CellType.h"  // T_EMPTY, T_HEAD, T_COUNT, T_ROCK
+#include "Tuning.h"    // Tune::FOOD_MAX (food view), COLOR_MIN_BRIGHT (rock color), SEGMENT_HP (sidelined health view)
 
 static const Color TYPE_COLOR[] = {
-    { 0,   0,   0, 255 },      // empty     black
-    { 245, 245, 245, 255 },  // head        white
-    { 240, 160,  50, 255 },  // mover       orange
-    { 240, 230,  80, 255 },  // storage     yellow
-    { 70, 150, 230, 255 },  // defense      blue
-    { 230,  70,  70, 255 },  // offense     red
-    { 170,  90, 220, 255 },  // tail        purple
+    { 0,   0,   0, 255 },      // empty    --  black
+    { 245, 245, 245, 255 },    // head     --  white
+    { 240, 160,  50, 255 },    // mover    --  orange
+    { 240, 230,  80, 255 },    // storage  --  yellow
+    { 70, 150, 230, 255 },     // defense  --  blue
+    { 230,  70,  70, 255 },    // offense  --  red
+    { 170,  90, 220, 255 },    // tail     --  purple
 };
+/** Rock, in every view: a dark slate grey, dimmer than any worm color can be, so it never reads as a family. */
+static constexpr Color ROCK_COLOR = { 72, 70, 78, 255 };
+
 static_assert(sizeof(TYPE_COLOR) / sizeof(TYPE_COLOR[0]) == T_COUNT, "TYPE_COLOR needs one entry per CellType");
+static_assert(ROCK_COLOR.r < Tune::COLOR_MIN_BRIGHT&& ROCK_COLOR.g < Tune::COLOR_MIN_BRIGHT&& ROCK_COLOR.b < Tune::COLOR_MIN_BRIGHT,
+    "rock must be dimmer than Tune::colorAllowed lets a worm be");
 
 /** Hue (degrees) of food; saturation is always full and brightness rises with the amount. */
 static constexpr float FOOD_HUE = 120.0f;     // green
@@ -73,7 +78,8 @@ static Color towardWhite(Color c, float t) {
 
 Color cellColor(const HexGrid& g, int i, int view, const ViewData& data) {
     uint8_t t = g.type[i];
-    if (t == T_EMPTY) return foodColor(int(g.food[size_t(i)]));
+    if (t == T_ROCK) return ROCK_COLOR;                  // before any table lookup: rock has no column
+    else if (t == T_EMPTY) return foodColor(int(g.food[size_t(i)]));
     const uint32_t id = g.orgId[i];
     switch (view) {
     case VIEW_ENERGY: {
