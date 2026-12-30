@@ -21,6 +21,7 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <climits>
 #include <string>
 #include <vector>
 
@@ -34,11 +35,12 @@ namespace th {
      * Twelve seeds covering every combination used below (small and large grids, fed and starving,
      * normal and crowded, mid-run respawns and clears), each run 800 ticks and validated after every
      * change. No validation may fail. Across the soak, worms must have eaten, grown (and paid for every
-     * segment: outGrow at least segmentsGrown x the cheapest growth), laid eggs and fought, and nothing
+     * segment: outGrow at least segmentsGrown x the cheapest growth, less the hp it puts into the segment), laid eggs and fought, and nothing
      * may be booked as an external edit.
      */
     static void testSoak(Stats& s) {
-        const int cheapest = *std::min_element(std::begin(Tune::GROW_COST) + 2, std::end(Tune::GROW_COST));   // MOVER..TAIL
+        int cheapest = INT_MAX;                    // the least growth books to outGrow: its cost less the hp it puts in the segment (I15)
+        for (int t = T_MOVER; t <= T_TAIL; ++t) cheapest = std::min(cheapest, Tune::GROW_COST[t] - Tune::growHp(t));
         long validations = 0;
         int64_t eaten = 0, grown = 0, births = 0, contests = 0;
         bool clean = true, paid = true, untouched = true;
