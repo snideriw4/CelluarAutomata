@@ -196,7 +196,7 @@ int main() {
             hudLines.push_back({ std::format("Contests {}   Deaths {} (starved {})",
                 world.contests, world.deaths, world.starvations), RAYWHITE });
         if (hudOn.energy)
-            hudLines.push_back({ std::format("Food {}   Worms {}", world.foodEnergy(), world.wormEnergy()), RAYWHITE });
+            hudLines.push_back({ std::format("Food {}   Worms {}   Health {}", world.foodEnergy(), world.wormEnergy(), world.healthEnergy()), RAYWHITE });
         if (hudOn.controls) {
             hudLines.push_back({ "Click: spawn | S: spawn 20 | Space: pause | Up/Down: speed | R: clear", GRAY });
             hudLines.push_back({ "Tab: worm view | G: ground view | M: map | H: hide HUD | F1-F5: HUD groups", GRAY });

@@ -34,7 +34,7 @@ template <class T> struct GeneRange {
 // ==================================================================== 2. segment tables
 // One entry per CellType, in enum order (section 12 fails the build if one is missing).
 //                                   EMPTY  HEAD MOVER  STOR   DEF   OFF  TAIL
-inline constexpr int SEGMENT_HP[] = {    0, 1500,  600, 1000, 1500,  600, 1000 };  // hp: damage it takes, credit against starvation
+inline constexpr int SEGMENT_HP[] = {    0, 1500,  600, 1000, 1500,  600, 1000 };  // hp: damage it takes, credit against starvation; each hp holds 1 energy (World I15)
 inline constexpr int CAPACITY[]   = {    0, 5000, 1000, 6000, 1000, 500, 1500 };
 inline constexpr int UPKEEP[]     = {    0,  200,  150,  100,  150,  50,    0 };  // energy it costs per tick
 inline constexpr int GROW_COST[]  = {    0,    0, 1000, 2000, 1000, 1500, 1000 };  // energy to grow it (the head is never grown)
@@ -61,15 +61,19 @@ inline constexpr int ROUGHNESS_MIN = -100;     // smoothest ground
 inline constexpr int ROUGHNESS_MAX = 1000;     // roughest ground
 
 // ==================================================================== 4. birth and growth (World::spawn, applyMove)
-inline constexpr int NEWBORN_ENERGY  = CAPACITY[T_HEAD];   // energy of a spawned worm (hatched worms get their parent's eggEnergy)
-inline constexpr int GROW_RESERVE    = 1000; // energy a worm must still hold after paying GROW_COST
+inline constexpr int GROW_RESERVE = 1000; // energy a worm must still hold after paying GROW_COST
 inline constexpr int GROW_HP_PERCENT = 30;   // a grown segment starts at this % of its SEGMENT_HP; healing fills the rest
 
-/// hp a newly grown segment of `type` starts with: ceil(SEGMENT_HP[type] x GROW_HP_PERCENT / 100), at least 1.
+// hp a newly grown segment of `type` starts with: ceil(SEGMENT_HP[type] x GROW_HP_PERCENT / 100), at least 1.
 constexpr int growHp(int type) {
     const int hp = (SEGMENT_HP[type] * GROW_HP_PERCENT + 99) / 100;
     return hp > 1 ? hp : 1;
 }
+
+inline constexpr int NEWBORN_ENERGY  = CAPACITY[T_HEAD];   // energy of a spawned worm (hatched worms get their parent's eggEnergy)
+// hp a newborn head starts with (growHp of a head). Health is energy (World I15): a hatchling's parent pays
+// it on top of the egg's energy; a spawned worm is booked as spawn energy with its NEWBORN_ENERGY.
+inline constexpr int NEWBORN_HP = growHp(T_HEAD);
 
 // ==================================================================== 5. movement and contests (World::rollSteps, moveRounds, resolvePhase)
 // Each step costs max(MOVE_COST_MIN, body + TERRAIN_SEGMENT_COST x footing / 100), where
@@ -94,8 +98,9 @@ inline constexpr float JITTER             = 0.5f;   // contest score += random 0
 inline constexpr int AGILITY_UPKEEP = 30;      // energy per unit of effective agility, per tick
 
 // ==================================================================== 7. health (World::payFromHealth, healPhase)
-// An unpaid cost drains 1 hp per unit, from the last segment forward; an emptied segment is shed (the
-// tail first) and the worm starves when its head is empty. Healing buys hp back:
+// Health is energy: each hp holds 1 unit (World I15). An unpaid cost drains 1 hp per unit, from the last
+// segment forward; an emptied segment is shed (the tail first) and the worm starves when its head is empty.
+// Healing buys hp back: 1 of each HEAL_ENERGY_PER_HP goes into the hp, the rest is lost (outHeal):
 inline constexpr int HEAL_ENERGY_PER_HP = 2;   // >= 1, so borrowed health is always repaid at a loss
 
 // ==================================================================== 8. ageing (World::juvenileDiscount, ageFactor, ageCost, effectiveAgility)
@@ -113,7 +118,7 @@ inline constexpr int AGILITY_DECAY_SLOWDOWN     = 2;            // agility fades
 inline constexpr int AGE_COST_CAP = 1000000;      // overflow guard, far beyond what any worm can pay
 
 // ==================================================================== 9. reproduction and mutation (World::layPhase, Genome::mutate)
-inline constexpr int   LAY_COST      = 5000;    // energy lost per egg, on top of the eggEnergy handed to the child
+inline constexpr int   LAY_COST      = 5000;    // energy lost per egg, on top of the eggEnergy and NEWBORN_HP handed to the child
 inline constexpr float MUTATION_RATE = 0.05f;   // chance that each gene (each pattern slot, each move weight) mutates
 inline constexpr float MUTATION_STEP = 0.05f;   // int gene: step up to max(1, STEP x value); float gene: up to STEP x start[1]
 inline constexpr float SPECIATION_STEPS = 20.0f; // an egg more than this Genome::distance from its family founder's genome leaves the family ...
@@ -280,7 +285,7 @@ static_assert(double(AGILITY.limit[1])* AGILITY_UPKEEP <= double(AGILITY_DECAY_S
 // ---- 9. reproduction and mutation ----
 static_assert(LAY_COST >= 0, "laying cost cannot be negative");
 static_assert(LAY_MIN_AGE >= 0, "the minimum laying age cannot be negative");
-static_assert(CAPACITY[T_HEAD] + CAPACITY[T_TAIL] >= LAY_COST + EGG_ENERGY.limit[0] + 1,
+static_assert(CAPACITY[T_HEAD] + CAPACITY[T_TAIL] >= LAY_COST + EGG_ENERGY.limit[0] + NEWBORN_HP + 1,
     "a head with its tail must be able to afford the smallest egg, or no worm short of a longer body can ever breed");
 static_assert(SPECIATION_STEPS >= 0.0f, "the speciation distance cannot be negative");
 static_assert(SPECIATION_JOIN_STEPS >= 0.0f && SPECIATION_JOIN_STEPS <= SPECIATION_STEPS,

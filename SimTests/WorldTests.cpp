@@ -334,7 +334,7 @@ namespace th {
     // =================================================================================
 
     /**
-     * spawn/spawnRandom: a newborn holds NEWBORN_ENERGY, booked as spawn energy; a spawn on an occupied
+     * spawn/spawnRandom: a newborn holds NEWBORN_ENERGY and a head at NEWBORN_HP, both booked as spawn energy; a spawn on an occupied
      * tile fails and creates nothing; spawned worms are generation 0 with no parent, born (and last
      * laid) on the current tick (I16); spawnRandom stops when the grid is full, never overlapping.
      */
@@ -342,9 +342,9 @@ namespace th {
         World w(10, 10);
         for (int t = 0; t < 3; ++t) w.step();               // spawn on a tick other than 0
         const bool first = w.spawn(55, Genome()), again = w.spawn(55, Genome());
-        check(s, first && !again && w.orgs.size() == 1 && w.orgs[0].energy == Tune::NEWBORN_ENERGY
-                 && w.flows.inSpawn == Tune::NEWBORN_ENERGY,
-              "a spawn endows NEWBORN_ENERGY, booked as spawn energy; a spawn on an occupied tile fails and creates nothing");
+        check(s, first && !again && w.orgs.size() == 1 && w.orgs[0].hp == std::vector<int>{ Tune::NEWBORN_HP }
+              && w.flows.inSpawn == Tune::NEWBORN_ENERGY + Tune::NEWBORN_HP,
+              "a spawn endows NEWBORN_ENERGY and a NEWBORN_HP head, booked as spawn energy; a spawn on an occupied tile fails and creates nothing");
 
         w.spawnRandom(3);
         bool lineage = true;
@@ -355,7 +355,7 @@ namespace th {
 
         World crowded(3, 1);
         crowded.spawnRandom(10);                           // only 3 tiles exist
-        check(s, crowded.orgs.size() == 3 && crowded.flows.inSpawn == 3 * Tune::NEWBORN_ENERGY && crowded.validate().empty(),
+        check(s, crowded.orgs.size() == 3 && crowded.flows.inSpawn == 3 * (Tune::NEWBORN_ENERGY + Tune::NEWBORN_HP) && crowded.validate().empty(),
               "spawnRandom fills a 3-tile grid with exactly 3 worms and stops, each endowment booked once", crowded.validate());
     }
 
@@ -568,12 +568,15 @@ namespace th {
               "setup: valid world; A always outscores B; A has defense; B's collision does some, but not lethal, damage", w.validate());
         w.step();
         check(s, w.contests == 1 && w.orgs[0].body.front() == 2 && w.orgs[1].body.front() == 3
-                 && w.orgs[0].hp[0] == Tune::SEGMENT_HP[T_HEAD] - damage && w.deaths == 0 && w.validate().empty(),
-              "one contest: the winner moves in, the loser stays, and the winner's head takes max(0, loser attack - winner defense)",
+                 && w.orgs[0].hp[0] == Tune::SEGMENT_HP[T_HEAD] - damage && w.deaths == 0 && w.validate().empty() && w.flows.outDamage == damage,
+              "one contest: the winner moves in, the loser stays, and the winner's head takes max(0, loser attack - winner defense), booked as outDamage",
               "head hp " + std::to_string(w.orgs[0].hp[0]) + ", expected " + std::to_string(Tune::SEGMENT_HP[T_HEAD] - damage));
     }
 
-    /** Combat death: a head destroyed in a round dies at the end of that round (cause Combat), takes no later steps, and its energy goes onto the tiles it occupied. */
+    /** 
+    * Combat death: a head destroyed in a round dies at the end of that round (cause Combat), takes no later steps, and its energy and 
+    * the hp of its other segments go onto the tiles it occupied. 
+    */
     static void testCombatDeath(Stats& s) {
         World w(16, 12);
         const int x = w.grid.idx(4, 8);
@@ -582,15 +585,14 @@ namespace th {
         placeWorm(w, w0, 0, makeGenome({ T_MOVER }, 3, Moves::Straight), lineFrom(w, w0, 3, 2));
         placeWorm(w, a0, 4, makeGenome({ T_OFFENSE }, 7, Moves::Straight), lineFrom(w, a0, 0, 6));
         w.orgs[0].genome.agility = 10.0f; 
-        w.orgs[0].hp[0] = std::min(w.orgs[0].hp[0], w.attackPower(w.orgs[1]) - w.defensePower(w.orgs[0]));
-        w.retype(w.orgs[0], 1u);                                                    // HP4: W's tougher head is already worn down that far
-        const int held = w.orgs[0].energy;
+        setHp(w, w.orgs[0], 1u, 0, std::min(w.orgs[0].hp[0], w.attackPower(w.orgs[1]) - w.defensePower(w.orgs[0])));   // W's head is already worn down that far
+        const int held = w.orgs[0].energy + w.orgs[0].hp[1] + w.orgs[0].hp[2];     // its reserve and the rest of its health (I15)
         check(s, w.attackPower(w.orgs[1]) - w.defensePower(w.orgs[0]) >= w.orgs[0].hp[0], "setup: A's collision is lethal to W's head");
         setBudget(w, { 2, 1 });
         w.moveRounds();
         check(s, !w.orgs[0].alive && w.orgs[0].deathCause == DeathCause::Combat && w.deaths == 1 && w.starvations == 0
                  && w.grid.type[size_t(w.grid.neighbor(x, 0))] == T_EMPTY && w.foodEnergy() == held && w.validate().empty(),
-              "W wins round 1, dies of the collision at the end of it (Combat), takes no second step, and its energy lies on its tiles",
+              "W wins round 1, dies of the collision at the end of it (Combat), takes no second step, and its energy and remaining hp lie on its tiles",
               w.validate());
     }
 

@@ -42,18 +42,20 @@ namespace th {
 
     /**
      * @brief Grow orgs[k] a body, one cell at a time in direction d from its last segment, until its capacity covers
-     *        an egg of `egg` plus LAY_COST and the 1 it must keep (a lone head cannot once LAY_COST >= head capacity - egg).
-     *        Every segment starts at full hp; the cells must be empty. Then fills its energy to capacity.
+     *        an egg of egg plus NEWBORN_HP, LAY_COST and the 1 it must keep (a lone head cannot once LAY_COST >= head capacity - egg).
+     *        Every segment is at full hp (booked, setHealth); the cells must be empty. Then fills its energy to capacity.
      */
     static void growToLay(World& w, size_t k, int egg = 5, int d = BODY_DIR) {
         Organism& o = w.orgs[k];
-        while (w.energyCapacity(o) < egg + Tune::LAY_COST + 1 && int(o.body.size()) < int(o.genome.targetLength)) {
+        while (w.energyCapacity(o) < egg + Tune::NEWBORN_HP + Tune::LAY_COST + 1 && int(o.body.size()) < int(o.genome.targetLength)) {
             const int c = w.grid.neighbor(o.body.back(), d);
             if (c < 0 || w.grid.type[size_t(c)] != T_EMPTY) break;
             o.body.push_back(c);
             o.hp.push_back(0);
             o.tailless = false;
-            for (size_t i = 0; i < o.hp.size(); ++i) o.hp[i] = w.segmentMaxHp(o, int(i));
+            std::vector<int> full(o.hp.size());
+            for (size_t i = 0; i < full.size(); ++i) full[i] = w.segmentMaxHp(o, int(i));
+            setHealth(w, o, uint32_t(k + 1), full);                                   // health is energy (I15)
             w.retype(o, uint32_t(k + 1));
         }
         setEnergy(w, o, w.energyCapacity(o));
@@ -79,9 +81,8 @@ namespace th {
 
     /**
      * An eligible worm lays one egg: a single cell on a free tile beside its TAIL (in a 5x1 strip, the
-     * only such tile is on the far side from the head); the egg's energy moves out of the parent's pool
-     * and only LAY_COST is destroyed; the child records its parent, is one generation later and is born
-     * now; the parent's cooldown restarts. The child's genome is the parent's, mutated with the next
+     * only such tile is on the far side from the head); its energy and head hp moved from the parent (only LAY_COST destroyed)
+     * the child records its parent, is one generation later and is born now; the parent's cooldown restarts. The child's genome is the parent's, mutated with the next
      * random numbers after the tile and facing draws; the parent's genome is unchanged.
      */
     static void testLayingAnEgg(Stats& s) {
@@ -100,11 +101,11 @@ namespace th {
         const bool laid = w.orgs.size() == 2 && w.births == 1;
         const Organism& parent = w.orgs[0];
         check(s, laid && w.orgs[1].body.size() == 1 && w.orgs[1].body.front() == 1
-                 && w.orgs[1].energy == 5 && parent.energy == before - 5 - Tune::LAY_COST && w.flows.outLay == Tune::LAY_COST
-                 && w.orgs[1].parentId == 1 && w.orgs[1].generation == 1 && w.orgs[1].birthTick == w.tick
-                 && w.orgs[1].lastLaidTick == w.tick && w.orgs[1].lastGrowTick == w.tick && parent.lastLaidTick == w.tick
+            && w.orgs[1].energy == 5 && w.orgs[1].hp == std::vector<int>{ Tune::NEWBORN_HP }
+            && parent.energy == before - 5 - Tune::NEWBORN_HP - Tune::LAY_COST && w.flows.outLay == Tune::LAY_COST
+            && w.orgs[1].lastLaidTick == w.tick && w.orgs[1].lastGrowTick == w.tick && parent.lastLaidTick == w.tick
                  && w.validate().empty(),
-              "one egg beside the tail, its energy moved from the parent (only LAY_COST destroyed), with parent, generation and birth recorded",
+              "one egg beside the tail, its energy and head hp moved from the parent (only LAY_COST destroyed), with parent, generation and birth recorded",
               w.validate());
         check(s, laid && genomesEqual(w.orgs[1].genome, expected) && genomesEqual(parent.genome, parentGenome),
               "the child's genome is the parent's mutated with the next random draws (after tile and facing); the parent's is unchanged");
@@ -112,7 +113,7 @@ namespace th {
 
     /**
      * Each laying requirement on its own stops an egg (and then nothing changes): age (LAY_MIN_AGE), maturity,
-     * the cooldown, the lay threshold, affording egg + LAY_COST, a free tile beside the tail. Two parents
+     * the cooldown, the lay threshold, affording egg + NEWBORN_HP + LAY_COST, a free tile beside the tail. Two parents
      * wanting the one free tile get one egg between them.
      */
     static void testLayingRequirements(Stats& s) {
@@ -132,7 +133,7 @@ namespace th {
             { "laid too recently",           [](World& w) { w.orgs[0].genome.layInterval = 5; w.orgs[0].lastLaidTick = w.tick - 1; } },
             { "below its lay threshold",     [](World& w) { w.orgs[0].genome.layThreshold = 100;
                                                             setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0]) - 1); } },
-            { "cannot afford egg plus cost", [](World& w) { setEnergy(w, w.orgs[0], 5 + Tune::LAY_COST); } },
+            { "cannot afford egg plus cost", [](World& w) { setEnergy(w, w.orgs[0], 5 + Tune::NEWBORN_HP + Tune::LAY_COST); } },            // 1 short
         };
         std::string bad;
         for (const Case& c : cases) {

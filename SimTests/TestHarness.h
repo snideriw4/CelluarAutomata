@@ -116,6 +116,27 @@ namespace th {
         o.energy = amount;
     }
 
+    /**
+     * @brief Replace a worm's hp by hand, keeping the energy ledger exact (I15: health is energy, 1 unit per hp):
+     *        the change in total hp is booked as external. `hp` must have one entry per segment (I3). Retypes the
+     *        grid mirror (I5), so `id` must be the worm's id.
+     */
+    inline void setHealth(World& w, Organism& o, uint32_t id, const std::vector<int>& hp) {
+        int64_t before = 0, after = 0;
+        for (int h : o.hp) before += h;
+        for (int h : hp) after += h;
+        if (after >= before) w.flows.inExternal += after - before; else w.flows.outExternal += before - after;
+        o.hp = hp;
+        w.retype(o, id);
+    }
+
+    /** @brief setHealth for a single segment i. */
+    inline void setHp(World& w, Organism& o, uint32_t id, size_t i, int amount) {
+        std::vector<int> hp = o.hp;
+        hp[i] = amount;
+        setHealth(w, o, id, hp);
+    }
+
     // ============================== fixtures ==============================
 
     /** @brief How a fixture genome chooses its moves. */
@@ -165,9 +186,10 @@ namespace th {
         o.facing = facing;
         for (int c : rest) o.body.push_back(c);
         o.tailless = rest.empty();                     // a built body has its tail; a lone head has none (I3)
-        o.hp.resize(o.body.size());
-        for (int i = 0; i < int(o.body.size()); ++i) o.hp[size_t(i)] = w.segmentMaxHp(o, i);   // every segment full (HP4)
-        w.retype(o, uint32_t(k + 1));
+        std::vector<int> full(o.body.size());
+        for (int i = 0; i < int(o.body.size()); ++i) full[size_t(i)] = w.segmentMaxHp(o, i);   // every segment full (HP4)
+        o.hp.resize(o.body.size(), 0);                 // the new segments start empty, so setHealth books all their hp
+        setHealth(w, o, uint32_t(k + 1), full);        // health is energy: booked as external (I15)
         return k;
     }
 

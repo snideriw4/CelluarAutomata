@@ -170,6 +170,7 @@ static std::vector<Column> makeColumns() {
         { "r_terrain",      [=](const Window& x) { return num(rate(x, x.now.terrainCharged, x.prev.terrainCharged)); } },
         { "r_grow",         [=](const Window& x) { return num(rate(x, x.now.flows.outGrow, x.prev.flows.outGrow)); } },
         { "r_heal",         [=](const Window& x) { return num(rate(x, x.now.flows.outHeal, x.prev.flows.outHeal)); } },
+        { "r_damage",       [=](const Window& x) { return num(rate(x, x.now.flows.outDamage, x.prev.flows.outDamage)); } },
         { "r_lay",          [=](const Window& x) { return num(rate(x, x.now.flows.outLay, x.prev.flows.outLay)); } },
         { "r_spill",        [=](const Window& x) { return num(rate(x, x.now.flows.outSpill, x.prev.flows.outSpill)); } },
         // growth gate over the window: segments grown

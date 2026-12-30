@@ -41,6 +41,7 @@ namespace th {
         Genome g = makeGenome({ T_MOVER }, 10, Moves::Never);
         g.biteSize = uint16_t(bite);
         w.spawn(55, g);
+        setHp(w, w.orgs[0], 1u, 0, Tune::SEGMENT_HP[T_HEAD]);                     // a grown-up head: full health (booked)
         setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0]) - room);
         setFood(w, 55, food);
         return w;
@@ -149,6 +150,7 @@ namespace th {
         g.growInterval = uint8_t(interval);
         g.growThreshold = uint8_t(thresholdPercent);
         w.spawn(w.grid.idx(10, 10), g);
+        setHp(w, w.orgs[0], 1u, 0, Tune::SEGMENT_HP[T_HEAD]);                     // a grown-up head: full health (booked)
         return w;
     }
 
@@ -194,7 +196,8 @@ namespace th {
             stepStraight(w);
             const bool grew = o.body.size() == 2;
             const bool ok = grew == c.grows && o.body.front() != head && w.validate().empty()
-                && (grew ? o.energy == before - cost && w.flows.outGrow == cost && w.segmentsGrown == 1 && o.lastGrowTick == c.tick
+                && (grew ? o.energy == before - cost && w.flows.outGrow == cost - Tune::growHp(T_TAIL)   // the rest is the tail's hp (I15)
+                    && w.segmentsGrown == 1 && o.lastGrowTick == c.tick
                     && o.hp == std::vector<int>{ Tune::SEGMENT_HP[T_HEAD], Tune::growHp(T_TAIL) }
             : o.energy == before && w.segmentsGrown == 0 && o.lastGrowTick == c.lastGrow);
             if (!ok) bad += std::string(c.name) + (grew ? " (grew)" : " (did not grow)") + "; ";
@@ -394,7 +397,7 @@ namespace th {
         poor.tick = D;
         setEnergy(poor, q, upkeep);
         poor.metabolismPhase();
-        const bool fromHealth = q.alive && q.energy == 0 && poor.hpStarved == uint64_t(upkeep) && poor.flows.outAge == 0
+        const bool fromHealth = q.alive && q.energy == 0 && poor.hpStarved == uint64_t(upkeep) && poor.flows.outAge == upkeep   // booked though health paid it
             && poor.validate().empty();
 
         // A small maintenance cost is charged in full every tick: the same whole amount, nothing carried.
@@ -454,10 +457,10 @@ namespace th {
     // =================================================================================
 
     /**
-     * What energy cannot pay comes out of health, 1 hp per unit. A worm still pays from energy in the
-     * fixed order (upkeep, then agility, then movement; movement is always affordable by I18), each 
-     * category booking only what energy paid; the rest is taken from its last segment (here a single cell, 
-     * so its head), counted in hpStarved, and a worm left at 0 energy lives on. It starves only when its head's hp 
+     * What energy cannot pay comes out of health, 1 hp per unit: the shortfall moves from its last segment (here a
+     * single cell, so its head) into energy, counted in hpStarved, and the costs are paid in the fixed order (upkeep,
+     * then agility, then movement; movement is always affordable by I18), each category booking its whole cost however
+     * it was paid (health is energy, I15). A worm left at 0 energy lives on. It starves only when its head's hp
      * reaches exactly 0: recorded as Starved this tick, counted in starvations, its tile freed, nothing left on the ground.
      */
     static void testShortfallFromHealth(Stats& s) {
@@ -474,10 +477,10 @@ namespace th {
             { "owes 2 agility units, energy == upkeep + 1: one unit from health", [](World& w, Organism& o) {
                 o.genome.agility = 2.0f / float(Tune::AGILITY_UPKEEP);
                 setEnergy(w, o, w.upkeepDue(o) + 1);
-                return Split{ w.upkeepDue(o), 1, 0, 1 }; } },
+                return Split{ w.upkeepDue(o), 2, 0, 1 }; } },
             { "0 energy: all of its upkeep from health", [](World& w, Organism& o) {
                 setEnergy(w, o, 0);
-                return Split{ 0, 0, 0, w.upkeepDue(o) }; } },
+                return Split{ w.upkeepDue(o), 0, 0, w.upkeepDue(o) }; } },
         };
         std::string bad;
         for (const Case& c : cases) {
@@ -494,7 +497,7 @@ namespace th {
                 && w.flows.outMove - before.outMove == expect.move && w.movesOnCredit == 0 && w.validate().empty();
             if (!ok) bad += std::string(c.name) + "; ";
         }
-        check(s, bad.empty(), "energy pays upkeep, then agility, then movement; the shortfall comes out of health 1:1 and a worm at 0 energy lives on", bad);
+        check(s, bad.empty(), "energy pays upkeep, then agility, then movement; the shortfall comes out of health 1:1, every cost is booked in full by category, and a worm at 0 energy lives on", bad);
 
         bool lives = false, dies = false;
         for (int spare = 0; spare <= 1; ++spare) {                  // head hp == upkeep (spent exactly), then one more
@@ -502,8 +505,7 @@ namespace th {
             Organism& o = w.orgs[0];
             w.moved.assign(2, 0);
             setEnergy(w, o, 0);
-            o.hp[0] = w.upkeepDue(o) + spare;
-            w.retype(o, 1u);
+            setHp(w, o, 1u, 0, w.upkeepDue(o) + spare);
             w.metabolismPhase();
             if (spare == 1) lives = o.alive && o.hp[0] == 1 && w.starvations == 0 && w.validate().empty();
             else dies = !o.alive && o.deathCause == DeathCause::Starved && o.deathTick == w.tick && w.starvations == 1
@@ -579,10 +581,10 @@ namespace th {
     }
 
     /**
-     * payFromHealth drains from the last segment toward the head. A segment at 0 hp is shed: its cell is
-     * cleared but its tile keeps its food, the first segment shed is the tail (the worm becomes tailless
-     * and its new last segment keeps its pattern type) and it stays tailless down to a lone head.
-     * Energy and the ledger are untouched. Only a spent head returns false.
+     * payFromHealth drains from the last segment toward the head, moving each hp into energy (health is energy:
+     * nothing is booked, I15). A segment at 0 hp is shed: its cell is cleared but its tile keeps its food, the
+     * first segment shed is the tail (the worm becomes tailless and its new last segment keeps its pattern type)
+     * and it stays tailless down to a lone head. Only a spent head returns false.
      */
     static void testSheddingFromTheTail(Stats& s) {
         constexpr int HH = Tune::SEGMENT_HP[T_HEAD], HM = Tune::SEGMENT_HP[T_MOVER], HT = Tune::SEGMENT_HP[T_TAIL];
@@ -603,11 +605,12 @@ namespace th {
             placeWorm(w, p, 0, makeGenome({ T_MOVER }, 6, Moves::Never), rest);        // H M M T
             Organism& o = w.orgs[0];
             setFood(w, size_t(rest[2]), 30);                                           // under the tail
+            setEnergy(w, o, 0);                                                        // health pays only at 0 energy
             const int energy = o.energy;
             const int64_t out = w.energyOut();
             const bool paid = w.payFromHealth(o, 1u, c.amount);
             bool ok = paid == c.paid && o.body.size() == c.length && o.tailless == c.tailless && o.hp.back() == c.lastHp
-                && w.segmentsShed == c.shed && w.hpStarved == uint64_t(c.amount) && o.energy == energy && w.energyOut() == out
+                && w.segmentsShed == c.shed && w.hpStarved == uint64_t(c.amount) && o.energy == energy + c.amount && w.energyOut() == out
                 && w.grid.food[size_t(rest[2])] == 30;
             if (paid) {
                 ok = ok && w.validate().empty();
@@ -616,7 +619,7 @@ namespace th {
             }
             if (!ok) bad += std::string(c.name) + "; ";
         }
-        check(s, bad.empty(), "health drains tail-first; emptied segments are shed (tile keeps its food), the tail first; tailless from then on; a spent head returns false", bad);
+        check(s, bad.empty(), "health drains tail-first into energy, nothing booked; emptied segments are shed (tile keeps its food), the tail first; tailless from then on; a spent head returns false", bad);
     }
 
     /**
@@ -629,8 +632,8 @@ namespace th {
         const int p = w.grid.idx(5, 4);
         placeWorm(w, p, 0, makeGenome({ T_MOVER }, 6, Moves::Straight), lineFrom(w, p, 3, 2));   // H M M ...
         Organism& o = w.orgs[0];
-        o.tailless = true; 
-        o.hp.back() = w.segmentMaxHp(o, int(o.hp.size()) - 1);                                // now a mover, not a tail (HP4)// ... with its tail shed
+        o.tailless = true;                                                                     // ... with its tail shed
+        setHp(w, o, 1u, o.hp.size() - 1, w.segmentMaxHp(o, int(o.hp.size()) - 1));            // now a mover, not a tail (HP4)
         w.retype(o, 1u);
         const bool priced = w.growingSegmentType(o) == T_TAIL && w.growCost(o) == Tune::GROW_COST[T_TAIL];
         w.tick = 5;                                                                            // growth interval elapsed
@@ -656,7 +659,7 @@ namespace th {
         const int p = w.grid.idx(5, 4);
         placeWorm(w, p, 0, makeGenome({ T_DEFENSE }, 5, Moves::Straight), lineFrom(w, p, 3, 1));   // H T
         Organism& o = w.orgs[0];
-        o.hp[1] = 2;                                                                               // a damaged tail
+        setHp(w, o, 1u, 1, 2);                                                                     // a damaged tail
         w.retype(o, 1u);
         w.tick = 5;                                                                                // growth interval elapsed
         setEnergy(w, o, w.energyCapacity(o));
@@ -669,8 +672,8 @@ namespace th {
     /**
      * healPhase: a worm whose total health is below healThreshold percent of full (fullHealth: the sum of each
      * segment's own type maximum) heals min(healRate, hp missing, (energy - 1) / HEAL_ENERGY_PER_HP) points,
-     * head first and each segment only up to SEGMENT_HP of its type, paying HEAL_ENERGY_PER_HP each (booked as
-     * outHeal; hpHealed counts the points). At or above the threshold, with healRate 0, or with no energy to
+     * head first and each segment only up to SEGMENT_HP of its type, paying HEAL_ENERGY_PER_HP each: 1 moves into the 
+     * hp, the rest is booked as outHeal (hpHealed counts the points). At or above the threshold, with healRate 0, or with no energy to
      * spare beyond its last unit, nothing happens. A threshold of -1 here means "exactly at its current health".
      */
     static void testHealing(Stats& s) {
@@ -695,7 +698,7 @@ namespace th {
             g.healRate = uint16_t(c.rate);
             placeWorm(w, p, 0, g, lineFrom(w, p, 3, 3));                                // H M M T
             Organism& o = w.orgs[0];
-            o.hp = c.hp;
+            setHealth(w, o, 1u, c.hp);
             int health = 0;
             for (int h : c.hp) health += h;
             o.genome.healThreshold = uint8_t(c.threshold >= 0 ? c.threshold : health * 100 / w.fullHealth(o));
@@ -704,11 +707,11 @@ namespace th {
             int points = 0;
             for (size_t i = 0; i < c.hp.size(); ++i) points += c.healed[i] - c.hp[i];
             w.healPhase();
-            const bool ok = o.hp == c.healed && o.energy == c.energy - E * points && w.flows.outHeal == E * points
+            const bool ok = o.hp == c.healed && o.energy == c.energy - E * points && w.flows.outHeal == (E - 1) * points
                 && w.hpHealed == uint64_t(points) && w.validate().empty();
             if (!ok) bad += std::string(c.name) + "; ";
         }
-        check(s, bad.empty(), "below its threshold a worm heals min(rate, missing, spare energy / HEAL_ENERGY_PER_HP) hp, head first, each segment only to its type's maximum, booked as outHeal", bad);
+        check(s, bad.empty(), "below its threshold a worm heals min(rate, missing, spare energy / HEAL_ENERGY_PER_HP) hp, head first, each segment only to its type's maximum, booked as outHeal; all but 1 per hp booked as outHeal", bad);
     }
 
     // =================================================================================
@@ -716,7 +719,8 @@ namespace th {
     // =================================================================================
 
     /**
-     * kill() returns a dead worm's energy to the ground: split evenly over its tiles with the remainder
+     * kill() returns a dead worm's energy and remaining hp (health is energy, I15) to the ground:
+     * split evenly over its tiles with the remainder
      * going head-first; what does not fit on a full tile overflows to the nearest tiles with room
      * (breadth-first, first ring before second); only when every tile in the world is full is the
      * leftover destroyed, booked as spill.
@@ -727,19 +731,20 @@ namespace th {
             const int p = w.grid.idx(6, 4);
             const std::vector<int> body = lineFrom(w, p, 3, 4);
             placeWorm(w, p, 0, makeGenome({ T_STORAGE }, 5, Moves::Never), body);   // H S S S T: 5 tiles
-            setEnergy(w, w.orgs[0], 3 * 5 + 2);                                     // share 3 per tile, remainder 2
+            setHealth(w, w.orgs[0], 1u, { 1, 1, 1, 1, 1 });                          // 5 units of health ...
+            setEnergy(w, w.orgs[0], 3 * 5 + 2 - 5);                                 // ... + 12 energy: share 3 per tile, remainder 2
             const int64_t outBefore = w.energyOut();
             w.kill(w.orgs[0]);
             check(s, w.grid.food[size_t(p)] == 4 && w.grid.food[size_t(body[0])] == 4 && w.grid.food[size_t(body[1])] == 3
                      && w.grid.food[size_t(body[2])] == 3 && w.grid.food[size_t(body[3])] == 3 && w.energyOut() == outBefore
                      && w.orgs[0].energy == 0 && w.validate().empty(),
-                  "a death splits the energy evenly over the body's tiles, remainder head-first, destroying nothing", w.validate());
+                  "a death splits energy plus hp evenly over the body's tiles, remainder head-first, destroying nothing", w.validate());
         }
         {
             World one = makeEater(10, 0, Tune::FOOD_MAX);                           // full head on a full tile
             World two = makeEater(10, 0, Tune::FOOD_MAX);
             for (int d = 0; d < 6; ++d) setFood(two, size_t(two.grid.neighbor(55, d)), Tune::FOOD_MAX);
-            const int held = one.orgs[0].energy;
+            const int held = one.orgs[0].energy + one.orgs[0].hp[0];
             one.kill(one.orgs[0]);
             two.kill(two.orgs[0]);
             const int ring1 = one.grid.neighbor(55, 0), ring2 = two.grid.neighbor(two.grid.neighbor(55, 0), 0);
@@ -751,7 +756,7 @@ namespace th {
             World w(1, 1);                                                          // one tile: nowhere to overflow to
             w.spawn(0, Genome());
             setFood(w, 0, Tune::FOOD_MAX);
-            const int held = w.orgs[0].energy;
+            const int held = w.orgs[0].energy + w.orgs[0].hp[0];
             w.kill(w.orgs[0]);
             check(s, w.flows.outSpill == held && w.validate().empty(),
                   "only when every tile is full is the leftover destroyed, booked as spill", w.validate());

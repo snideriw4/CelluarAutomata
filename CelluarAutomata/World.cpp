@@ -15,13 +15,21 @@
 // ==================================================================== 2. energy ledger
 
 int64_t World::totalEnergy() const {
-    return wormEnergy() + foodEnergy();
+    return wormEnergy() + healthEnergy() + foodEnergy();
 }
 
 int64_t World::wormEnergy() const {
     int64_t sum = 0;
     for (uint32_t id : living)
         if (orgs[id - 1].alive) sum += orgs[id - 1].energy;
+    return sum;
+}
+
+int64_t World::healthEnergy() const {
+    int64_t sum = 0;
+    for (uint32_t id : living)
+        if (orgs[id - 1].alive)
+            for (int h : orgs[id - 1].hp) sum += h;
     return sum;
 }
 
@@ -103,7 +111,7 @@ bool World::spawn(int cellIdx, const Genome& g) {
     o.genome = g;
     o.facing = int(rng() % 6);
     o.body.push_back(cellIdx);
-    o.hp.assign(1, Tune::SEGMENT_HP[T_HEAD]);
+    o.hp.assign(1, Tune::NEWBORN_HP);            // health is energy: booked below with the endowment (I15)
     o.tailless = true;                           // a lone head has no tail (I3)
     o.parentId = 0;                              // spawned: no parent, generation 0 (I16)
     o.generation = 0;
@@ -114,7 +122,7 @@ bool World::spawn(int cellIdx, const Genome& g) {
     o.color = founderColor(uint32_t(orgs.size() + 1));             // its id once pushed (I1)
     o.familyId = foundFamily(uint32_t(orgs.size() + 1), g, o.color, 0);   // a root family (I20)
     o.energy = Tune::NEWBORN_ENERGY;
-    flows.inSpawn += Tune::NEWBORN_ENERGY;
+    flows.inSpawn += Tune::NEWBORN_ENERGY + Tune::NEWBORN_HP;
     orgs.push_back(o);
     living.push_back(uint32_t(orgs.size()));     // the largest id: stays ascending (I19)
     retype(orgs.back(), uint32_t(orgs.size()));
@@ -136,7 +144,7 @@ void World::layEgg(size_t parentIndex, int cell, int egg) {
     child.facing = int(rng() % 6);               // draw: facing
     child.genome.mutate(rng);                    // draws: mutation
     child.body.push_back(cell);
-    child.hp.assign(1, Tune::SEGMENT_HP[T_HEAD]);
+    child.hp.assign(1, Tune::NEWBORN_HP);        // paid by the parent below (I15)
     child.tailless = true;                       // a lone head has no tail (I3)
     child.parentId = uint32_t(parentIndex + 1);
     child.generation = orgs[parentIndex].generation + 1;
@@ -166,7 +174,7 @@ void World::layEgg(size_t parentIndex, int cell, int egg) {
     }
 
     Organism& parent = orgs[parentIndex];        // not used after push_back (I2)
-    parent.energy -= egg + Tune::LAY_COST;       // the egg's energy moves; LAY_COST is destroyed
+    parent.energy -= egg + Tune::NEWBORN_HP + Tune::LAY_COST;   // egg and head hp move to the child; LAY_COST is destroyed
     flows.outLay += Tune::LAY_COST;
     parent.lastLaidTick = tick;
     ++births;
@@ -219,8 +227,9 @@ void World::kill(Organism& o, DeathCause cause) {
 }
 
 void World::returnEnergyToTiles(Organism& o) {
-    const int pool = std::max(0, o.energy);
+    int pool = std::max(0, o.energy);
     o.energy = 0;
+    for (int& h : o.hp) { pool += std::max(0, h); h = 0; }   // health is energy (I15)
     if (pool == 0) return;
     const int n = int(o.body.size());
     if (n == 0) {                                // should not happen; keep the ledger exact anyway
@@ -420,6 +429,7 @@ bool World::payFromHealth(Organism& o, uint32_t id, int amount) {
         const size_t last = o.hp.size() - 1;
         const int take = std::min(amount, o.hp[last]);
         o.hp[last] -= take;
+        o.energy += take;                            // health is energy: it moves, nothing is booked (I15)
         amount -= take;
         hpStarved += uint64_t(take);
         if (o.hp[last] > 0) break;                   // this segment holds: the debt is paid
@@ -561,7 +571,7 @@ void World::applyMove(Organism& o, uint32_t id, const Intent& in) {
         else            o.hp.insert(o.hp.end() - 1, Tune::growHp(added));
         o.tailless = false;
         o.energy -= cost;
-        flows.outGrow += cost;
+        flows.outGrow += cost - Tune::growHp(added);   // the rest now lives in the new segment's hp (I15)
         ++segmentsGrown;
         o.lastGrowTick = tick;
     }
@@ -576,7 +586,9 @@ void World::applyDamage() {
     for (uint32_t id : living) {
         const size_t i = id - 1;
         if (!orgs[i].alive || id >= damage.size() || damage[id] <= 0) continue;
-        orgs[i].hp[0] -= damage[id];
+        const int removed = std::min(damage[id], orgs[i].hp[0]);
+        orgs[i].hp[0] -= removed;
+        flows.outDamage += removed;                                     // hp is energy (I15); K1c makes it meat
         if (orgs[i].hp[0] <= 0) kill(orgs[i], DeathCause::Combat);      // head destroyed (for now: the whole worm)
         else                    retype(orgs[i], id);
     }
@@ -623,7 +635,11 @@ void World::metabolismPhase() {
         const int owedAgility = agilityCost(o);
         const int owedMove = moveCost(o) * steps;
         terrainCharged += int64_t(moveCost(o) - moveCostFor(int(o.body.size()), moverCount(o))) * steps;   // all paid (I18)
-        // Energy pays upkeep -> ageing -> agility -> movement, as far as it goes.
+        // Health first makes up any shortfall (hp moves into energy); then energy pays
+        // upkeep -> ageing -> agility -> movement, as far as it goes.
+        const int owed = owedUpkeep + owedAge + owedAgility + owedMove;
+        const int energyAlone = o.energy;
+        const bool headLeft = o.energy >= owed || payFromHealth(o, id, owed - o.energy);
         int left = o.energy;
         const int payUpkeep = std::min(owedUpkeep, left);    left -= payUpkeep;
         const int payAge = std::min(owedAge, left);          left -= payAge;
@@ -634,11 +650,10 @@ void World::metabolismPhase() {
         flows.outAgility += payAgility;
         flows.outMove += payMove;
         o.energy = left;
-        movesOnCredit += uint64_t(owedMove - payMove);       // always 0 (I18)
-        // Health pays the rest; the worm starves only if its head runs out.
-        const int unpaid = (owedUpkeep - payUpkeep) + (owedAge - payAge) + (owedAgility - payAgility) + (owedMove - payMove);
-        if (unpaid > 0 && !payFromHealth(o, id, unpaid)) {
-            kill(o, DeathCause::Starved);                     // energy is 0: nothing goes back to the tiles
+        // Movement is paid last, so whatever energy alone could not cover falls on it first: always 0 (I18).
+        movesOnCredit += uint64_t(std::min(owedMove, std::max(0, owed - energyAlone)));
+        if (!headLeft) {                                      // the head ran out: every hp was spent paying
+            kill(o, DeathCause::Starved);                     // energy and hp are 0: nothing goes back to the tiles
             ++starvations;
         }
     }
@@ -658,7 +673,7 @@ void World::healPhase() {
         int points = std::min({ int(o.genome.healRate), full - health, affordable });
         if (points <= 0) continue;
         o.energy -= points * Tune::HEAL_ENERGY_PER_HP;
-        flows.outHeal += int64_t(points) * Tune::HEAL_ENERGY_PER_HP;
+        flows.outHeal += int64_t(points) * (Tune::HEAL_ENERGY_PER_HP - 1);   // 1 per point moves into hp (I15)
         hpHealed += uint64_t(points);
         for (size_t i = 0; i < o.hp.size() && points > 0; ++i) {                      // head first
             const int give = std::min(points, segmentMaxHp(o, int(i)) - o.hp[i]);       // up to its own maximum
@@ -684,7 +699,7 @@ void World::layPhase() {
         if (int(p.body.size()) < int(g.matureLength)) continue;                  // not mature
         if (tick - p.lastLaidTick < g.layInterval) continue;                      // cooldown
         if (p.energy * 100 < int(g.layThreshold) * energyCapacity(p)) continue;  // not full enough
-        if (p.energy - egg - Tune::LAY_COST < 1) continue;                        // cannot afford it
+        if (p.energy - egg - Tune::NEWBORN_HP - Tune::LAY_COST < 1) continue;     // cannot afford it
 
         int freeTiles[6];
         int nFree = 0;
@@ -1155,7 +1170,7 @@ namespace {
     std::string checkLedger(const World& w) {
         const EnergyFlows& f = w.flows;
         for (int64_t c : { f.inSpawn, f.inSeed, f.inProduction, f.inExternal, f.outUpkeep, f.outAge, f.outAgility,
-                           f.outMove, f.outGrow, f.outLay, f.outHeal, f.outSpill, f.outExternal })
+                           f.outMove, f.outGrow, f.outLay, f.outHeal, f.outDamage, f.outSpill, f.outExternal })
             if (c < 0)
                 return "energy flow counters are negative (in " + to_string(w.energyIn()) + ", out " + to_string(w.energyOut()) + ") (I15)";
         const int64_t held = w.totalEnergy(), booked = w.energyIn() - w.energyOut();

@@ -680,10 +680,11 @@ namespace th {
         w.setTerrain(t);
         const size_t k = placeWorm(w, center, 0, makeGenome({ T_MOVER }, 1, Moves::Never));
         setEnergy(w, w.orgs[k], 3000);
+        const int held = 3000 + w.orgs[k].hp[0];                                    // its reserve and its health (I15)
         w.kill(w.orgs[k]);
         int ring = w.grid.food[size_t(center)];
         for (int d = 0; d < 6; ++d) ring += w.grid.food[size_t(w.grid.neighbor(center, d))];
-        check(s, ring == 0 && w.foodEnergy() == 3000 && w.flows.outSpill == 0 && w.validate().empty(),
+        check(s, ring == 0 && w.foodEnergy() == held && w.flows.outSpill == 0 && w.validate().empty(),
             "a worm dying on 0% tiles puts its energy past them onto the nearest tiles with room", w.validate());
     }
 
