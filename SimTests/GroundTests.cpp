@@ -728,8 +728,9 @@ namespace th {
     }
 
     /**
-     * moveCostFor with footing: 0 is the old formula; each 100% adds TERRAIN_SEGMENT_COST; the term rounds
-     * toward zero; smooth ground lowers the cost but never below MOVE_COST_MIN.
+     * moveCostFor with footing: 0 is the old formula; each 100% adds TERRAIN_SEGMENT_COST on top of the body's
+     * own (floored) cost, so movers cannot cancel it; the term rounds toward zero; smooth ground lowers the
+     * cost but never below MOVE_COST_MIN.
      */
     static void testTerrainCostFormula(Stats& s) {
         const int c = Tune::TERRAIN_SEGMENT_COST;
@@ -740,8 +741,12 @@ namespace th {
         const bool toward = World::moveCostFor(4, 0, 1) == World::moveCostFor(4, 0, 0) + c / 100
             && World::moveCostFor(4, 0, -1) == std::max(Tune::MOVE_COST_MIN, base - c / 100);
         const bool floor = World::moveCostFor(4, 0, -100000) == Tune::MOVE_COST_MIN;
-        check(s, plain && rough && toward && floor,
-            "footing adds TERRAIN_SEGMENT_COST per 100%, rounds toward zero, and smooth ground stops at MOVE_COST_MIN");
+        // Movers cannot cancel terrain: a body already at the floor still pays the whole surcharge on top of it.
+        const bool movers = World::moveCostFor(4, 4, 0) == Tune::MOVE_COST_MIN
+            && World::moveCostFor(4, 4, 200) == Tune::MOVE_COST_MIN + 2 * c;
+        check(s, plain && rough && toward && floor && movers,
+            "footing adds TERRAIN_SEGMENT_COST per 100% on top of the body's cost (movers cannot cancel it), "
+            "rounds toward zero, and smooth ground stops at MOVE_COST_MIN");
     }
 
     /**

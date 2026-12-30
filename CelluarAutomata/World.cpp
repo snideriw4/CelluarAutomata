@@ -363,9 +363,12 @@ int World::moveCost(const Organism& o) const {
 }
 
 int World::moveCostFor(int length, int movers, int footing) {
-    return std::max(Tune::MOVE_COST_MIN,
-        Tune::MOVE_COST_BASE + (length / Tune::MOVE_DRAG_SEGMENTS) * Tune::MOVE_DRAG_COST - Tune::MOVER_REDUCTION * movers
-        + Tune::TERRAIN_SEGMENT_COST * footing / 100);                 // rounds toward zero either way
+    // Movers lower the body's own cost, down to the floor; terrain is added after that, so movers cannot
+    // cancel it. Smooth ground (negative footing) can lower the total, but not below the floor either.
+    const int body = std::max(Tune::MOVE_COST_MIN,
+        Tune::MOVE_COST_BASE + (length / Tune::MOVE_DRAG_SEGMENTS) * Tune::MOVE_DRAG_COST - Tune::MOVER_REDUCTION * movers);
+    const int terrain = Tune::TERRAIN_SEGMENT_COST * footing / 100;   // rounds toward zero either way
+    return std::max(Tune::MOVE_COST_MIN, body + terrain);
 }
 
 int World::footingOf(const Organism& o) const {

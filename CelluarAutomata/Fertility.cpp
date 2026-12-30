@@ -83,6 +83,8 @@ namespace Fert {
     //     connected at the Calibrate size) unless the map is meant to be split.
     namespace {
         constexpr Layer FERT = Layer::Fertility, CAP = Layer::FoodCap, ROUGH = Layer::Roughness, ROCK = Layer::Rock;
+        /** Archipelago's sea roughness (percent). Islands subtract it again, so island land stays at 0 %. */
+        constexpr int SEA_ROUGH = 175;
 
         /** @brief A region covering the whole map: sets that layer's map-wide value (base + delta). */
         Region everywhere(int delta, Layer layer) { return rect(0, 0, 1000, 1000, delta, layer); }
@@ -208,15 +210,15 @@ namespace Fert {
             //      expensive and hungry; island size sets how many can live there. Two big islands are rings.
             { "Archipelago", 5,{                           // sea fertility 5 (islands 205: ~90 % of production)
                 everywhere(-70, CAP),                       // sea: shallow                -> 30 %
-                everywhere(+250, ROUGH),                    // sea: costly to cross        -> +250 %
-                // islands: center x, center y, radius (of the height)
-                disc(150, 250, 120, +200, FERT), disc(150, 250, 120, +170, CAP), disc(150, 250, 120, -250, ROUGH),
-                disc(420, 180,  90, +200, FERT), disc(420, 180,  90, +170, CAP), disc(420, 180,  90, -250, ROUGH),
-                disc(750, 220, 160, +200, FERT), disc(750, 220, 160, +170, CAP), disc(750, 220, 160, -250, ROUGH),
-                disc(280, 700, 140, +200, FERT), disc(280, 700, 140, +170, CAP), disc(280, 700, 140, -250, ROUGH),
-                disc(560, 560,  75, +200, FERT), disc(560, 560,  75, +170, CAP), disc(560, 560,  75, -250, ROUGH),
-                disc(850, 720, 100, +200, FERT), disc(850, 720, 100, +170, CAP), disc(850, 720, 100, -250, ROUGH),
-                disc(500, 880,  60, +200, FERT), disc(500, 880,  60, +170, CAP), disc(500, 880,  60, -250, ROUGH),
+              everywhere(+SEA_ROUGH, ROUGH),              // sea: costly to cross        -> +SEA_ROUGH %
+              // islands: center x, center y, radius (of the height)
+                disc(150, 250, 120, +200, FERT), disc(150, 250, 120, +170, CAP), disc(150, 250, 120, -SEA_ROUGH, ROUGH),
+                disc(420, 180,  90, +200, FERT), disc(420, 180,  90, +170, CAP), disc(420, 180,  90, -SEA_ROUGH, ROUGH),
+                disc(750, 220, 160, +200, FERT), disc(750, 220, 160, +170, CAP), disc(750, 220, 160, -SEA_ROUGH, ROUGH),
+                disc(280, 700, 140, +200, FERT), disc(280, 700, 140, +170, CAP), disc(280, 700, 140, -SEA_ROUGH, ROUGH),
+                disc(560, 560,  75, +200, FERT), disc(560, 560,  75, +170, CAP), disc(560, 560,  75, -SEA_ROUGH, ROUGH),
+                disc(850, 720, 100, +200, FERT), disc(850, 720, 100, +170, CAP), disc(850, 720, 100, -SEA_ROUGH, ROUGH),
+                disc(500, 880,  60, +200, FERT), disc(500, 880,  60, +170, CAP), disc(500, 880,  60, -SEA_ROUGH, ROUGH),
                 //   island land: fertility 205, capacity 200 %, roughness 0 %
                 disc(750, 220, 35, +1, ROCK),               // rock cores: the two biggest islands are rings
                 disc(280, 700, 35, +1, ROCK),
@@ -235,10 +237,10 @@ namespace Fert {
                 disc(392, 663, 35, +1, ROCK), disc(347, 500, 35, +1, ROCK), disc(392, 337, 35, +1, ROCK),
                 disc(500, 270, 35, +1, ROCK), disc(608, 337, 35, +1, ROCK),
                 // wells: small, fairly fertile and deep
-                disc(120, 150, 35, +120, FERT), disc(120, 150, 35, +260, CAP),   // -> 128, 300 %
-                disc(880, 150, 35, +120, FERT), disc(880, 150, 35, +260, CAP),
-                disc(120, 850, 35, +120, FERT), disc(120, 850, 35, +260, CAP),
-                disc(880, 850, 35, +120, FERT), disc(880, 850, 35, +260, CAP),
+                disc(120, 150, 50, +120, FERT), disc(120, 150, 50, +260, CAP),   // -> 128, 300 %
+                disc(880, 150, 50, +120, FERT), disc(880, 150, 50, +260, CAP),
+                disc(120, 850, 50, +120, FERT), disc(120, 850, 50, +260, CAP),
+                disc(880, 850, 50, +120, FERT), disc(880, 850, 50, +260, CAP),
             } },
 
             // ---- Delta: rich, deep, sticky marsh cut by three poor, smooth channels with rough banks. Sluggish

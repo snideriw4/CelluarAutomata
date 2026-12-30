@@ -72,14 +72,15 @@ constexpr int growHp(int type) {
 }
 
 // ==================================================================== 5. movement and contests (World::rollSteps, moveRounds, resolvePhase)
-// Each step costs max(MOVE_COST_MIN, MOVE_COST_BASE + (length / MOVE_DRAG_SEGMENTS) x MOVE_DRAG_COST - MOVER_REDUCTION x movers
-//                     + TERRAIN_SEGMENT_COST x footing / 100)
-//             footing = the summed roughness (percent) under the body at ROLL.
+// Each step costs max(MOVE_COST_MIN, body + TERRAIN_SEGMENT_COST x footing / 100), where
+//   body    = max(MOVE_COST_MIN, MOVE_COST_BASE + (length / MOVE_DRAG_SEGMENTS) x MOVE_DRAG_COST - MOVER_REDUCTION x movers)
+//   footing = the summed roughness (percent) under the body at ROLL.
+// Movers lower only the body part: they make a worm cheaper to move, not better on rough ground.
 inline constexpr int   MOVE_COST_BASE     = 300;
 inline constexpr int   MOVE_DRAG_SEGMENTS = 1;      // every this many segments ...
 inline constexpr int   MOVE_DRAG_COST     = 50;    // ... add this much
 inline constexpr int   MOVER_REDUCTION    = 150;    // each mover segment takes off this much
-inline constexpr int   MOVE_COST_MIN      = 10;
+inline constexpr int   MOVE_COST_MIN      = 50;
 inline constexpr int   TERRAIN_SEGMENT_COST = MOVE_DRAG_COST;   // a segment on 100% rough ground adds this to each step
 // (one more segment's drag); scaled by roughness, negative on smooth ground
 inline constexpr float EXTRA_STEP_CHANCE  = 0.25f;  // each mover's independent chance of one more step per tick

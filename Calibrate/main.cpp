@@ -43,11 +43,11 @@ struct Config {
     int rescueBelow = 20;               // ... but only while fewer than this many worms are alive (0 = always inject)
     int ticks = 20000;                 // ticks per run (a run also stops at extinction)
     int every = 250;                   // ticks per census row
-    int seeds = 3;                     // runs per map, seeds firstSeed, firstSeed+1, ...
+    int seeds = 5;                     // runs per map, seeds firstSeed, firstSeed+1, ...
     uint32_t firstSeed = 1000;
     int infantAge = 50;                // deaths younger than this many ticks are infant deaths
-    std::string maps = "all";          // "all", or preset names separated by commas
-    std::string out = "calibration_M5.csv";
+    std::string maps = "Uniform,Delta,Valleys,Archipelago";          // "all", or preset names separated by commas
+    std::string out = "calibration_M5-V2.csv";
     std::string families = "auto";     // family tree CSV: "auto" (out + _families), "none", or a file name
     int validate = 0;                  // run World::validate() every this many ticks; 0 = never
 };

@@ -335,9 +335,10 @@ struct World {
     /** @brief moveCostFor(length, moverCount, o.footing): the cost of each step this tick. */
     int moveCost(const Organism& o) const;
     /**
-     * @brief max(MOVE_COST_MIN, MOVE_COST_BASE + (length / MOVE_DRAG_SEGMENTS) x MOVE_DRAG_COST - MOVER_REDUCTION x movers
-     *        + TERRAIN_SEGMENT_COST x footing / 100). The terrain term rounds toward zero; the floor applies to the total,
-     *        so smooth ground never makes a step cheaper than MOVE_COST_MIN.
+     * @brief max(MOVE_COST_MIN, body + TERRAIN_SEGMENT_COST x footing / 100), where body = max(MOVE_COST_MIN,
+     *        MOVE_COST_BASE + (length / MOVE_DRAG_SEGMENTS) x MOVE_DRAG_COST - MOVER_REDUCTION x movers).
+     *        Movers only lower the body part, so they cannot cancel rough ground; smooth ground lowers the total
+     *        but never below MOVE_COST_MIN. The terrain term rounds toward zero.
      */
     static int moveCostFor(int length, int movers, int footing = 0);
     /** @brief Sum of grid.roughness over the cells of o's body (percent): what ROLL stores in o.footing. */
