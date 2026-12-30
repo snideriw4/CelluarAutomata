@@ -4,13 +4,14 @@
  *        `every` ticks, and writes one CSV row per window to a file, plus a one-line summary per run.
  *
  * Settings: the defaults in Config below, overridable with key=value arguments, 
- *           e.g. Calibrate ticks=5000 every=250 seeds=2 map=Islands out=islands.csv validate=100
- * Keys: width height worms warmup inject injectEvery rescueBelow ticks every seeds firstSeed infantAge map out families validate.
+ *           e.g. Calibrate ticks=5000 every=250 seeds=2 maps=Valleys,Oasis out=test.csv validate=100
+ * Keys: width height worms warmup inject injectEvery rescueBelow ticks every seeds firstSeed infantAge maps out families validate.
+ * Maps: maps=all (the default) runs every preset in list order; maps=A,B,C runs those, in the order given
+ *       (names as in Fert::presets(), case-sensitive, no spaces). map= is accepted as the same key.
  * Family tree: at the end of each run every family record (alive or extinct) is written to a second CSV, by default
  *              `out` with "_families" before ".csv" (families=none to skip, or families=name.csv).
  * Injection: every injectEvery ticks, spawnRandom(inject) more worms; with rescueBelow > 0, only while fewer
  *            than rescueBelow worms are alive (a rescue for a dying population that leaves healthy ones alone).
- *            map=all runs every preset.
  *
  * Every column is declared once in makeColumns() as a name plus a function, so the header and the
  * rows cannot drift apart. Rates are per tick, averaged over the window since the previous row.
@@ -18,6 +19,7 @@
  * Simulation layer only (no raylib). Dependencies: World, Census, Fertility, Tuning.
  * Determinism: seeds are fixed, so a run repeats exactly on the same build (I11).
  */
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -44,7 +46,7 @@ struct Config {
     int seeds = 3;                     // runs per map, seeds firstSeed, firstSeed+1, ...
     uint32_t firstSeed = 1000;
     int infantAge = 50;                // deaths younger than this many ticks are infant deaths
-    std::string map = "all";           // a preset name, or "all"
+    std::string maps = "all";          // "all", or preset names separated by commas
     std::string out = "calibration_Tune3_V2.csv";
     std::string families = "auto";     // family tree CSV: "auto" (out + _families), "none", or a file name
     int validate = 0;                  // run World::validate() every this many ticks; 0 = never
@@ -195,7 +197,7 @@ static bool parseArgs(int argc, char** argv, Config& cfg) {
         else if (key == "seeds")     cfg.seeds = n;
         else if (key == "firstSeed") cfg.firstSeed = uint32_t(std::strtoul(val.c_str(), nullptr, 10));
         else if (key == "infantAge") cfg.infantAge = n;
-        else if (key == "map")       cfg.map = val;
+        else if (key == "maps" || key == "map") cfg.maps = val;
         else if (key == "out")       cfg.out = val;
         else if (key == "families")  cfg.families = val;
         else if (key == "validate")  cfg.validate = n;
@@ -207,6 +209,37 @@ static bool parseArgs(int argc, char** argv, Config& cfg) {
         return false;
     }
     return true;
+}
+
+/**
+ * @brief Turn the maps= value into the presets to run: "all" is every preset in list order; otherwise
+ *        comma-separated names, run in the order given (a repeated name runs twice).
+ * @return false, after printing the unknown names and the available ones, if any name is not a preset
+ *         or the list is empty. Called by: main.
+ */
+static bool selectMaps(const std::string& spec, std::vector<const Fert::Map*>& out) {
+    const std::vector<Fert::Map>& all = Fert::presets();
+    if (spec == "all") {
+        for (const Fert::Map& m : all) out.push_back(&m);
+        return true;
+    }
+    std::string unknown;
+    size_t from = 0;
+    while (from <= spec.size()) {
+        const size_t comma = std::min(spec.find(',', from), spec.size());
+        const std::string name = spec.substr(from, comma - from);
+        from = comma + 1;
+        if (name.empty()) continue;
+        const Fert::Map* found = nullptr;
+        for (const Fert::Map& m : all) if (m.name == name) found = &m;
+        if (found) out.push_back(found);
+        else unknown += (unknown.empty() ? "" : ", ") + name;
+    }
+    if (unknown.empty() && !out.empty()) return true;
+    std::string names;
+    for (const Fert::Map& m : all) names += (names.empty() ? "" : ",") + m.name;
+    std::printf("%s; the presets are: %s\n", unknown.empty() ? "maps= is empty" : ("no preset named " + unknown).c_str(), names.c_str());
+    return false;
 }
 
 /** @brief Write one CSV line: either the header (window == nullptr) or the values for `window`. */
@@ -309,7 +342,7 @@ static bool runOne(const Config& cfg, const Fert::Map& map, uint32_t seed,
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     const Census& c = prev;                      // the last row written
     const double n = c.alive > 0 ? double(c.alive) : 1.0;
-    std::printf("  %-8s seed %-5u tick %6llu  alive %5d (peak %5d @%6llu)  births %6llu  deaths %6llu "
+    std::printf("  %-11s seed %-5u tick %6llu  alive %5d (peak %5d @%6llu)  births %6llu  deaths %6llu "
         "(starved %llu, combat %llu, infant %lld)  lineages %3d (top %3.0f%%)  families %4d of %5llu (%llu splits)  gen %4u  "
         "M/S/D/O/X/- %3.0f/%3.0f/%3.0f/%3.0f/%3.0f/%3.0f%%  injected %lld  %s  %.1fs\n",
         map.name.c_str(), seed, (unsigned long long)c.tick, c.alive, peakAlive, (unsigned long long)peakTick,
@@ -328,14 +361,12 @@ int main(int argc, char** argv) {
     Config cfg;
     if (!parseArgs(argc, argv, cfg)) {
         std::printf("usage: Calibrate [width=] [height=] [worms=] [warmup=] [inject=] [injectEvery=] [rescueBelow=] "
-            "[ticks=] [every=] [seeds=] [firstSeed=] [infantAge=] [map=Name|all] [out=file.csv] [families=auto|none|file.csv] [validate=N]\n");
+            "[ticks=] [every=] [seeds=] [firstSeed=] [infantAge=] [maps=Name|all] [out=file.csv] [families=auto|none|file.csv] [validate=N]\n");
         return 1;
     }
 
     std::vector<const Fert::Map*> maps;
-    for (const Fert::Map& m : Fert::presets())
-        if (cfg.map == "all" || m.name == cfg.map) maps.push_back(&m);
-    if (maps.empty()) { std::printf("no preset named '%s'\n", cfg.map.c_str()); return 1; }
+    if (!selectMaps(cfg.maps, maps)) return 1;
 
     std::ofstream csv(cfg.out);
     if (!csv) { std::printf("cannot open '%s' for writing\n", cfg.out.c_str()); return 1; }

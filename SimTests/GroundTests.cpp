@@ -7,7 +7,8 @@
  *   B. Diffusion: the heat-equation step (exact flows, edges, food under worms), conservation and
  *      the maximum principle, the rounding dead zone, and the diffusion interval.
  *   C. Fertility: normalization (I17), degenerate maps, and drops that follow fertility.
- *   D. Maps: region shapes, stacking and clamping, and the preset list.
+ *   D. Maps: region shapes, stacking and clamping, the preset list, the layers each preset uses, and that
+ *      every preset's open ground is connected.
  *   E. Terrain: the four map layers, setTerrain (I21), rock on the ground (seeding, production,
  *      diffusion, spreading) and rock as an obstacle (spawning, moving).
  *   F. Food capacity per tile (I14): seeding, drops, diffusion, spreading and death respect each
@@ -302,25 +303,104 @@ namespace th {
         bool unique = !p.empty() && p[0].name == "Uniform";
         for (size_t i = 0; i < p.size(); ++i)
             for (size_t j = i + 1; j < p.size(); ++j) unique = unique && !p[i].name.empty() && p[i].name != p[j].name;
-        check(s, unique, "the preset list starts with Uniform and every name is non-empty and unique");
+        bool plain = true;                                       // Calibrate's maps= list splits on commas
+        for (const Fert::Map& m : p) plain = plain && m.name.find_first_of(" ,") == std::string::npos;
+        check(s, unique && plain, "the preset list starts with Uniform; names are non-empty, unique and free of spaces and commas");
 
         std::string bad;
-        const int sizes[2][2] = { { 30, 20 }, { 60, 40 } };
+        const int sizes[3][2] = { { 30, 20 },{ 60, 40 },{ 225, 150 } };
         for (const Fert::Map& m : p)
             for (const auto& sz : sizes) {
                 World w(sz[0], sz[1]);
-                const bool set = w.setFertility(Fert::rasterize(m, sz[0], sz[1]));
+                const bool set = w.setTerrain(Fert::rasterizeTerrain(m, sz[0], sz[1]));
                 if (!set || !w.validate().empty() || w.buildFertilityPrefix() != (m.name == "Uniform"))
                     bad += m.name + " at " + std::to_string(sz[0]) + "x" + std::to_string(sz[1]) + "; ";
             }
-        check(s, bad.empty(), "every preset gives a valid map at 30x20 and 60x40, uniform only for Uniform", bad);
+        check(s, bad.empty(), "every preset installs a valid terrain at 30x20, 60x40 and 225x150, uniform only for Uniform", bad);
 
         const Fert::Map* oasis = nullptr;
         for (const Fert::Map& m : p) if (m.name == "Oasis") oasis = &m;
         World w(60, 40);
-        if (oasis) w.setFertility(Fert::rasterize(*oasis, 60, 40));
-        check(s, oasis && w.grid.fertility[size_t(w.grid.idx(30, 20))] > HexGrid::FERTILITY_MEAN && w.grid.fertility[0] < HexGrid::FERTILITY_MEAN,
-              "Oasis exists, with its center above the mean and its corner below");
+        if (oasis) w.setTerrain(Fert::rasterizeTerrain(*oasis, 60, 40));
+        const size_t center = size_t(w.grid.idx(30, 20));
+        check(s, oasis && w.grid.fertility[center] > HexGrid::FERTILITY_MEAN && w.grid.fertility[0] < HexGrid::FERTILITY_MEAN
+            && w.grid.foodCap[center] < Tune::FOOD_MAX && w.grid.roughness[0] < 0 && w.openTiles < 60 * 40,
+            "Oasis exists: a rich but thin center, a smooth desert corner, and some rock");
+    }
+
+    /** @brief Which layers a preset is expected to use. */
+    struct PresetLayers { const char* name; bool fertility, capacity, roughness, rock; };
+
+    /**
+     * Every preset uses the layers it is meant to (at the Calibrate size): Uniform none, every other at least
+     * two. A preset missing from the table fails, so a new map must be added here; a map commented out of
+     * the list is simply not checked.
+     */
+    static void testPresetLayers(Stats& s) {
+        static const PresetLayers expected[] = {
+            //  name           fertility capacity roughness rock
+            { "Uniform",      false,    false,   false,    false },
+            { "Valleys",      false,    true,    true,     true },
+            { "Archipelago",  true,     true,    true,     true },
+            { "Oasis",        true,     true,    true,     true },
+            { "Delta",        true,     true,    true,     false },
+            { "Ecotone",      true,     true,    true,     false },
+            { "Labyrinth",    true,     true,    true,     true },
+            { "Patchwork",    true,     true,    true,     false },
+        };
+        const int W = 225, H = 150;
+        std::string bad;
+        for (const Fert::Map& m : Fert::presets()) {
+            const PresetLayers* e = nullptr;
+            for (const PresetLayers& x : expected) if (m.name == x.name) e = &x;
+            if (!e) { bad += m.name + ": not in the table; "; continue; }
+            World w(W, H);
+            w.setTerrain(Fert::rasterizeTerrain(m, W, H));
+            bool fert = false, cap = false, rough = false, rock = false;
+            uint32_t first = 0;
+            bool seen = false;
+            for (size_t i = 0; i < w.grid.type.size(); ++i) {
+                if (w.grid.isRock(i)) { rock = true; continue; }
+                if (!seen) { first = w.grid.fertility[i]; seen = true; }
+                fert = fert || w.grid.fertility[i] + 1 < first || w.grid.fertility[i] > first + 1;   // rounding leaves +-1
+                cap = cap || w.grid.foodCap[i] != Tune::FOOD_MAX;
+                rough = rough || w.grid.roughness[i] != 0;
+            }
+            const int used = int(fert) + int(cap) + int(rough) + int(rock);
+            if (fert != e->fertility || cap != e->capacity || rough != e->roughness || rock != e->rock
+                || (m.name != "Uniform" && used < 2))
+                bad += m.name + " uses fertility/capacity/roughness/rock " + std::to_string(fert) + std::to_string(cap)
+                + std::to_string(rough) + std::to_string(rock) + "; ";
+        }
+        check(s, bad.empty(), "every preset uses the layers it is meant to (two or more, except Uniform)", bad);
+    }
+
+    /**
+     * Every preset's open ground is one connected area at the Calibrate size (225x150): walls and outcrops
+     * may slow worms down, but no pass, doorway or ring interior is sealed off from the rest.
+     * Islands count as connected: the sea between them is open (only rough), so this is about rock alone.
+     */
+    static void testPresetsConnected(Stats& s) {
+        const int W = 225, H = 150;
+        std::string bad;
+        for (const Fert::Map& m : Fert::presets()) {
+            World w(W, H);
+            w.setTerrain(Fert::rasterizeTerrain(m, W, H));
+            std::vector<uint8_t> seen(w.grid.type.size(), 0);
+            std::vector<int> queue;
+            for (size_t i = 0; i < seen.size() && queue.empty(); ++i)
+                if (!w.grid.isRock(i)) { queue.push_back(int(i)); seen[i] = 1; }
+            for (size_t head = 0; head < queue.size(); ++head)
+                for (int d = 0; d < 6; ++d) {
+                    const int n = w.grid.neighbor(queue[head], d);
+                    if (n < 0 || seen[size_t(n)] || w.grid.isRock(size_t(n))) continue;
+                    seen[size_t(n)] = 1;
+                    queue.push_back(n);
+                }
+            if (int(queue.size()) != w.openTiles)
+                bad += m.name + ": " + std::to_string(w.openTiles - int(queue.size())) + " open tiles cut off; ";
+        }
+        check(s, bad.empty(), "every preset's open ground is connected at 225x150 (no sealed chamber, pass or ring)", bad);
     }
 
     // =================================================================================
@@ -344,8 +424,7 @@ namespace th {
     /**
      * rasterizeTerrain: each region changes only its own layer, from that layer's base (fertility Map::base,
      * capacity 100, roughness 0, rock 0); rock is where its sum is above 0, so a -1 region carves a gap in a
-     * +1 wall; values clamp to their storage types; rasterize() is exactly the fertility layer; and every
-     * preset is (for now) rock-free, at 100% capacity and 0 roughness, so existing maps are unchanged.
+     * +1 wall; values clamp to their storage types; rasterize() is exactly the fertility layer.
      */
     static void testTerrainLayers(Stats& s) {
         using Fert::Layer;
@@ -380,15 +459,6 @@ namespace th {
         bool clamped = true;
         for (size_t i = 0; i < 25; ++i) clamped = clamped && clamp.foodCap[i] == 0 && clamp.roughness[i] == 32767 && clamp.rock[i] == 0;
         check(s, clamped, "capacity floors at 0, roughness clamps to int16_t, and a negative rock sum is open ground");
-
-        std::string changed;
-        for (const Fert::Map& p : Fert::presets()) {
-            const Fert::Terrain pt = Fert::rasterizeTerrain(p, 30, 20);
-            bool plain = true;
-            for (size_t i = 0; i < pt.rock.size(); ++i) plain = plain && pt.rock[i] == 0 && pt.foodCap[i] == 100 && pt.roughness[i] == 0;
-            if (!plain) changed += p.name + "; ";
-        }
-        check(s, changed.empty(), "the presets have no rock, 100% capacity and 0 roughness (M1 changes no map)", changed);
     }
 
     /**
@@ -748,6 +818,8 @@ namespace th {
         testRegionShapes(s);
         testPresets(s);
         testTerrainLayers(s);
+        testPresetLayers(s);
+        testPresetsConnected(s);
         testSetTerrain(s);
         testRockGround(s);
         testRockBlocks(s);

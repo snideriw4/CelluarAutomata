@@ -72,8 +72,11 @@ namespace Fert {
 
     /**
      * @brief The built-in maps, in the order the driver cycles them. Index 0 is always "Uniform".
+     *        Uniform, Valleys, Archipelago, Oasis, Delta, Ecotone, Labyrinth, Patchwork; each one's
+     *        purpose and hand-tuning notes are with its definition in Fertility.cpp. Names have no
+     *        spaces, so Calibrate's maps= list needs no quoting.
      * Built once on first call; the returned reference stays valid for the whole program.
-     * Called by: main (L2c), tests.
+     * Called by: main (map selection), Calibrate, tests.
      */
     const std::vector<Map>& presets();
 
