@@ -35,12 +35,12 @@ namespace th {
      * Twelve seeds covering every combination used below (small and large grids, fed and starving,
      * normal and crowded, mid-run respawns and clears), each run 800 ticks and validated after every
      * change. No validation may fail. Across the soak, worms must have eaten, grown (and paid for every
-     * segment: outGrow at least segmentsGrown x the cheapest growth, less the hp it puts into the segment), laid eggs and fought, and nothing
+     * segment: outGrow at least segmentsGrown x the cheapest growth, less the hp and biomass it puts into the segment), laid eggs and fought, and nothing
      * may be booked as an external edit.
      */
     static void testSoak(Stats& s) {
-        int cheapest = INT_MAX;                    // the least growth books to outGrow: its cost less the hp it puts in the segment (I15)
-        for (int t = T_MOVER; t <= T_TAIL; ++t) cheapest = std::min(cheapest, Tune::GROW_COST[t] - Tune::growHp(t));
+        int cheapest = INT_MAX;                    // the least growth books to outGrow: its cost less the hp and biomass it puts in the segment
+        for (int t = T_MOVER; t <= T_TAIL; ++t) cheapest = std::min(cheapest, Tune::GROW_COST[t] - Tune::growHp(t) - Tune::biomassFor(t));
         long validations = 0;
         int64_t eaten = 0, grown = 0, births = 0, contests = 0;
         bool clean = true, paid = true, untouched = true;
@@ -117,6 +117,9 @@ namespace th {
         const std::vector<Corruption> cases = {
             // ---- bodies and the grid (I3, I5, I6, I8) ----
             { "hp shorter than body",            "but hp has",               [&](World& w) { w.orgs[K].hp.pop_back(); } },
+            { "biomass shorter than body",       "but biomass has",          [&](World& w) { w.orgs[K].biomass.pop_back(); } },
+            { "biomass not its type's",          "biomass is",               [&](World& w) { w.orgs[K].biomass[1] += 1; } },
+            { "dead worm keeps biomass",         "still has biomass",        [&](World& w) { w.kill(w.orgs[K]); w.orgs[K].biomass.push_back(1); } },
             { "two segments share a cell",       "already occupied",         [&](World& w) { w.orgs[K].body[1] = w.orgs[K].body[0]; } },
             { "another worm's cell stolen",      stolenExpect,               [&](World& w) { w.orgs[K].body[2] = w.orgs[other].body[0]; } },
             { "segment jumps to a far cell",     "not adjacent",             [&](World& w) { w.orgs[K].body[2] = farCell; } },
@@ -130,7 +133,7 @@ namespace th {
             { "segment at 0 hp",                 "hp > 0",                   [&](World& w) { w.orgs[K].hp[2] = 0; } },
             { "segment hp above its type's max", "hp > 0",                   [&](World& w) { w.orgs[K].hp[1] = w.segmentMaxHp(w.orgs[K], 1) + 1; w.retype(w.orgs[K], uint32_t(K + 1)); } },
             { "single cell not marked tailless", "not marked tailless",      [&](World& w) { Organism& o = w.orgs[K];
-                while (o.body.size() > 1) { w.grid.clearCell(o.body.back()); o.body.pop_back(); o.hp.pop_back(); }
+                while (o.body.size() > 1) { w.grid.clearCell(o.body.back()); o.body.pop_back(); o.hp.pop_back(); o.biomass.pop_back(); }
                 o.tailless = false; w.retype(o, uint32_t(K + 1)); } },
             { "tailless flag without shedding",  "genome expects",           [&](World& w) { w.orgs[K].tailless = true; } },
             { "orphan occupied cell",            "no living organism owns",  [&](World& w) { w.grid.type[size_t(emptyCell)] = T_MOVER; } },

@@ -37,7 +37,7 @@ template <class T> struct GeneRange {
 inline constexpr int SEGMENT_HP[] = {    0, 1500,  600, 1000, 1500,  600, 1000 };  // hp: damage it takes, credit against starvation; each hp holds 1 energy (World I15)
 inline constexpr int CAPACITY[]   = {    0, 5000, 1000, 6000, 1000, 500, 1500 };
 inline constexpr int UPKEEP[]     = {    0,  200,  150,  100,  150,  50,    0 };  // energy it costs per tick
-inline constexpr int GROW_COST[]  = {    0,    0, 1000, 2000, 1000, 1500, 1000 };  // energy to grow it (the head is never grown)
+inline constexpr int GROW_COST[]  = {    0,  500, 1000, 2000, 1000, 1500, 1000 };  // energy to grow it (the head is never grown)
 inline constexpr int ATTACK[]     = {    0,    0,    0,    0,    0,  200,    0 };  // collision damage it deals
 inline constexpr int DEFENSE[]    = {    0,    0,    0,    0,  100,    0,    0 };  // collision damage it blocks
 
@@ -63,7 +63,11 @@ inline constexpr int ROUGHNESS_MAX = 1000;     // roughest ground
 // ==================================================================== 4. birth and growth (World::spawn, applyMove)
 inline constexpr int GROW_RESERVE = 1000; // energy a worm must still hold after paying GROW_COST
 inline constexpr int GROW_HP_PERCENT = 30;   // a grown segment starts at this % of its SEGMENT_HP; healing fills the rest
-
+inline constexpr int BIOMASS_PERCENT = 50;  // share of a segment's GROW_COST kept in the body as biomass (World I22)
+// Biomass a segment of `type` holds for its whole life: GROW_COST[type] x BIOMASS_PERCENT / 100 (rounded down).
+// Of a growth's cost, growHp goes into the new segment's hp, this into its biomass, and only the rest is spent
+// (outGrow). Biomass never heals or drains; it returns to the ground when the segment is shed or the worm dies.
+constexpr int biomassFor(int type) { return GROW_COST[type] * BIOMASS_PERCENT / 100; }
 // hp a newly grown segment of `type` starts with: ceil(SEGMENT_HP[type] x GROW_HP_PERCENT / 100), at least 1.
 constexpr int growHp(int type) {
     const int hp = (SEGMENT_HP[type] * GROW_HP_PERCENT + 99) / 100;
@@ -118,7 +122,12 @@ inline constexpr int AGILITY_DECAY_SLOWDOWN     = 2;            // agility fades
 inline constexpr int AGE_COST_CAP = 1000000;      // overflow guard, far beyond what any worm can pay
 
 // ==================================================================== 9. reproduction and mutation (World::layPhase, Genome::mutate)
-inline constexpr int   LAY_COST      = 5000;    // energy lost per egg, on top of the eggEnergy and NEWBORN_HP handed to the child
+inline constexpr int   LAY_COST = 4500;    // energy lost per egg, on top of the eggEnergy, NEWBORN_HP and the head's GROW_COST
+// (4500 + the head's 500 keeps the K1a total: 250 of it now lives on as the child's biomass)
+// Everything a parent pays for one egg of `egg` energy: the egg and the head's hp (both move to the child), the head's
+// GROW_COST (its biomass moves too; the rest is spent, outGrow) and LAY_COST (spent, outLay). World::layEgg, layPhase.
+constexpr int eggBill(int egg) { return egg + NEWBORN_HP + GROW_COST[T_HEAD] + LAY_COST; }
+
 inline constexpr float MUTATION_RATE = 0.05f;   // chance that each gene (each pattern slot, each move weight) mutates
 inline constexpr float MUTATION_STEP = 0.05f;   // int gene: step up to max(1, STEP x value); float gene: up to STEP x start[1]
 inline constexpr float SPECIATION_STEPS = 20.0f; // an egg more than this Genome::distance from its family founder's genome leaves the family ...
@@ -252,6 +261,15 @@ constexpr bool growthIsNotACheapHeal() {
 }
 static_assert(growthIsNotACheapHeal(),
     "each growable segment must start within its own hp (I3) and cost at least growHp x HEAL_ENERGY_PER_HP");
+// Biomass is part of the growth cost: the segment's hp and biomass together never exceed what growing it costs.
+static_assert(BIOMASS_PERCENT >= 0 && BIOMASS_PERCENT <= 100, "BIOMASS_PERCENT is a percentage");
+constexpr bool biomassFitsTheCost() {
+    if (biomassFor(T_HEAD) > GROW_COST[T_HEAD]) return false;
+    for (int t = T_MOVER; t <= T_TAIL; ++t)
+        if (growHp(t) + biomassFor(t) > GROW_COST[t]) return false;
+    return true;
+}
+static_assert(biomassFitsTheCost(), "each segment's starting hp plus its biomass must fit within its GROW_COST");
 
 // ---- 5. movement and contests ----
 static_assert(MOVE_COST_BASE >= 0 && MOVE_DRAG_SEGMENTS >= 1 && MOVE_DRAG_COST >= 0 && MOVER_REDUCTION >= 0 && MOVE_COST_MIN >= 0,
@@ -285,7 +303,7 @@ static_assert(double(AGILITY.limit[1])* AGILITY_UPKEEP <= double(AGILITY_DECAY_S
 // ---- 9. reproduction and mutation ----
 static_assert(LAY_COST >= 0, "laying cost cannot be negative");
 static_assert(LAY_MIN_AGE >= 0, "the minimum laying age cannot be negative");
-static_assert(CAPACITY[T_HEAD] + CAPACITY[T_TAIL] >= LAY_COST + EGG_ENERGY.limit[0] + NEWBORN_HP + 1,
+static_assert(CAPACITY[T_HEAD] + CAPACITY[T_TAIL] >= eggBill(EGG_ENERGY.limit[0]) + 1,
     "a head with its tail must be able to afford the smallest egg, or no worm short of a longer body can ever breed");
 static_assert(SPECIATION_STEPS >= 0.0f, "the speciation distance cannot be negative");
 static_assert(SPECIATION_JOIN_STEPS >= 0.0f && SPECIATION_JOIN_STEPS <= SPECIATION_STEPS,

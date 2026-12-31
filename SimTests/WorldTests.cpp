@@ -334,7 +334,7 @@ namespace th {
     // =================================================================================
 
     /**
-     * spawn/spawnRandom: a newborn holds NEWBORN_ENERGY and a head at NEWBORN_HP, both booked as spawn energy; a spawn on an occupied
+     * spawn/spawnRandom: a newborn holds NEWBORN_ENERGY and a head at NEWBORN_HP with its biomass, all booked as spawn energy; a spawn on an occupied
      * tile fails and creates nothing; spawned worms are generation 0 with no parent, born (and last
      * laid) on the current tick (I16); spawnRandom stops when the grid is full, never overlapping.
      */
@@ -343,8 +343,9 @@ namespace th {
         for (int t = 0; t < 3; ++t) w.step();               // spawn on a tick other than 0
         const bool first = w.spawn(55, Genome()), again = w.spawn(55, Genome());
         check(s, first && !again && w.orgs.size() == 1 && w.orgs[0].hp == std::vector<int>{ Tune::NEWBORN_HP }
-              && w.flows.inSpawn == Tune::NEWBORN_ENERGY + Tune::NEWBORN_HP,
-              "a spawn endows NEWBORN_ENERGY and a NEWBORN_HP head, booked as spawn energy; a spawn on an occupied tile fails and creates nothing");
+        && w.orgs[0].biomass == std::vector<int>{ Tune::biomassFor(T_HEAD) }
+        && w.flows.inSpawn == Tune::NEWBORN_ENERGY + Tune::NEWBORN_HP + Tune::biomassFor(T_HEAD),
+            "a spawn endows NEWBORN_ENERGY and a NEWBORN_HP head, booked as spawn energy; a spawn on an occupied tile fails and creates nothing");
 
         w.spawnRandom(3);
         bool lineage = true;
@@ -355,7 +356,7 @@ namespace th {
 
         World crowded(3, 1);
         crowded.spawnRandom(10);                           // only 3 tiles exist
-        check(s, crowded.orgs.size() == 3 && crowded.flows.inSpawn == 3 * (Tune::NEWBORN_ENERGY + Tune::NEWBORN_HP) && crowded.validate().empty(),
+        check(s, crowded.orgs.size() == 3 && crowded.flows.inSpawn == 3 * (Tune::NEWBORN_ENERGY + Tune::NEWBORN_HP + Tune::biomassFor(T_HEAD)) && crowded.validate().empty(),
               "spawnRandom fills a 3-tile grid with exactly 3 worms and stops, each endowment booked once", crowded.validate());
     }
 
@@ -586,7 +587,8 @@ namespace th {
         placeWorm(w, a0, 4, makeGenome({ T_OFFENSE }, 7, Moves::Straight), lineFrom(w, a0, 0, 6));
         w.orgs[0].genome.agility = 10.0f; 
         setHp(w, w.orgs[0], 1u, 0, std::min(w.orgs[0].hp[0], w.attackPower(w.orgs[1]) - w.defensePower(w.orgs[0])));   // W's head is already worn down that far
-        const int held = w.orgs[0].energy + w.orgs[0].hp[1] + w.orgs[0].hp[2];     // its reserve and the rest of its health (I15)
+        const int held = w.orgs[0].energy + w.orgs[0].hp[1] + w.orgs[0].hp[2]      // its reserve, the rest of its health (I15)
+            + w.orgs[0].biomass[0] + w.orgs[0].biomass[1] + w.orgs[0].biomass[2];   // and all its biomass (I22)
         check(s, w.attackPower(w.orgs[1]) - w.defensePower(w.orgs[0]) >= w.orgs[0].hp[0], "setup: A's collision is lethal to W's head");
         setBudget(w, { 2, 1 });
         w.moveRounds();

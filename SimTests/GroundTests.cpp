@@ -680,7 +680,7 @@ namespace th {
         w.setTerrain(t);
         const size_t k = placeWorm(w, center, 0, makeGenome({ T_MOVER }, 1, Moves::Never));
         setEnergy(w, w.orgs[k], 3000);
-        const int held = 3000 + w.orgs[k].hp[0];                                    // its reserve and its health (I15)
+        const int held = 3000 + w.orgs[k].hp[0] + w.orgs[k].biomass[0];             // its reserve, health and biomass (I15, I22)
         w.kill(w.orgs[k]);
         int ring = w.grid.food[size_t(center)];
         for (int d = 0; d < 6; ++d) ring += w.grid.food[size_t(w.grid.neighbor(center, d))];

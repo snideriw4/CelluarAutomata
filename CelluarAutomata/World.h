@@ -65,7 +65,7 @@
  *  I11 Randomness.  Everything random comes from rng. Never two rng-consuming calls in one
  *                   argument list. A seed replays only on the same compiler + library.
  *  I12 Validation.  validate() is this list made executable: I1, I3-I6, I8 (no shared
- *                   cells), I9 (facing), I10, I13-I21 and the deaths / starvations / births
+ *                   cells), I9 (facing), I10, I13-I22 and the deaths / starvations / births
  *                   counters. Change it in the same commit as any invariant.
  *  I13 Energy.      Alive: 0 <= energy <= energyCapacity(); dead: 0. A worm at 0 energy lives:
  *                   what it cannot pay comes from health, and it starves when its head hits 0 hp.
@@ -77,8 +77,9 @@
  *                   0 <= foodAccum < FOOD_DROP.
  *  I15 Ledger.      totalEnergy() == energyIn() - energyOut(), always. Energy is created or
  *                   destroyed only by booking it in `flows`; otherwise it only moves (worm <->
- *                   tile, tile <-> tile, parent -> egg, reserve <-> health). Health is energy:
- *                   every hp of a living worm holds 1 unit (healthEnergy).
+ *                   tile, tile <-> tile, parent -> egg, reserve <-> health, reserve -> biomass ->
+ *                   tile). Health is energy: every hp of a living worm holds 1 unit (healthEnergy);
+ *                   so is biomass (biomassEnergy, I22).
  *  I16 Lineage.     Every organism: parentId 0 (spawned, generation 0) or < its own id
  *                   (generation = parent's + 1). birthTick <= lastLaidTick, lastAteTick <= tick.
  *                   Alive: deathTick 0, cause Alive; dead: another cause and
@@ -110,6 +111,10 @@
  *                   Open cells have roughness in ROUGHNESS_MIN..ROUGHNESS_MAX. openTiles is the
  *                   number of non-rock cells, at least 1. Only setTerrain places or removes rock and
  *                   writes foodCap and roughness; clear() keeps them.
+ *  I22 Biomass.     Alive: biomass.size() == body.size(), and each segment's biomass is exactly
+ *                   Tune::biomassFor(its type): set when the segment is grown (or, for a head, born),
+ *                   never changed after, and returned to the ground when the segment is shed or the
+ *                   worm dies. Dead: empty. Biomass is energy (I15, biomassEnergy).
  * =============================================================================
  */
 
@@ -121,7 +126,7 @@
   */
 struct EnergyFlows {
     // created
-    int64_t inSpawn = 0;        // newborn endowment: NEWBORN_ENERGY + NEWBORN_HP (spawn)
+    int64_t inSpawn = 0;        // newborn endowment: NEWBORN_ENERGY + NEWBORN_HP + biomassFor(T_HEAD) (spawn)
     int64_t inSeed = 0;         // starting food (seedFood)
     int64_t inProduction = 0;   // food drops (environmentPhase)
     int64_t inExternal = 0;     // ledger-safe hand edits (tests, tools)
@@ -130,8 +135,9 @@ struct EnergyFlows {
     int64_t outAgility = 0;     // agility upkeep (metabolismPhase), likewise
     int64_t outAge = 0;         // ageing surcharge + maintenance (metabolismPhase, HP3), likewise
     int64_t outMove = 0;        // movement (metabolismPhase); always paid from energy (I18)
-    int64_t outGrow = 0;        // growing segments, less the hp the new segment holds (applyMove)
-    int64_t outLay = 0;         // LAY_COST per egg (layEgg); the egg's energy and NEWBORN_HP move
+    int64_t outGrow = 0;        // growing segments, less the hp and biomass the new segment holds (applyMove; a
+                                // newborn head's GROW_COST less its biomass, layEgg)
+    int64_t outLay = 0;         // LAY_COST per egg (layEgg); the egg's energy, NEWBORN_HP and head biomass move
     int64_t outHeal = 0;        // HEAL_ENERGY_PER_HP - 1 per hp healed: the hp itself holds the rest (healPhase)
     int64_t outDamage = 0;      // hp destroyed by contest damage (applyDamage); TEMPORARY: becomes meat (K1c)
     int64_t outSpill = 0;       // a dead worm's energy that fit on no tile (world full)
@@ -166,12 +172,14 @@ struct World {
 
     int64_t energyIn() const { return flows.totalIn(); }      // all energy ever created
     int64_t energyOut() const { return flows.totalOut(); }    // all energy ever destroyed
-    /** @brief wormEnergy() + healthEnergy() + foodEnergy(); must equal energyIn() - energyOut(). O(living + w*h). */
+    /** @brief wormEnergy() + healthEnergy() + biomassEnergy() + foodEnergy(); must equal energyIn() - energyOut(). O(living + w*h). */
     int64_t totalEnergy() const;
     /** @brief Sum of living worms' energy (their reserves). */
     int64_t wormEnergy() const;
     /** @brief Sum of living worms' hp: health is energy, 1 unit per hp (I15). */
     int64_t healthEnergy() const;
+    /** @brief Sum of living worms' biomass (I15, I22). */
+    int64_t biomassEnergy() const;
     /** @brief Sum of food on all tiles. */
     int64_t foodEnergy() const;
 
@@ -220,7 +228,7 @@ struct World {
     // ==================================================================== 6. population: birth, death, families
     /**
      * @brief Spawn a single-cell worm on `cellIdx` (unchecked range) with genome `g`.
-     * @return false if the cell is occupied. Otherwise orgs.back(): NEWBORN_ENERGY and a head at NEWBORN_HP (both flows.inSpawn),
+     * @return false if the cell is occupied. Otherwise orgs.back(): NEWBORN_ENERGY and a head at NEWBORN_HP holding biomassFor(T_HEAD) (all flows.inSpawn),
      *         generation 0, no parent, born now, colored founderColor(id), founding a root family (I20).
      * Draws: facing. @warning May reallocate orgs (I2); never during step().
      */
@@ -234,10 +242,11 @@ struct World {
 
     /**
      * @brief Lay one egg of `egg` energy from orgs[parentIndex] on the empty `cell`.
-     * @pre   The parent qualifies (layPhase); 1 <= egg <= the head's capacity; energy - egg - NEWBORN_HP - LAY_COST >= 1.
-     * @post  The child: the parent's genome mutated, generation + 1, born now, energy egg, head hp NEWBORN_HP.
-     *        The parent pays egg + NEWBORN_HP (both move to the child) + LAY_COST (flows.outLay) and
-     *        lastLaidTick = tick; births + 1. Family (I20): within SPECIATION_STEPS of its family founder's 
+     * @pre   The parent qualifies (layPhase); 1 <= egg <= the head's capacity; energy - Tune::eggBill(egg) >= 1.
+     * @post  The child: the parent's genome mutated, generation + 1, born now, energy egg, head hp NEWBORN_HP,
+     *        head biomass biomassFor(T_HEAD). The parent pays Tune::eggBill(egg): egg, NEWBORN_HP and the biomass
+     *        move to the child; the rest of the head's GROW_COST (flows.outGrow) and LAY_COST (flows.outLay) are
+     *        spent; lastLaidTick = tick; births + 1. Family (I20): within SPECIATION_STEPS of its family founder's
      *        frozen genome it stays in the family; beyond it, it joins
      *        the living daughter of that family whose founder is nearest, if within SPECIATION_JOIN_STEPS
      *        (ties: lowest id), and otherwise founds a new daughter. Color: childColor with spread COLOR_DRIFT
@@ -270,18 +279,18 @@ struct World {
     static Rgb childColor(Rgb parent, uint32_t id, int spread);
 
     /**
-     * @brief Remove a living worm: its energy and hp back to its tiles, its cells cleared, body and hp emptied,
+     * @brief Remove a living worm: its energy, hp and biomass back to its tiles, its cells cleared, body, hp and biomass emptied,
      *        alive = false, deathTick = tick, deathCause = cause, deaths + 1. Its family loses a living
      *        member; the last one sets extinctTick (I20). The slot stays in orgs (I1).
      */
     void kill(Organism& o, DeathCause cause = DeathCause::External);
 
     /**
-     * @brief Hand a dying worm's energy plus its remaining hp (call before its body is cleared) to its tiles: split evenly,
+     * @brief Hand a dying worm's energy plus its remaining hp and its biomass (call before its body is cleared) to its tiles: split evenly,
      *        the remainder one unit each from the head, each up to its capacity; what a full tile cannot take overflows to the
      *        nearest tiles with room (spreadFood). Only with every tile full is the rest destroyed
      *        (flows.outSpill). 
-     * @post o.energy == 0 and every hp 0.
+     * @post o.energy == 0 and every hp and biomass 0.
      */
     void returnEnergyToTiles(Organism& o);
 
@@ -291,6 +300,13 @@ struct World {
      * @return What could not be placed (0 unless every reachable tile is full).
      */
     int spreadFood(const std::deque<int>& sources, int amount);
+
+    /**
+     * @brief Put `amount` food on `cell` up to its capacity; what does not fit spreads to the nearest tiles with
+     *        room (spreadFood), and only with every tile full is the rest destroyed (flows.outSpill). Deterministic,
+     *        no draws. Called by: payFromHealth (a shed segment's biomass).
+     */
+    void depositFood(int cell, int amount);
 
     /** @brief Drop dead worms from `living`, keeping it ascending (I19). Called first in step(). */
     void pruneLiving();
@@ -385,8 +401,8 @@ struct World {
     /**
      * @brief Move up to `amount` hp into energy, 1 unit per hp, from the last segment toward the head, so the
      *        caller can pay a cost energy alone could not (health is energy: nothing is booked). A segment
-     *        at 0 hp is shed (cell cleared, food kept); the first shed of a tailed worm is its tail,
-     *        making it tailless for good. Counts hpStarved and segmentsShed; no draws.
+     *        at 0 hp is shed (cell cleared, food kept) and its biomass goes onto its tile (depositFood); 
+     *        the first shed of a tailed worm is its tail. Counts hpStarved and segmentsShed; no draws.
      * @return true if paid with the head above 0 (the grid is retyped); false if the head reached 0:
      *         the caller must kill it (Starved) before anything reads it.
      */
@@ -433,7 +449,8 @@ struct World {
      *        GROW_RESERVE after growCost, and the step stays affordable with the grown body (I18).
      *        The new segment's hp starts at growHp(type), inserted before the tail's (a tailless
      *        worm's new tail goes last and clears tailless); of growCost, growHp moves into that 
-     *        hp and the rest goes to flows.outGrow. On later steps the tile being left goes to grazeCells. Then retype().
+     *        hp, biomassFor(type) into its biomass (I22), and the rest goes to flows.outGrow. 
+     *        On later steps the tile being left goes to grazeCells. Then retype().
      * @warning Only for intents that won RESOLVE (I8).
      */
     void applyMove(Organism& o, uint32_t id, const Intent& in);
@@ -480,7 +497,7 @@ struct World {
     /**
      * @brief Each worm alive at the start of the phase lays one egg beside its tail if: age >= LAY_MIN_AGE,
      *        length >= matureLength, layInterval has passed,     
-     *        energy - egg - NEWBORN_HP - LAY_COST >= 1 (egg = min(eggEnergy, head capacity)), and a free tile is
+     *        energy - Tune::eggBill(egg) >= 1 (egg = min(eggEnergy, head capacity)), and a free tile is
      *        next to its tail. Earlier ids pick first; newborns never lay on their birth tick.
      * Draws per egg: the tile, then layEgg's. @warning Reallocates orgs (I2).
      */

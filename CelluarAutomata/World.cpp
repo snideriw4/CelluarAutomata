@@ -15,7 +15,7 @@
 // ==================================================================== 2. energy ledger
 
 int64_t World::totalEnergy() const {
-    return wormEnergy() + healthEnergy() + foodEnergy();
+    return wormEnergy() + healthEnergy() + biomassEnergy() + foodEnergy();
 }
 
 int64_t World::wormEnergy() const {
@@ -30,6 +30,14 @@ int64_t World::healthEnergy() const {
     for (uint32_t id : living)
         if (orgs[id - 1].alive)
             for (int h : orgs[id - 1].hp) sum += h;
+    return sum;
+}
+
+int64_t World::biomassEnergy() const {
+    int64_t sum = 0;
+    for (uint32_t id : living)
+        if (orgs[id - 1].alive)
+            for (int b : orgs[id - 1].biomass) sum += b;
     return sum;
 }
 
@@ -112,6 +120,7 @@ bool World::spawn(int cellIdx, const Genome& g) {
     o.facing = int(rng() % 6);
     o.body.push_back(cellIdx);
     o.hp.assign(1, Tune::NEWBORN_HP);            // health is energy: booked below with the endowment (I15)
+    o.biomass.assign(1, Tune::biomassFor(T_HEAD));   // booked below with the endowment (I22)
     o.tailless = true;                           // a lone head has no tail (I3)
     o.parentId = 0;                              // spawned: no parent, generation 0 (I16)
     o.generation = 0;
@@ -122,7 +131,7 @@ bool World::spawn(int cellIdx, const Genome& g) {
     o.color = founderColor(uint32_t(orgs.size() + 1));             // its id once pushed (I1)
     o.familyId = foundFamily(uint32_t(orgs.size() + 1), g, o.color, 0);   // a root family (I20)
     o.energy = Tune::NEWBORN_ENERGY;
-    flows.inSpawn += Tune::NEWBORN_ENERGY + Tune::NEWBORN_HP;
+    flows.inSpawn += Tune::NEWBORN_ENERGY + Tune::NEWBORN_HP + Tune::biomassFor(T_HEAD);
     orgs.push_back(o);
     living.push_back(uint32_t(orgs.size()));     // the largest id: stays ascending (I19)
     retype(orgs.back(), uint32_t(orgs.size()));
@@ -145,6 +154,7 @@ void World::layEgg(size_t parentIndex, int cell, int egg) {
     child.genome.mutate(rng);                    // draws: mutation
     child.body.push_back(cell);
     child.hp.assign(1, Tune::NEWBORN_HP);        // paid by the parent below (I15)
+    child.biomass.assign(1, Tune::biomassFor(T_HEAD));
     child.tailless = true;                       // a lone head has no tail (I3)
     child.parentId = uint32_t(parentIndex + 1);
     child.generation = orgs[parentIndex].generation + 1;
@@ -174,7 +184,8 @@ void World::layEgg(size_t parentIndex, int cell, int egg) {
     }
 
     Organism& parent = orgs[parentIndex];        // not used after push_back (I2)
-    parent.energy -= egg + Tune::NEWBORN_HP + Tune::LAY_COST;   // egg and head hp move to the child; LAY_COST is destroyed
+    parent.energy -= Tune::eggBill(egg);         // egg, head hp and head biomass move to the child; the rest is spent
+    flows.outGrow += Tune::GROW_COST[T_HEAD] - Tune::biomassFor(T_HEAD);
     flows.outLay += Tune::LAY_COST;
     parent.lastLaidTick = tick;
     ++births;
@@ -216,6 +227,7 @@ void World::kill(Organism& o, DeathCause cause) {
     for (int c : o.body) grid.clearCell(c);
     o.body.clear();
     o.hp.clear();
+    o.biomass.clear();
     o.alive = false;
     o.deathTick = tick;
     o.deathCause = cause;
@@ -230,6 +242,7 @@ void World::returnEnergyToTiles(Organism& o) {
     int pool = std::max(0, o.energy);
     o.energy = 0;
     for (int& h : o.hp) { pool += std::max(0, h); h = 0; }   // health is energy (I15)
+    for (int& b : o.biomass) { pool += b; b = 0; }          // so is biomass (I22); K1c makes it meat
     if (pool == 0) return;
     const int n = int(o.body.size());
     if (n == 0) {                                // should not happen; keep the ledger exact anyway
@@ -273,6 +286,14 @@ int World::spreadFood(const std::deque<int>& sources, int amount) {
         }
     }
     return amount;
+}
+
+void World::depositFood(int cell, int amount) {
+    if (amount <= 0) return;
+    uint16_t& tile = grid.food[size_t(cell)];
+    const int put = std::min(amount, std::max(0, int(grid.foodCap[size_t(cell)]) - int(tile)));   // I14
+    tile = uint16_t(tile + put);
+    if (amount > put) flows.outSpill += spreadFood({ cell }, amount - put);   // nonzero only if every tile is full
 }
 
 void World::pruneLiving() {
@@ -434,9 +455,12 @@ bool World::payFromHealth(Organism& o, uint32_t id, int amount) {
         hpStarved += uint64_t(take);
         if (o.hp[last] > 0) break;                   // this segment holds: the debt is paid
         if (last == 0) return false;                 // the head is spent: the caller kills the worm
-        grid.clearCell(o.body.back());               // shed it; the tile keeps its food (I14)
+        const int shed = o.body.back();
+        grid.clearCell(shed);                        // shed it; the tile keeps its food (I14)
         o.body.pop_back();
         o.hp.pop_back();
+        depositFood(shed, o.biomass.back());         // its biomass goes onto its tile (I22); K1c makes it meat
+        o.biomass.pop_back();
         ++segmentsShed;
         o.tailless = true;                           // the first segment shed is the tail
     }
@@ -567,11 +591,11 @@ void World::applyMove(Organism& o, uint32_t id, const Intent& in) {
         // The new segment starts at growHp of its type (HP1). A tailless worm grows its tail at the back;
         // otherwise the new segment is the one the old tail's position becomes, so its hp goes just
         // before the tail's and the tail keeps its own (HP4).
-        if (o.tailless) o.hp.push_back(Tune::growHp(added));
-        else            o.hp.insert(o.hp.end() - 1, Tune::growHp(added));
+        if (o.tailless) { o.hp.push_back(Tune::growHp(added));              o.biomass.push_back(Tune::biomassFor(added)); }
+        else { o.hp.insert(o.hp.end() - 1, Tune::growHp(added)); o.biomass.insert(o.biomass.end() - 1, Tune::biomassFor(added)); }
         o.tailless = false;
         o.energy -= cost;
-        flows.outGrow += cost - Tune::growHp(added);   // the rest now lives in the new segment's hp (I15)
+        flows.outGrow += cost - Tune::growHp(added) - Tune::biomassFor(added);   // the rest lives in its hp and biomass (I15, I22)
         ++segmentsGrown;
         o.lastGrowTick = tick;
     }
@@ -699,7 +723,7 @@ void World::layPhase() {
         if (int(p.body.size()) < int(g.matureLength)) continue;                  // not mature
         if (tick - p.lastLaidTick < g.layInterval) continue;                      // cooldown
         if (p.energy * 100 < int(g.layThreshold) * energyCapacity(p)) continue;  // not full enough
-        if (p.energy - egg - Tune::NEWBORN_HP - Tune::LAY_COST < 1) continue;     // cannot afford it
+        if (p.energy - Tune::eggBill(egg) < 1) continue;
 
         int freeTiles[6];
         int nFree = 0;
@@ -941,6 +965,7 @@ namespace {
     std::string checkDead(const World& w, const Organism& o, const std::string& who) {
         if (!o.body.empty() || !o.hp.empty()) return who + " is dead but still has body/hp entries (I1/I3)";
         if (o.energy != 0) return who + " is dead but still holds energy " + to_string(o.energy) + " (I13)";
+        if (!o.biomass.empty()) return who + " is dead but still has biomass entries (I22)";
         if (o.deathCause == DeathCause::Alive || o.deathTick < o.birthTick || o.deathTick > w.tick)
             return who + " is dead but has an invalid death record (deathTick " + to_string(o.deathTick) +
                 ", cause " + to_string(int(o.deathCause)) + ") (I16)";
@@ -980,6 +1005,8 @@ namespace {
         if (o.body.empty()) return who + " is alive but has an empty body (I3)";
         if (o.body.size() != o.hp.size())
             return who + ": body has " + to_string(o.body.size()) + " segments but hp has " + to_string(o.hp.size()) + " (I3)";
+        if (o.body.size() != o.biomass.size())
+            return who + ": body has " + to_string(o.body.size()) + " segments but biomass has " + to_string(o.biomass.size()) + " (I22)";
         if (o.body.size() > g.targetLength)
             return who + ": has " + to_string(o.body.size()) + " segments, more than genome.targetLength " + to_string(int(g.targetLength));
         if (o.body.size() == 1 && !o.tailless) return who + " is a single cell not marked tailless (I3)";
@@ -1008,6 +1035,9 @@ namespace {
                     " but genome expects " + to_string(int(expect)) + " (I4/I5)";
             if (w.grid.orgId[size_t(c)] != id)
                 return at + ": grid orgId is " + to_string(w.grid.orgId[size_t(c)]) + ", expected " + to_string(id) + " (I5)";
+            if (o.biomass[size_t(i)] != Tune::biomassFor(expect))
+                return seg + ": biomass is " + to_string(o.biomass[size_t(i)]) + " but its type holds " +
+                to_string(Tune::biomassFor(expect)) + " (I22)";
             const int hp = o.hp[size_t(i)];
             if (hp <= 0 || hp > Tune::SEGMENT_HP[expect])
                 return seg + ": hp is " + to_string(hp) +

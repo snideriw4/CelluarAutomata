@@ -9,7 +9,7 @@
  *     HexGrid.h         flat structure-of-arrays grid + neighbor table
  *     Genome.h/.cpp     heritable body plan and behavior parameters
  *     Organism.h        per-worm state, Intent (a proposed move)
- *     World.h/.cpp      invariants I1-I21 and the tick pipeline (DECIDE -> RESOLVE
+ *     World.h/.cpp      invariants I1-I22 and the tick pipeline (DECIDE -> RESOLVE
  *                       -> APPLY -> EAT -> METABOLISM -> LAY -> ENVIRONMENT)
  *     Fertility.h/.cpp  terrain maps (shaped regions on four layers) and the preset list
  *     Presentation (the only code allowed to include raylib.h)
@@ -196,7 +196,8 @@ int main() {
             hudLines.push_back({ std::format("Contests {}   Deaths {} (starved {})",
                 world.contests, world.deaths, world.starvations), RAYWHITE });
         if (hudOn.energy)
-            hudLines.push_back({ std::format("Food {}   Worms {}   Health {}", world.foodEnergy(), world.wormEnergy(), world.healthEnergy()), RAYWHITE });
+            hudLines.push_back({ std::format("Food {}   Worms {}   Health {}   Biomass {}",
+                world.foodEnergy(), world.wormEnergy(), world.healthEnergy(), world.biomassEnergy()), RAYWHITE });
         if (hudOn.controls) {
             hudLines.push_back({ "Click: spawn | S: spawn 20 | Space: pause | Up/Down: speed | R: clear", GRAY });
             hudLines.push_back({ "Tab: worm view | G: ground view | M: map | H: hide HUD | F1-F5: HUD groups", GRAY });

@@ -38,6 +38,8 @@ struct Organism {
     std::deque<int> body;     // grid indices (positions), head first; shifted on every move (I3)
     std::vector<int> hp;      // hit points per SEGMENT (hp[0] = head), 1..Tune::SEGMENT_HP[its type], same length as body (I3);
                               // each hp holds 1 unit of energy (World I15)
+    std::vector<int> biomass; // energy built into each SEGMENT, Tune::biomassFor(its type), same length as body (I22);
+                              // never heals or drains; returned to the ground when the segment is lost (World I15)
     bool tailless = false;    // has no tail segment: true from birth (a lone head) until its first growth, and again 
                               // after shedding (payFromHealth); always true for a single cell (I3). The next growth adds the tail.
     int facing = 0;           // absolute direction of the last move, 0..5 (I9); random for a newborn

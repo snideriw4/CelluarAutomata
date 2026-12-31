@@ -130,6 +130,22 @@ namespace th {
         w.retype(o, id);
     }
 
+    /**
+     * @brief Give every segment the biomass its type holds (I22), keeping the ledger exact: the change in total biomass
+     *        is booked as external. Call after building or reshaping a body by hand (the vector is resized to the body).
+     */
+    inline void setBiomass(World& w, Organism& o) {
+        int64_t before = 0, after = 0;
+        for (int b : o.biomass) before += b;
+        o.biomass.resize(o.body.size(), 0);
+        const int len = int(o.body.size());
+        for (int i = 0; i < len; ++i) {
+            o.biomass[size_t(i)] = Tune::biomassFor(o.genome.typeAt(i, len, o.tailless));
+            after += o.biomass[size_t(i)];
+        }
+        if (after >= before) w.flows.inExternal += after - before; else w.flows.outExternal += before - after;
+    }
+
     /** @brief setHealth for a single segment i. */
     inline void setHp(World& w, Organism& o, uint32_t id, size_t i, int amount) {
         std::vector<int> hp = o.hp;
@@ -190,6 +206,7 @@ namespace th {
         for (int i = 0; i < int(o.body.size()); ++i) full[size_t(i)] = w.segmentMaxHp(o, i);   // every segment full (HP4)
         o.hp.resize(o.body.size(), 0);                 // the new segments start empty, so setHealth books all their hp
         setHealth(w, o, uint32_t(k + 1), full);        // health is energy: booked as external (I15)
+        setBiomass(w, o);                              // and every segment its biomass (I22), booked the same way
         return k;
     }
 
