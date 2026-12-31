@@ -485,7 +485,7 @@ namespace th {
         for (int i = 0; i < cells; ++i) {
             const size_t c = size_t(i);
             if (i % W == wall) bare = bare && w.grid.isRock(c) && w.grid.food[c] == 0 && w.grid.fertility[c] == 0
-                && w.grid.foodCap[c] == 0 && w.grid.roughness[c] == 0;
+                                      && w.grid.foodCap[c] == 0 && w.grid.roughness[c] == 0 && w.grid.meat[c] == 0;
             else if (openFertility == 0) openFertility = w.grid.fertility[c];
             else uniform = uniform && w.grid.fertility[c] + 1 >= openFertility && w.grid.fertility[c] <= openFertility + 1;
         }
@@ -667,25 +667,31 @@ namespace th {
     }
 
     /**
-     * Spreading and death respect capacity: a worm dying on a 0% tile ringed by 0% tiles leaves none of its
-     * energy there; it all goes to the nearest tiles with room, crossing the 0% ring (unlike rock).
+     * Spreading respects capacity, and meat ignores it: food deposited on a 0% tile ringed by 0% tiles goes past them onto
+     * the nearest tiles with room (depositFood), while a worm dying there leaves its whole carcass on its own tile as meat.
      */
     static void testCapacitySpread(Stats& s) {
         const int W = 9, H = 9;
-        World w(W, H);
         Fert::Terrain t = openTerrain(W, H);
+        World w(W, H);
         const int center = w.grid.idx(4, 4);
         t.foodCap[size_t(center)] = 0;
         for (int d = 0; d < 6; ++d) t.foodCap[size_t(w.grid.neighbor(center, d))] = 0;
         w.setTerrain(t);
-        const size_t k = placeWorm(w, center, 0, makeGenome({ T_MOVER }, 1, Moves::Never));
-        setEnergy(w, w.orgs[k], 3000);
-        const int held = 3000 + w.orgs[k].hp[0] + w.orgs[k].biomass[0];             // its reserve, health and biomass (I15, I22)
-        w.kill(w.orgs[k]);
+        World m = w;                                                                // the same ground, for the death
+        w.flows.inExternal += 3000;                                                 // a hand-made deposit, booked (I15)
+        w.depositFood(center, 3000);
         int ring = w.grid.food[size_t(center)];
         for (int d = 0; d < 6; ++d) ring += w.grid.food[size_t(w.grid.neighbor(center, d))];
-        check(s, ring == 0 && w.foodEnergy() == held && w.flows.outSpill == 0 && w.validate().empty(),
-            "a worm dying on 0% tiles puts its energy past them onto the nearest tiles with room", w.validate());
+        check(s, ring == 0 && w.foodEnergy() == 3000 && w.flows.outSpill == 0 && w.validate().empty(),
+            "food deposited on 0% tiles goes past them onto the nearest tiles with room", w.validate());
+
+        const size_t k = placeWorm(m, center, 0, makeGenome({ T_MOVER }, 1, Moves::Never));
+        setEnergy(m, m.orgs[k], 3000);
+        const int held = 3000 + m.orgs[k].hp[0] + m.orgs[k].biomass[0];             // its reserve, health and biomass (I15, I22)
+        m.kill(m.orgs[k]);
+        check(s, m.grid.meat[size_t(center)] == uint32_t(held) && m.foodEnergy() == 0 && m.validate().empty(),
+            "a worm dying on a 0% tile leaves all of itself there as meat: meat has no capacity", m.validate());
     }
 
     /**

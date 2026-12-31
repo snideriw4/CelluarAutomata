@@ -159,26 +159,20 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
     c.mealGapP90 = percentile(mealGap, 0.90);
     c.windowLifespanMedian = percentile(lifespan, 0.50);
 
-    c.food = w.foodEnergy();
-    c.births = w.births;
-    c.deaths = w.deaths;
-    c.starvations = w.starvations;
-    c.eaten = w.energyEaten;
-    c.segmentsGrown = w.segmentsGrown;
-    c.hpStarved = w.hpStarved; 
-    c.segmentsShed = w.segmentsShed; 
-    c.hpHealed = w.hpHealed;
-    c.stepsRefused = w.stepsRefused;
-    c.wormTicks = w.wormTicks;
-    c.upkeepDiscounted = w.upkeepDiscounted;
-    c.terrainCharged = w.terrainCharged;
-    c.familiesFounded = w.families.size();
+    c.food = w.foodEnergy();                    c.meat = w.meatEnergy();
+    c.births = w.births;                        c.deaths = w.deaths;
+    c.starvations = w.starvations;              c.eaten = w.energyEaten;
+    c.meatEaten = w.meatEaten;                  c.hpDamaged = w.hpDamaged;
+    c.segmentsGrown = w.segmentsGrown;          c.hpStarved = w.hpStarved; 
+    c.segmentsShed = w.segmentsShed;            c.hpHealed = w.hpHealed;                
+    c.stepsRefused = w.stepsRefused;            c.wormTicks = w.wormTicks;
+    c.upkeepDiscounted = w.upkeepDiscounted;    c.terrainCharged = w.terrainCharged;
+    c.familiesFounded = w.families.size();      c.strandedTicks = w.strandedTicks;
     for (const Family& f : w.families) {
         if (f.living <= 0) ++c.familiesExtinct;
         if (f.parentFamily != 0) ++c.familySplits;
         c.familyJoins += f.joined;
     }
-    c.strandedTicks = w.strandedTicks;
     c.flows = w.flows;
     return c;
 }

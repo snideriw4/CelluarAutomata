@@ -90,6 +90,7 @@ static std::vector<Column> makeColumns() {
         { "alive",          [](const Window& x) { return whole(x.now.alive); } },
         { "organisms",      [](const Window& x) { return whole((long long)x.now.organisms); } },
         { "food",           [](const Window& x) { return whole(x.now.food); } },
+        { "meat",           [](const Window& x) { return whole(x.now.meat); } },
         { "births",         [](const Window& x) { return whole((long long)(x.now.births - x.prev.births)); } },
         { "deaths",         [](const Window& x) { return whole(x.now.windowDeaths); } },
         { "starved",        [](const Window& x) { return whole(x.now.windowStarved); } },
@@ -162,6 +163,7 @@ static std::vector<Column> makeColumns() {
         // energy per tick over the window
         { "r_production",   [=](const Window& x) { return num(rate(x, x.now.flows.inProduction, x.prev.flows.inProduction)); } },
         { "r_eaten",        [=](const Window& x) { return num(rate(x, x.now.eaten, x.prev.eaten)); } },
+        { "r_meat_eaten",   [=](const Window& x) { return num(rate(x, x.now.meatEaten, x.prev.meatEaten)); } },
         { "r_upkeep",       [=](const Window& x) { return num(rate(x, x.now.flows.outUpkeep, x.prev.flows.outUpkeep)); } },
         { "r_juvenile",     [=](const Window& x) { return num(rate(x, x.now.upkeepDiscounted, x.prev.upkeepDiscounted)); } },
         { "r_age",          [=](const Window& x) { return num(rate(x, x.now.flows.outAge, x.prev.flows.outAge)); } },
@@ -170,7 +172,7 @@ static std::vector<Column> makeColumns() {
         { "r_terrain",      [=](const Window& x) { return num(rate(x, x.now.terrainCharged, x.prev.terrainCharged)); } },
         { "r_grow",         [=](const Window& x) { return num(rate(x, x.now.flows.outGrow, x.prev.flows.outGrow)); } },
         { "r_heal",         [=](const Window& x) { return num(rate(x, x.now.flows.outHeal, x.prev.flows.outHeal)); } },
-        { "r_damage",       [=](const Window& x) { return num(rate(x, x.now.flows.outDamage, x.prev.flows.outDamage)); } },
+        { "r_damage",       [=](const Window& x) { return num(rate(x, int64_t(x.now.hpDamaged), int64_t(x.prev.hpDamaged))); } },
         { "r_lay",          [=](const Window& x) { return num(rate(x, x.now.flows.outLay, x.prev.flows.outLay)); } },
         { "r_spill",        [=](const Window& x) { return num(rate(x, x.now.flows.outSpill, x.prev.flows.outSpill)); } },
         // growth gate over the window: segments grown

@@ -35,6 +35,9 @@ static Color groundShade(float hue, float sat, float frac) {
 
 /** Food view: green, full at Tune::FOOD_MAX (a tile above 100% capacity stays full). */
 static constexpr float FOOD_HUE = 120.0f;
+/** Meat view: red, on the same scale as food so the two compare directly. */
+static constexpr float MEAT_HUE = 0.0f;
+static constexpr float MEAT_SAT = 0.85f;
 /** Fertility view: blue, full at FERTILITY_FULL_SCALE x the mean (I17). */
 static constexpr float FERTILITY_HUE = 200.0f;
 static constexpr float FERTILITY_SAT = 0.7f;
@@ -54,6 +57,8 @@ static_assert(Tune::ROUGHNESS_MIN < 0, "the smooth half of the roughness view di
 /** Color of open tile i under ground view `ground`. Reads the grid only. */
 static Color groundColor(const HexGrid& g, size_t i, int ground) {
     switch (ground) {
+    case GROUND_MEAT:
+        return groundShade(MEAT_HUE, MEAT_SAT, float(g.meat[i]) / float(Tune::FOOD_MAX));
     case GROUND_FERTILITY:
         return groundShade(FERTILITY_HUE, FERTILITY_SAT, float(g.fertility[i]) / (FERTILITY_FULL_SCALE * float(HexGrid::FERTILITY_MEAN)));
     case GROUND_CAPACITY:

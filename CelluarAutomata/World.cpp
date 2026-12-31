@@ -15,7 +15,7 @@
 // ==================================================================== 2. energy ledger
 
 int64_t World::totalEnergy() const {
-    return wormEnergy() + healthEnergy() + biomassEnergy() + foodEnergy();
+    return wormEnergy() + healthEnergy() + biomassEnergy() + foodEnergy() + meatEnergy();
 }
 
 int64_t World::wormEnergy() const {
@@ -41,6 +41,12 @@ int64_t World::biomassEnergy() const {
     return sum;
 }
 
+int64_t World::meatEnergy() const {
+    int64_t sum = 0;
+    for (uint32_t m : grid.meat) sum += m;
+    return sum;
+}
+
 int64_t World::foodEnergy() const {
     int64_t sum = 0;
     for (uint16_t f : grid.food) sum += f;
@@ -58,7 +64,8 @@ void World::clear() {
     segmentsGrown = 0; births = 0;
     hpStarved = segmentsShed = hpHealed = 0;
     stepsRefused = strandedTicks = movesOnCredit = 0;
-    wormTicks = 0; upkeepDiscounted = 0; terrainCharged = 0;
+    wormTicks = 0; upkeepDiscounted = 0; 
+    terrainCharged = 0; meatEaten = 0; hpDamaged = 0;
 }
 
 void World::step() {
@@ -222,8 +229,35 @@ uint32_t World::nearestDaughter(uint32_t parentFamily, const Genome& g) const {
     return best;
 }
 
+void World::dropMeat(int cell, int amount) {
+    if (amount <= 0) return;
+    grid.meat[size_t(cell)] += uint32_t(amount);
+    grid.meatTick[size_t(cell)] = tick;
+}
+
+void World::dropCarcass(Organism& o) {
+    const int n = int(o.body.size());
+    int reserve = std::max(0, o.energy);
+    o.energy = 0;
+    if (n == 0) {                                // should not happen; keep the ledger exact anyway
+        flows.outSpill += reserve;
+        for (int& h : o.hp) h = 0;
+        for (int& b : o.biomass) b = 0;
+        return;
+    }
+    const int share = reserve / n;
+    const int extra = reserve % n;               // the first `extra` segments get one more unit
+    for (int i = 0; i < n; ++i) {
+        const size_t k = size_t(i);
+        const int amount = share + (i < extra ? 1 : 0) + std::max(0, o.hp[k]) + o.biomass[k];   // all of it energy (I15)
+        o.hp[k] = 0;
+        o.biomass[k] = 0;
+        dropMeat(o.body[k], amount);
+    }
+}
+
 void World::kill(Organism& o, DeathCause cause) {
-    returnEnergyToTiles(o);
+    dropCarcass(o);
     for (int c : o.body) grid.clearCell(c);
     o.body.clear();
     o.hp.clear();
@@ -236,32 +270,6 @@ void World::kill(Organism& o, DeathCause cause) {
         Family& f = families[o.familyId - 1];
         if (--f.living == 0) f.extinctTick = tick;
     }
-}
-
-void World::returnEnergyToTiles(Organism& o) {
-    int pool = std::max(0, o.energy);
-    o.energy = 0;
-    for (int& h : o.hp) { pool += std::max(0, h); h = 0; }   // health is energy (I15)
-    for (int& b : o.biomass) { pool += b; b = 0; }          // so is biomass (I22); K1c makes it meat
-    if (pool == 0) return;
-    const int n = int(o.body.size());
-    if (n == 0) {                                // should not happen; keep the ledger exact anyway
-        flows.outSpill += pool;
-        return;
-    }
-    const int share = pool / n;
-    const int extra = pool % n;                  // the first `extra` segments get one more unit
-    int overflow = 0;
-    for (int i = 0; i < n; ++i) {
-        const int amount = share + (i < extra ? 1 : 0);
-        const size_t c = size_t(o.body[size_t(i)]);
-        uint16_t& tile = grid.food[c];
-        const int put = std::min(amount, std::max(0, int(grid.foodCap[c]) - int(tile)));   // I14
-        tile = uint16_t(tile + put);
-        overflow += amount - put;
-    }
-    if (overflow > 0) overflow = spreadFood(o.body, overflow);   // nearest tiles with room
-    flows.outSpill += overflow;                  // nonzero only if every tile in the world is full
 }
 
 int World::spreadFood(const std::deque<int>& sources, int amount) {
@@ -459,7 +467,7 @@ bool World::payFromHealth(Organism& o, uint32_t id, int amount) {
         grid.clearCell(shed);                        // shed it; the tile keeps its food (I14)
         o.body.pop_back();
         o.hp.pop_back();
-        depositFood(shed, o.biomass.back());         // its biomass goes onto its tile (I22); K1c makes it meat
+        dropMeat(shed, o.biomass.back());            // its biomass is left on its tile as meat (I22, I23)
         o.biomass.pop_back();
         ++segmentsShed;
         o.tailless = true;                           // the first segment shed is the tail
@@ -612,7 +620,8 @@ void World::applyDamage() {
         if (!orgs[i].alive || id >= damage.size() || damage[id] <= 0) continue;
         const int removed = std::min(damage[id], orgs[i].hp[0]);
         orgs[i].hp[0] -= removed;
-        flows.outDamage += removed;                                     // hp is energy (I15); K1c makes it meat
+        hpDamaged += uint64_t(removed);
+        dropMeat(orgs[i].body.front(), removed);                        // the wound's hp is left on the head's tile (I23)
         if (orgs[i].hp[0] <= 0) kill(orgs[i], DeathCause::Combat);      // head destroyed (for now: the whole worm)
         else                    retype(orgs[i], id);
     }
@@ -634,13 +643,18 @@ void World::eatPhase() {
 }
 
 int World::takeBite(Organism& o, size_t tile, int most) {
+    const int room = std::min(most, energyCapacity(o) - o.energy);
+    if (room <= 0) return 0;
+    uint32_t& meat = grid.meat[tile];                        // meat first: a placeholder until diet decides (K2b)
+    const int fromMeat = int(std::min<int64_t>(room, meat));
+    meat -= uint32_t(fromMeat);
     uint16_t& food = grid.food[tile];
-    const int room = energyCapacity(o) - o.energy;
-    const int bite = std::min({ most, int(food), room });
-    if (bite <= 0) return 0;
+    const int fromFood = std::min(room - fromMeat, int(food));
+    food = uint16_t(food - fromFood);
+    const int bite = fromMeat + fromFood;
     o.energy += bite;
-    food = uint16_t(food - bite);
     energyEaten += bite;
+    meatEaten += fromMeat;
     return bite;
 }
 
@@ -817,8 +831,9 @@ bool World::setTerrain(const Fert::Terrain& t) {
     // 2: the grid. Food under new rock is buried (booked as an external flow, I15).
     for (size_t i = 0; i < cells; ++i) {
         if (t.rock[i]) {
-            flows.outExternal += grid.food[i];
+            flows.outExternal += int64_t(grid.food[i]) + grid.meat[i];   // a carcass caught here is buried too (I23)
             grid.food[i] = 0;
+            grid.meat[i] = 0;
             grid.type[i] = T_ROCK;               // owner and hp are already 0: no worm stands here now
             grid.foodCap[i] = 0;
             grid.roughness[i] = 0;
@@ -1149,7 +1164,7 @@ namespace {
         return {};
     }
 
-    /** C: rock bare and open roughness in range (I21); food within its tile's capacity (I14); empty cells clean and occupied cells owned by a living body (I5/I6). */
+    /** C: rock bare and open roughness in range (I21); meat not deposited in the future (I23); food within its tile's capacity (I14); empty cells clean and occupied cells owned by a living body (I5/I6). */
     std::string checkGridSweep(const World& w, const std::vector<uint32_t>& owner) {
         const HexGrid& g = w.grid;
         for (int i = 0; i < g.w * g.h; ++i) {
@@ -1157,13 +1172,15 @@ namespace {
             if (g.isRock(c)) {
                 if (g.orgId[c] != 0 || g.hp[c] != 0 || owner[c] != 0)
                     return cellStr(g, i) + " is rock but has an owner or hp (I21)";
-                if (g.food[c] != 0 || g.fertility[c] != 0 || g.foodCap[c] != 0 || g.roughness[c] != 0)
-                    return cellStr(g, i) + " is rock but has food, fertility, foodCap or roughness (I21)";
+                if (g.food[c] != 0 || g.meat[c] != 0 || g.fertility[c] != 0 || g.foodCap[c] != 0 || g.roughness[c] != 0)
+                    return cellStr(g, i) + " is rock but has food, meat, fertility, foodCap or roughness (I21)";
                 continue;
             }
             if (g.roughness[c] < Tune::ROUGHNESS_MIN || g.roughness[c] > Tune::ROUGHNESS_MAX)
                 return cellStr(g, i) + " has roughness " + to_string(int(g.roughness[c])) + ", outside " +
                 to_string(Tune::ROUGHNESS_MIN) + ".." + to_string(Tune::ROUGHNESS_MAX) + " (I21)";
+            if (g.meatTick[c] > w.tick)
+                return cellStr(g, i) + " has meat deposited at tick " + to_string(g.meatTick[c]) + ", after now (I23)";
             if (g.food[c] > g.foodCap[c])
                 return cellStr(g, i) + " holds food " + to_string(int(g.food[c])) +
                 ", above its capacity " + to_string(int(g.foodCap[c])) + " (I14)";
@@ -1200,7 +1217,7 @@ namespace {
     std::string checkLedger(const World& w) {
         const EnergyFlows& f = w.flows;
         for (int64_t c : { f.inSpawn, f.inSeed, f.inProduction, f.inExternal, f.outUpkeep, f.outAge, f.outAgility,
-                           f.outMove, f.outGrow, f.outLay, f.outHeal, f.outDamage, f.outSpill, f.outExternal })
+                           f.outMove, f.outGrow, f.outLay, f.outHeal, f.outSpill, f.outExternal })
             if (c < 0)
                 return "energy flow counters are negative (in " + to_string(w.energyIn()) + ", out " + to_string(w.energyOut()) + ") (I15)";
         const int64_t held = w.totalEnergy(), booked = w.energyIn() - w.energyOut();
@@ -1233,7 +1250,8 @@ std::string World::validate() const {
     const size_t cells = size_t(grid.w) * size_t(grid.h);   // A: every grid array holds w*h elements
     if (grid.w <= 0 || grid.h <= 0 || grid.type.size() != cells || grid.orgId.size() != cells ||
         grid.hp.size() != cells || grid.food.size() != cells || grid.fertility.size() != cells ||
-        grid.foodCap.size() != cells || grid.roughness.size() != cells)
+        grid.foodCap.size() != cells || grid.roughness.size() != cells || grid.meat.size() != cells || 
+        grid.meatTick.size() != cells)
         return "grid arrays do not all have exactly w*h elements";
 
     std::vector<uint32_t> owner(cells, 0);       // which living worm holds each cell (filled by B)

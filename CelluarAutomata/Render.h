@@ -71,8 +71,8 @@ enum WormView { WORM_TYPE = 0, WORM_FAMILY, WORM_VIEW_COUNT };
 inline constexpr const char* WORM_VIEW_NAMES[] = { "type", "family" };
 
 /** @brief How open tiles are colored, in G order. */
-enum GroundView { GROUND_FOOD = 0, GROUND_FERTILITY, GROUND_CAPACITY, GROUND_ROUGHNESS, GROUND_VIEW_COUNT };
-inline constexpr const char* GROUND_VIEW_NAMES[] = { "food", "fertility", "capacity", "roughness" };
+enum GroundView { GROUND_FOOD = 0, GROUND_MEAT, GROUND_FERTILITY, GROUND_CAPACITY, GROUND_ROUGHNESS, GROUND_VIEW_COUNT };
+inline constexpr const char* GROUND_VIEW_NAMES[] = { "food", "meat", "fertility", "capacity", "roughness" };
 
 /** @brief The current view: one choice on each axis. The driver owns it and cycles each axis with its own key. */
 struct View {
@@ -102,6 +102,7 @@ static_assert(sizeof(GROUND_VIEW_NAMES) / sizeof(GROUND_VIEW_NAMES[0]) == GROUND
  * @param data Per-organism data; WORM_FAMILY reads data.wormColor (may be empty: gray).
  * Ground views (black = none or zero in each):
  *   food      green, brighter with more food, full at Tune::FOOD_MAX (more stays full).
+ *   meat      red, brighter with more meat, full at Tune::FOOD_MAX (more stays full).
  *   fertility blue, full at 2x FERTILITY_MEAN (I17).
  *   capacity  amber, full at 200% of FOOD_MAX (100% is dimmer than full; above 200% stays full).
  *   roughness brown for rough ground, full at 500%; cyan for smooth, full at Tune::ROUGHNESS_MIN; black at 0.

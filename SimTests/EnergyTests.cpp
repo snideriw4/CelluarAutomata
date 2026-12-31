@@ -78,6 +78,33 @@ namespace th {
     }
 
     /**
+     * Meat first (K1c placeholder until diet): a bite takes the tile's meat before its plants, within the same limits
+     * (bite, room); meatEaten counts the meat part, energyEaten the whole.
+     */
+    static void testMeatFirst(Stats& s) {
+        struct Case { const char* name; int bite, meat, food, fromMeat, fromFood; };
+        const Case cases[] = {
+            { "meat covers the bite",      20, 50, 50, 20,  0 },
+            { "meat, then plants",         20,  8, 50,  8, 12 },
+            { "no meat: plants only",      20,  0, 50,  0, 20 },
+            { "meat only",                 20, 50,  0, 20,  0 },
+        };
+        std::string bad;
+        for (const Case& c : cases) {
+            World w = makeEater(c.bite, 100, c.food);
+            w.grid.meat[55] = uint32_t(c.meat);
+            w.flows.inExternal += c.meat;                                         // a hand edit, booked (I15)
+            const int before = w.orgs[0].energy;
+            w.eatPhase();
+            const bool ok = w.orgs[0].energy == before + c.fromMeat + c.fromFood && int(w.grid.meat[55]) == c.meat - c.fromMeat
+                && w.grid.food[55] == c.food - c.fromFood && w.meatEaten == c.fromMeat && w.energyEaten == c.fromMeat + c.fromFood
+                && w.validate().empty();
+            if (!ok) bad += std::string(c.name) + "; ";
+        }
+        check(s, bad.empty(), "a bite takes meat first, then plants, within its size and the worm's room; meatEaten counts the meat", bad);
+    }
+
+    /**
      * Bite scales with length (Tune3): biteFor = biteSize x (100 + BITE_LENGTH_PERCENT x (length - 1)) / 100, rounded
      * down; a lone head bites its gene; bite 0 stays 0; a longer body never bites less.
      */
@@ -509,8 +536,8 @@ namespace th {
             w.metabolismPhase();
             if (spare == 1) lives = o.alive && o.hp[0] == 1 && w.starvations == 0 && w.validate().empty();
             else dies = !o.alive && o.deathCause == DeathCause::Starved && o.deathTick == w.tick && w.starvations == 1
-                && w.deaths == 1 && w.grid.type[55] == T_EMPTY
-                && w.grid.food[55] == Tune::biomassFor(T_HEAD)                 // energy and hp are spent; its biomass is left (I22)
+                && w.deaths == 1 && w.grid.type[55] == T_EMPTY && w.grid.food[55] == 0
+                && w.grid.meat[55] == uint32_t(Tune::biomassFor(T_HEAD))      // energy and hp are spent; its biomass is left as meat
                 && w.validate().empty();
         }
         check(s, dies&& lives, "a worm whose head's hp reaches exactly 0 starves (Starved, tile freed, only its biomass left); with 1 hp to spare it lives");
@@ -584,7 +611,7 @@ namespace th {
 
     /**
      * payFromHealth drains from the last segment toward the head, moving each hp into energy (health is energy:
-     * nothing is booked, I15). A segment at 0 hp is shed: its cell is cleared, its tile keeps its food and gains the segment's biomass (I22), the
+     * nothing is booked, I15). A segment at 0 hp is shed: its cell is cleared, its tile keeps its food and gains the segment's biomass as meat (I22), the
      * first segment shed is the tail (the worm becomes tailless and its new last segment keeps its pattern type)
      * and it stays tailless down to a lone head. Only a spent head returns false.
      */
@@ -615,9 +642,11 @@ namespace th {
             const int tailBiomass = o.biomass.back();
             const int64_t ground = w.foodEnergy();
             const bool paid = w.payFromHealth(o, 1u, c.amount);
+            const bool meat = w.foodEnergy() == ground && w.meatEnergy() == shedBiomass
+                && w.grid.meat[size_t(rest[2])] == uint32_t(c.shed >= 1 ? tailBiomass : 0);
             bool ok = paid == c.paid && o.body.size() == c.length && o.tailless == c.tailless && o.hp.back() == c.lastHp
                 && w.segmentsShed == c.shed && w.hpStarved == uint64_t(c.amount) && o.energy == energy + c.amount && w.energyOut() == out
-                && w.grid.food[size_t(rest[2])] == 30 + (c.shed >= 1 ? tailBiomass : 0) && w.foodEnergy() == ground + shedBiomass;
+                && w.grid.food[size_t(rest[2])] == 30 && meat;
             if (paid) {
                 ok = ok && w.validate().empty();
                 if (c.shed >= 1) ok = ok && w.grid.type[size_t(rest[2])] == T_EMPTY;
@@ -625,7 +654,7 @@ namespace th {
             }
             if (!ok) bad += std::string(c.name) + "; ";
         }
-        check(s, bad.empty(), "health drains tail-first into energy, nothing booked; emptied segments are shed (tile keeps its food and gets the segment's biomass), the tail first; tailless from then on; a spent head returns false", bad);
+        check(s, bad.empty(), "health drains tail-first into energy, nothing booked; emptied segments are shed (tile keeps its food and gets the segment's biomass as meat), the tail first; tailless from then on; a spent head returns false", bad);
     }
 
     /**
@@ -726,11 +755,10 @@ namespace th {
     // =================================================================================
 
     /**
-     * kill() returns a dead worm's energy, remaining hp and biomass (all energy, I15, I22) to the ground:
-     * split evenly over its tiles with the remainder
-     * going head-first; what does not fit on a full tile overflows to the nearest tiles with room
-     * (breadth-first, first ring before second); only when every tile in the world is full is the
-     * leftover destroyed, booked as spill.
+     * kill() leaves a dead worm's energy, remaining hp and biomass (all energy, I15, I22) on the ground as meat (I23):
+     * each segment's hp and biomass on its own tile, the reserve split evenly over the tiles with the remainder
+     * going head-first, every tile's meatTick set to now. Meat has no capacity, so nothing overflows, spills or is
+     * destroyed, and the tiles' plant food is untouched.
      */
     static void testDeathReturnsEnergy(Stats& s) {
         {
@@ -738,39 +766,31 @@ namespace th {
             const int p = w.grid.idx(6, 4);
             const std::vector<int> body = lineFrom(w, p, 3, 4);
             placeWorm(w, p, 0, makeGenome({ T_STORAGE }, 5, Moves::Never), body);   // H S S S T: 5 tiles
-            setHealth(w, w.orgs[0], 1u, { 1, 1, 1, 1, 1 });                          // 5 units of health ...
-            setEnergy(w, w.orgs[0], 3 * 5 + 2 - 5);                                 // ... + 12 energy, + the body's biomass (I22)
-            int pool = 3 * 5 + 2;
-            for (int b : w.orgs[0].biomass) pool += b;
-            const int share = pool / 5, extra = pool % 5;                           // the first `extra` tiles get one more
+            setHealth(w, w.orgs[0], 1u, { 1, 2, 3, 4, 5 });                          // different hp per segment ...
+            setEnergy(w, w.orgs[0], 3 * 5 + 2);                                     // ... and 17 energy: share 3 per tile, remainder 2
+            const Organism before = w.orgs[0];
             const int64_t outBefore = w.energyOut();
             w.kill(w.orgs[0]);
             const int tiles[5] = { p, body[0], body[1], body[2], body[3] };
             bool split = true;
-            for (int i = 0; i < 5; ++i) split = split && w.grid.food[size_t(tiles[i])] == share + (i < extra ? 1 : 0);
+            for (int i = 0; i < 5; ++i)
+                split = split && w.grid.meat[size_t(tiles[i])] == uint32_t(3 + (i < 2 ? 1 : 0) + before.hp[size_t(i)] + before.biomass[size_t(i)])
+                && w.grid.meatTick[size_t(tiles[i])] == w.tick && w.grid.food[size_t(tiles[i])] == 0;
             check(s, split && w.energyOut() == outBefore && w.orgs[0].energy == 0 && w.orgs[0].biomass.empty() && w.validate().empty(),
-                "a death splits energy, hp and biomass evenly over the body's tiles, remainder head-first, destroying nothing", w.validate());
+                "a death leaves meat: each segment's hp and biomass on its own tile, the reserve split evenly, remainder head-first", w.validate());
         }
         {
-            World one = makeEater(10, 0, Tune::FOOD_MAX);                           // full head on a full tile
-            World two = makeEater(10, 0, Tune::FOOD_MAX);
-            for (int d = 0; d < 6; ++d) setFood(two, size_t(two.grid.neighbor(55, d)), Tune::FOOD_MAX);
-            const int held = one.orgs[0].energy + one.orgs[0].hp[0] + one.orgs[0].biomass[0];
-            one.kill(one.orgs[0]);
-            two.kill(two.orgs[0]);
-            const int ring1 = one.grid.neighbor(55, 0), ring2 = two.grid.neighbor(two.grid.neighbor(55, 0), 0);
-            check(s, one.grid.food[size_t(ring1)] == held && two.grid.food[size_t(ring2)] == held
-                     && one.flows.outSpill == 0 && two.flows.outSpill == 0 && one.validate().empty() && two.validate().empty(),
-                  "energy that does not fit overflows to the first neighbor, or past a full first ring to the second; nothing is destroyed");
-        }
-        {
-            World w(1, 1);                                                          // one tile: nowhere to overflow to
-            w.spawn(0, Genome());
-            setFood(w, 0, Tune::FOOD_MAX);
+            World w = makeEater(10, 0, Tune::FOOD_MAX);                             // a full head on a full tile ...
+            World one(1, 1);                                                        // ... and one in a world with nowhere else to go
+            one.spawn(0, Genome());
+            setFood(one, 0, Tune::FOOD_MAX);
             const int held = w.orgs[0].energy + w.orgs[0].hp[0] + w.orgs[0].biomass[0];
+            const int heldOne = one.orgs[0].energy + one.orgs[0].hp[0] + one.orgs[0].biomass[0];
             w.kill(w.orgs[0]);
-            check(s, w.flows.outSpill == held && w.validate().empty(),
-                  "only when every tile is full is the leftover destroyed, booked as spill", w.validate());
+            one.kill(one.orgs[0]);
+            check(s, w.grid.meat[55] == uint32_t(held) && w.grid.food[55] == Tune::FOOD_MAX && w.flows.outSpill == 0
+                && one.grid.meat[0] == uint32_t(heldOne) && one.flows.outSpill == 0 && w.validate().empty() && one.validate().empty(),
+                "meat has no capacity: the whole carcass stays on its tiles even on full ground, the plants untouched, nothing destroyed");
         }
     }
 
@@ -798,7 +818,7 @@ namespace th {
     void runEnergyTests(Stats& s) {
         std::printf("[energy]\n");
         testBiteRule(s);                     testBiteScalesWithLength(s);
-        testOnlyLivingHeadsEat(s);
+        testOnlyLivingHeadsEat(s);           testMeatFirst(s);
         testEatBeforePaying(s);              testGrowthGate(s);
         testGrowCostFollowsTheNewSegment(s); testCostFormulas(s);
         testMetabolismCharges(s);            testAgilityCost(s);

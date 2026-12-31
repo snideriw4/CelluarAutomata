@@ -9,7 +9,7 @@
  *     HexGrid.h         flat structure-of-arrays grid + neighbor table
  *     Genome.h/.cpp     heritable body plan and behavior parameters
  *     Organism.h        per-worm state, Intent (a proposed move)
- *     World.h/.cpp      invariants I1-I22 and the tick pipeline (DECIDE -> RESOLVE
+ *     World.h/.cpp      invariants I1-I23 and the tick pipeline (DECIDE -> RESOLVE
  *                       -> APPLY -> EAT -> METABOLISM -> LAY -> ENVIRONMENT)
  *     Fertility.h/.cpp  terrain maps (shaped regions on four layers) and the preset list
  *     Presentation (the only code allowed to include raylib.h)
@@ -30,7 +30,7 @@
  *        Right drag   : pan          Mouse wheel : zoom
  *        SPACE        : pause/resume Up/Down     : sim speed
  *        TAB          : cycle the worm view   (WORM_VIEW_NAMES: type -> family)
- *        G            : cycle the ground view (GROUND_VIEW_NAMES: food -> fertility -> capacity -> roughness)
+ *        G            : cycle the ground view (GROUND_VIEW_NAMES: food -> meat -> fertility -> capacity -> roughness)
  *        M            : cycle map (Fert::presets); food stays, except under rock, and worms under rock die
  *        R            : clear world (keeps the map)
  *        H            : hide/show the HUD      F1-F5 : toggle HUD groups (see HudSettings)
@@ -196,8 +196,8 @@ int main() {
             hudLines.push_back({ std::format("Contests {}   Deaths {} (starved {})",
                 world.contests, world.deaths, world.starvations), RAYWHITE });
         if (hudOn.energy)
-            hudLines.push_back({ std::format("Food {}   Worms {}   Health {}   Biomass {}",
-                world.foodEnergy(), world.wormEnergy(), world.healthEnergy(), world.biomassEnergy()), RAYWHITE });
+            hudLines.push_back({ std::format("Food {}   Meat {}   Worms {}   Health {}   Biomass {}",
+                world.foodEnergy(), world.meatEnergy(), world.wormEnergy(), world.healthEnergy(), world.biomassEnergy()), RAYWHITE });
         if (hudOn.controls) {
             hudLines.push_back({ "Click: spawn | S: spawn 20 | Space: pause | Up/Down: speed | R: clear", GRAY });
             hudLines.push_back({ "Tab: worm view | G: ground view | M: map | H: hide HUD | F1-F5: HUD groups", GRAY });

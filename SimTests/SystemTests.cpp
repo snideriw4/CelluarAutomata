@@ -217,6 +217,7 @@ namespace th {
             { "rock with fertility and food",    "is rock but",              [&](World& w) { w.grid.type[size_t(emptyCell)] = T_ROCK; } },
             { "rock under a living worm",        "grid type",                [&](World& w) { w.grid.type[size_t(w.orgs[K].body[1])] = T_ROCK; } },
             { "roughness out of range",          "roughness",                [&](World& w) { w.grid.roughness[size_t(emptyCell)] = int16_t(Tune::ROUGHNESS_MAX + 1); } },
+            { "meat from the future",            "after now",                [&](World& w) { w.grid.meatTick[size_t(emptyCell)] = w.tick + 1; } },
             { "openTiles miscounted",            "openTiles",                [&](World& w) { ++w.openTiles; } },
             { "head type = rock",                "invalid cell type",        [&](World& w) { w.orgs[K].genome.headType = T_ROCK; } },
         };

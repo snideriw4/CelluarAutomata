@@ -44,7 +44,9 @@ inline constexpr int DIRS[2][6][2] = {
  * Terrain: type T_ROCK marks rock (World I21); foodCap (the most food the tile
  *         may hold) and roughness (percent movement surcharge) come from the map.
  *         Only World::setTerrain writes rock, foodCap and roughness.
- * 
+ * Meat:   meat (the dead's energy lying on each tile: no capacity, never diffuses, never on
+ *         rock) and meatTick (the tick of the last deposit on the tile); see World I23.
+ *  
  * @note All arrays always hold exactly w*h elements. Never resize them after
  *       construction.
  * Used by: World (owns it), cellColor/drawGrid (read-only), main (hover/spawn).
@@ -58,6 +60,8 @@ struct HexGrid {
     std::vector<uint32_t> fertility;  // share of food production; average tile == FERTILITY_MEAN (I17); kept by clear()
     std::vector<uint16_t> foodCap;    // most food the tile may hold (I14): FOOD_MAX unless the map says otherwise; 0 on rock (I21); kept by clear()
     std::vector<int16_t>  roughness;  // percent movement surcharge per segment on the tile; 0 on rock (I21); kept by clear()
+    std::vector<uint32_t> meat;       // energy of the dead on each tile (I23): no capacity, no diffusion; NOT cleared by clearCell
+    std::vector<uint64_t> meatTick;   // tick of the tile's last meat deposit (I23); 0 = never
 
     /** Fertility of an average tile. A tile at 2 * FERTILITY_MEAN gets twice the average production. */
     static constexpr uint32_t FERTILITY_MEAN = 1000;
@@ -66,7 +70,7 @@ struct HexGrid {
         : w(w_), h(h_), type(size_t(w_)* h_, T_EMPTY),
         orgId(size_t(w_)* h_, 0), hp(size_t(w_)* h_, 0), food(size_t(w_)* h_, 0),
         fertility(size_t(w_)* h_, FERTILITY_MEAN), foodCap(size_t(w_)* h_, uint16_t(Tune::FOOD_MAX)),
-        roughness(size_t(w_)* h_, 0) {
+        roughness(size_t(w_)* h_, 0), meat(size_t(w_)* h_, 0u), meatTick(size_t(w_)* h_, 0u) {
     }
 
     /**
@@ -110,7 +114,7 @@ struct HexGrid {
     void clearCell(int i) { type[i] = T_EMPTY; orgId[i] = 0; hp[i] = 0; }
 
     /**
-     * @brief Reset every non-rock cell to empty and remove all food. The landscape is kept:
+     * @brief Reset every non-rock cell to empty and remove all food and meat. The landscape is kept:
      *        rock, fertility, foodCap and roughness.
      * @note Grid only. World::clear() pairs this with orgs.clear(); calling it
      *       alone would leave organisms pointing at empty cells (breaks I3/I6).
@@ -120,5 +124,7 @@ struct HexGrid {
         std::fill(orgId.begin(), orgId.end(), 0u);
         std::fill(hp.begin(), hp.end(), uint16_t(0));
         std::fill(food.begin(), food.end(), uint16_t(0));
+        std::fill(meat.begin(), meat.end(), 0u);
+        std::fill(meatTick.begin(), meatTick.end(), uint64_t(0));
     }
 };

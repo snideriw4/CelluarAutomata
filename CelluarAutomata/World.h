@@ -65,7 +65,7 @@
  *  I11 Randomness.  Everything random comes from rng. Never two rng-consuming calls in one
  *                   argument list. A seed replays only on the same compiler + library.
  *  I12 Validation.  validate() is this list made executable: I1, I3-I6, I8 (no shared
- *                   cells), I9 (facing), I10, I13-I22 and the deaths / starvations / births
+ *                   cells), I9 (facing), I10, I13-I23 and the deaths / starvations / births
  *                   counters. Change it in the same commit as any invariant.
  *  I13 Energy.      Alive: 0 <= energy <= energyCapacity(); dead: 0. A worm at 0 energy lives:
  *                   what it cannot pay comes from health, and it starves when its head hits 0 hp.
@@ -106,7 +106,7 @@
  *                   within bornTick..tick after. Which choice an egg makes (Genome::distance to
  *                   the frozen founder genomes vs SPECIATION_STEPS / SPECIATION_JOIN_STEPS) is tested at laying, not by
  *                   validate(): tests edit genomes after birth.
- *  I21 Terrain.     A rock cell (type T_ROCK) has no owner, hp, food, fertility, foodCap or roughness,
+ *  I21 Terrain.     A rock cell (type T_ROCK) has no owner, hp, food, meat, fertility, foodCap or roughness,
  *                   and nothing ever moves, spawns, hatches, drops, diffuses or spreads onto it.
  *                   Open cells have roughness in ROUGHNESS_MIN..ROUGHNESS_MAX. openTiles is the
  *                   number of non-rock cells, at least 1. Only setTerrain places or removes rock and
@@ -115,6 +115,11 @@
  *                   Tune::biomassFor(its type): set when the segment is grown (or, for a head, born),
  *                   never changed after, and returned to the ground when the segment is shed or the
  *                   worm dies. Dead: empty. Biomass is energy (I15, biomassEnergy).
+ *  I23 Meat.        Meat is the energy of the dead on a tile (grid.meat): what a death, a shed
+ *                   segment or contest damage leaves. No capacity, no diffusion, never on rock; it
+ *                   leaves a tile only by being eaten (or buried under new rock by setTerrain).
+ *                   meatTick is the tick of the tile's last deposit, <= tick. Meat is energy (I15,
+ *                   meatEnergy).
  * =============================================================================
  */
 
@@ -139,7 +144,6 @@ struct EnergyFlows {
                                 // newborn head's GROW_COST less its biomass, layEgg)
     int64_t outLay = 0;         // LAY_COST per egg (layEgg); the egg's energy, NEWBORN_HP and head biomass move
     int64_t outHeal = 0;        // HEAL_ENERGY_PER_HP - 1 per hp healed: the hp itself holds the rest (healPhase)
-    int64_t outDamage = 0;      // hp destroyed by contest damage (applyDamage); TEMPORARY: becomes meat (K1c)
     int64_t outSpill = 0;       // a dead worm's energy that fit on no tile (world full)
     int64_t outExternal = 0;    // ledger-safe hand edits (tests, tools), and food buried under new rock (setTerrain)
 
@@ -147,7 +151,7 @@ struct EnergyFlows {
         return inSpawn + inSeed + inProduction + inExternal; 
     }
     int64_t totalOut() const {
-        return outUpkeep + outAgility + outAge + outMove + outGrow + outLay + outHeal + outDamage + outSpill + outExternal;
+        return outUpkeep + outAgility + outAge + outMove + outGrow + outLay + outHeal + outSpill + outExternal;
     }
 };
 
@@ -172,7 +176,7 @@ struct World {
 
     int64_t energyIn() const { return flows.totalIn(); }      // all energy ever created
     int64_t energyOut() const { return flows.totalOut(); }    // all energy ever destroyed
-    /** @brief wormEnergy() + healthEnergy() + biomassEnergy() + foodEnergy(); must equal energyIn() - energyOut(). O(living + w*h). */
+    /** @brief wormEnergy() + healthEnergy() + biomassEnergy() + foodEnergy() + meatEnergy(); must equal energyIn() - energyOut(). O(living + w*h). */
     int64_t totalEnergy() const;
     /** @brief Sum of living worms' energy (their reserves). */
     int64_t wormEnergy() const;
@@ -180,6 +184,8 @@ struct World {
     int64_t healthEnergy() const;
     /** @brief Sum of living worms' biomass (I15, I22). */
     int64_t biomassEnergy() const;
+    /** @brief Sum of meat on every tile (I15, I23). */
+    int64_t meatEnergy() const;
     /** @brief Sum of food on all tiles. */
     int64_t foodEnergy() const;
 
@@ -188,7 +194,9 @@ struct World {
     uint64_t deaths = 0;
     uint64_t starvations = 0;            // deaths with cause Starved (a subset of deaths)
     uint64_t births = 0;                 // eggs laid; equals the organisms with a parent
-    int64_t  energyEaten = 0;            // energy moved from tiles into worms
+    int64_t  energyEaten = 0;            // energy moved from tiles into worms (plants and meat)
+    int64_t  meatEaten = 0;              // the part of energyEaten that was meat
+    uint64_t hpDamaged = 0;              // hp removed by contest damage (applyDamage); it becomes meat on the head's tile
     uint64_t segmentsGrown = 0;          // segments added (each paid growCost)
     uint64_t hpStarved = 0;              // hp moved into energy to pay costs energy could not (payFromHealth)
     uint64_t segmentsShed = 0;           // segments shed at 0 hp (payFromHealth)
@@ -278,21 +286,24 @@ struct World {
      */
     static Rgb childColor(Rgb parent, uint32_t id, int spread);
 
+    /** @brief Add `amount` meat to `cell` (I23) and set its meatTick to now. Never rock: only cells a worm stands on. */
+    void dropMeat(int cell, int amount);
+
     /**
-     * @brief Remove a living worm: its energy, hp and biomass back to its tiles, its cells cleared, body, hp and biomass emptied,
-     *        alive = false, deathTick = tick, deathCause = cause, deaths + 1. Its family loses a living
+     * @brief Leave a dying worm on the ground as meat (call before its body is cleared): each segment's hp and
+     *        biomass on its own tile, and its energy reserve split evenly over its tiles (the remainder one unit
+     *        each from the head). Meat has no capacity, so nothing overflows or is destroyed. No draws.
+     * @post o.energy == 0 and every hp and biomass 0.
+     */
+    void dropCarcass(Organism& o);
+
+    /**
+     * @brief Remove a living worm: its energy, hp and biomass left on its tiles as meat (dropCarcass), 
+     *        its cells cleared, body, hp and biomass emptied, alive = false, deathTick = tick, 
+     *        deathCause = cause, deaths + 1. Its family loses a living
      *        member; the last one sets extinctTick (I20). The slot stays in orgs (I1).
      */
     void kill(Organism& o, DeathCause cause = DeathCause::External);
-
-    /**
-     * @brief Hand a dying worm's energy plus its remaining hp and its biomass (call before its body is cleared) to its tiles: split evenly,
-     *        the remainder one unit each from the head, each up to its capacity; what a full tile cannot take overflows to the
-     *        nearest tiles with room (spreadFood). Only with every tile full is the rest destroyed
-     *        (flows.outSpill). 
-     * @post o.energy == 0 and every hp and biomass 0.
-     */
-    void returnEnergyToTiles(Organism& o);
 
     /**
      * @brief Put `amount` food on the tiles nearest `sources` (breadth-first, neighbors in direction order, 
@@ -304,7 +315,7 @@ struct World {
     /**
      * @brief Put `amount` food on `cell` up to its capacity; what does not fit spreads to the nearest tiles with
      *        room (spreadFood), and only with every tile full is the rest destroyed (flows.outSpill). Deterministic,
-     *        no draws. Called by: payFromHealth (a shed segment's biomass).
+     *        no draws. Unused since meat (K1c); decay will spill plant food through it (K1d).
      */
     void depositFood(int cell, int amount);
 
@@ -401,7 +412,7 @@ struct World {
     /**
      * @brief Move up to `amount` hp into energy, 1 unit per hp, from the last segment toward the head, so the
      *        caller can pay a cost energy alone could not (health is energy: nothing is booked). A segment
-     *        at 0 hp is shed (cell cleared, food kept) and its biomass goes onto its tile (depositFood); 
+     *        at 0 hp is shed (cell cleared, food kept) and its biomass is left on its tile as meat (dropMeat); 
      *        the first shed of a tailed worm is its tail. Counts hpStarved and segmentsShed; no draws.
      * @return true if paid with the head above 0 (the grid is retyped); false if the head reached 0:
      *         the caller must kill it (Starved) before anything reads it.
@@ -456,19 +467,24 @@ struct World {
     void applyMove(Organism& o, uint32_t id, const Intent& in);
 
     /** 
-    * @brief Subtract this round's damage from heads (at most the hp they have, booked as flows.outDamage); 
-    *        kill (Combat) at 0 hp, retype the rest. 
+    * @brief Subtract this round's damage from heads (at most the hp they have, counted in hpDamaged): the hp
+    *        removed is left as meat on the head's tile (dropMeat). Kill (Combat) at 0 hp, retype the rest.
     */
     void applyDamage();
 
     // ---- 3. EAT ----
     /**
      * @brief Graze, then bite: each grazeCells tile gives its worm up to biteFor / 2 (in the order
-     *        left), then each living head eats up to biteFor from its tile. Energy only moves;
-     *        energyEaten counts it; lastAteTick = tick if anything was eaten.
+     *        left), then each living head eats up to biteFor from its tile. Every bite takes meat first,
+     *        then plants (a placeholder until diet, K2b). Energy only moves; energyEaten counts it
+     *        (meatEaten the meat part); lastAteTick = tick if anything was eaten.
      */
     void eatPhase();
-    /** @brief Move up to `most` food from `tile` into o, limited by the tile and o's room. @return Amount eaten. */
+
+    /** 
+    * @brief Move up to most energy from tile into o, meat first then plants, 
+    *        limited by what lies there and o's room. @return Amount eaten. 
+    */    
     int takeBite(Organism& o, size_t tile, int most);
 
     // ---- 4. METABOLISM ----
@@ -532,8 +548,8 @@ struct World {
     /**
      * @brief Install a whole map (I21): rock where t.rock is 1, foodCap = FOOD_MAX x t.foodCap / 100 (at most
      *        65535), roughness clamped to ROUGHNESS_MIN..MAX, fertility from t.fertility (setFertility). Rock
-     *        tiles get 0 in each. A living worm with any segment on new rock is killed (External) first,
-     *        its energy going to its tiles as usual; then food on new rock is destroyed (flows.outExternal).
+     *        tiles get 0 in each. A living worm with any segment on new rock is killed (External) first, leaving 
+     *        its carcass as usual; then food and meat on new rock are destroyed (flows.outExternal).
      *        Rock the map no longer has becomes empty ground. Food elsewhere stays, trimmed to the new
      *        capacity (the excess also booked to flows.outExternal, I14). No draws.
      * @return false, changing nothing, if a layer has the wrong size, every tile would be rock, or the

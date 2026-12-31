@@ -388,12 +388,14 @@ namespace th {
         w.clear();
         bool gridEmpty = true;
         for (size_t i = 0; i < w.grid.type.size(); ++i)
-            gridEmpty = gridEmpty && w.grid.type[i] == T_EMPTY && w.grid.orgId[i] == 0 && w.grid.hp[i] == 0 && w.grid.food[i] == 0;
+            gridEmpty = gridEmpty && w.grid.type[i] == T_EMPTY && w.grid.orgId[i] == 0 && w.grid.hp[i] == 0 && w.grid.food[i] == 0
+                        && w.grid.meat[i] == 0 && w.grid.meatTick[i] == 0;
         const bool zeroed = w.tick == 0 && w.contests == 0 && w.deaths == 0 && w.starvations == 0 && w.births == 0
-            && w.energyIn() == 0 && w.energyOut() == 0 && w.foodAccum == 0 && w.energyEaten == 0 && w.segmentsGrown == 0 && w.wormTicks == 0
-            && w.hpStarved == 0 && w.segmentsShed == 0 && w.hpHealed == 0 && w.stepsRefused == 0 && w.strandedTicks == 0 && w.movesOnCredit == 0;
+                            && w.energyIn() == 0 && w.energyOut() == 0 && w.foodAccum == 0 && w.energyEaten == 0 && w.segmentsGrown == 0 && w.wormTicks == 0
+                            && w.hpStarved == 0 && w.segmentsShed == 0 && w.hpHealed == 0 && w.stepsRefused == 0 && w.strandedTicks == 0 && w.movesOnCredit == 0
+                            && w.meatEaten == 0 && w.hpDamaged == 0;
         check(s, w.orgs.empty() && w.living.empty() && w.families.empty() && gridEmpty && zeroed,
-            "clear removes every worm, family, segment and unit of food and resets every counter and the ledger");
+            "clear removes every worm, family, segment and unit of food and meat, and resets every counter and the ledger");
         check(s, w.grid.fertility == landscape && w.validate().empty(), "clear keeps the fertility map, and the cleared world is valid", w.validate());
     }
 
@@ -569,9 +571,10 @@ namespace th {
               "setup: valid world; A always outscores B; A has defense; B's collision does some, but not lethal, damage", w.validate());
         w.step();
         check(s, w.contests == 1 && w.orgs[0].body.front() == 2 && w.orgs[1].body.front() == 3
-                 && w.orgs[0].hp[0] == Tune::SEGMENT_HP[T_HEAD] - damage && w.deaths == 0 && w.validate().empty() && w.flows.outDamage == damage,
-              "one contest: the winner moves in, the loser stays, and the winner's head takes max(0, loser attack - winner defense), booked as outDamage",
-              "head hp " + std::to_string(w.orgs[0].hp[0]) + ", expected " + std::to_string(Tune::SEGMENT_HP[T_HEAD] - damage));
+            && w.orgs[0].hp[0] == Tune::SEGMENT_HP[T_HEAD] - damage && w.deaths == 0 && w.validate().empty()
+            && w.hpDamaged == uint64_t(damage) && w.grid.meat[2] == uint32_t(damage),
+            "one contest: the winner moves in, the loser stays, and the winner's head takes max(0, loser attack - winner defense), left as meat on its tile",
+            "head hp " + std::to_string(w.orgs[0].hp[0]) + ", expected " + std::to_string(Tune::SEGMENT_HP[T_HEAD] - damage));
     }
 
     /** 
@@ -587,15 +590,15 @@ namespace th {
         placeWorm(w, a0, 4, makeGenome({ T_OFFENSE }, 7, Moves::Straight), lineFrom(w, a0, 0, 6));
         w.orgs[0].genome.agility = 10.0f; 
         setHp(w, w.orgs[0], 1u, 0, std::min(w.orgs[0].hp[0], w.attackPower(w.orgs[1]) - w.defensePower(w.orgs[0])));   // W's head is already worn down that far
-        const int held = w.orgs[0].energy + w.orgs[0].hp[1] + w.orgs[0].hp[2]      // its reserve, the rest of its health (I15)
-            + w.orgs[0].biomass[0] + w.orgs[0].biomass[1] + w.orgs[0].biomass[2];   // and all its biomass (I22)
+        const int held = w.orgs[0].energy + w.orgs[0].hp[0] + w.orgs[0].hp[1] + w.orgs[0].hp[2]   // its reserve and all its health:
+            + w.orgs[0].biomass[0] + w.orgs[0].biomass[1] + w.orgs[0].biomass[2];   // the head's as the wound, the rest with the carcass
         check(s, w.attackPower(w.orgs[1]) - w.defensePower(w.orgs[0]) >= w.orgs[0].hp[0], "setup: A's collision is lethal to W's head");
         setBudget(w, { 2, 1 });
         w.moveRounds();
         check(s, !w.orgs[0].alive && w.orgs[0].deathCause == DeathCause::Combat && w.deaths == 1 && w.starvations == 0
-                 && w.grid.type[size_t(w.grid.neighbor(x, 0))] == T_EMPTY && w.foodEnergy() == held && w.validate().empty(),
-              "W wins round 1, dies of the collision at the end of it (Combat), takes no second step, and its energy and remaining hp lie on its tiles",
-              w.validate());
+            && w.grid.type[size_t(w.grid.neighbor(x, 0))] == T_EMPTY && w.meatEnergy() == held && w.foodEnergy() == 0 && w.validate().empty(),
+            "W wins round 1, dies of the collision at the end of it (Combat), takes no second step, and its whole body lies on its tiles as meat",
+            w.validate());
     }
 
     void runWorldTests(Stats& s) {

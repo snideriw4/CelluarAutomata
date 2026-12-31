@@ -74,10 +74,13 @@ struct Census {
 
     // ---- ground ----
     int64_t food = 0;
+    int64_t meat = 0;                                    // meat on the ground (World::meatEnergy)
 
     // ---- cumulative counters: subtract two censuses to get per-window rates ----
     uint64_t births = 0, deaths = 0, starvations = 0;
     int64_t eaten = 0;
+    int64_t meatEaten = 0;                               // the meat part of eaten (World::meatEaten)
+    uint64_t hpDamaged = 0;                              // hp removed by contest damage, left as meat (World::hpDamaged)
     uint64_t segmentsGrown = 0;
     uint64_t hpStarved = 0, segmentsShed = 0, hpHealed = 0;
     uint64_t stepsRefused = 0, strandedTicks = 0, wormTicks = 0;
