@@ -65,7 +65,8 @@ void World::clear() {
     hpStarved = segmentsShed = hpHealed = 0;
     stepsRefused = strandedTicks = movesOnCredit = 0;
     wormTicks = 0; upkeepDiscounted = 0; 
-    terrainCharged = 0; meatEaten = 0; hpDamaged = 0;
+    terrainCharged = 0; meatEaten = 0; 
+    hpDamaged = 0; meatRotted = 0;
 }
 
 void World::step() {
@@ -754,6 +755,7 @@ void World::layPhase() {
 // ---- 7. ENVIRONMENT ----
 
 void World::environmentPhase() {
+    decayMeat();                                           // first, so its plant food diffuses this tick
     if (Tune::DIFFUSION_INTERVAL > 0 && tick % uint64_t(Tune::DIFFUSION_INTERVAL) == 0)
         diffuseFood();
 
@@ -769,6 +771,21 @@ void World::environmentPhase() {
         const int added = std::min(Tune::FOOD_DROP, room);
         grid.food[tile] = uint16_t(grid.food[tile] + added);
         flows.inProduction += added;
+    }
+}
+
+void World::decayMeat() {
+    if (Tune::MEAT_DECAY_PERCENT <= 0) return;
+    const size_t cells = grid.meat.size();
+    for (size_t i = 0; i < cells; ++i) {
+        const uint32_t meat = grid.meat[i];
+        if (meat == 0 || tick - grid.meatTick[i] < uint64_t(Tune::MEAT_FRESH_TICKS)) continue;   // none, or still fresh
+        const int64_t rot = std::min<int64_t>(meat, std::max<int64_t>(1, int64_t(meat) * Tune::MEAT_DECAY_PERCENT / 100));
+        const int64_t toPlant = rot * Tune::MEAT_TO_PLANT_PERCENT / 100;
+        grid.meat[i] = uint32_t(meat - uint32_t(rot));
+        meatRotted += rot;
+        flows.outDecay += rot - toPlant;
+        depositFood(int(i), int(toPlant));               // onto the tile, then its neighbours; outSpill only if all are full
     }
 }
 
@@ -1217,7 +1234,7 @@ namespace {
     std::string checkLedger(const World& w) {
         const EnergyFlows& f = w.flows;
         for (int64_t c : { f.inSpawn, f.inSeed, f.inProduction, f.inExternal, f.outUpkeep, f.outAge, f.outAgility,
-                           f.outMove, f.outGrow, f.outLay, f.outHeal, f.outSpill, f.outExternal })
+                           f.outMove, f.outGrow, f.outLay, f.outHeal, f.outSpill, f.outDecay, f.outExternal })
             if (c < 0)
                 return "energy flow counters are negative (in " + to_string(w.energyIn()) + ", out " + to_string(w.energyOut()) + ") (I15)";
         const int64_t held = w.totalEnergy(), booked = w.energyIn() - w.energyOut();

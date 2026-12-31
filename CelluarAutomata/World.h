@@ -117,17 +117,18 @@
  *                   worm dies. Dead: empty. Biomass is energy (I15, biomassEnergy).
  *  I23 Meat.        Meat is the energy of the dead on a tile (grid.meat): what a death, a shed
  *                   segment or contest damage leaves. No capacity, no diffusion, never on rock; it
- *                   leaves a tile only by being eaten (or buried under new rock by setTerrain).
- *                   meatTick is the tick of the tile's last deposit, <= tick. Meat is energy (I15,
- *                   meatEnergy).
+ *                   leaves a tile only by being eaten, by decaying (decayMeat: once meatTick is
+ *                   MEAT_FRESH_TICKS old, part into plant food, the rest outDecay) or by being buried
+ *                   under new rock (setTerrain). meatTick is the tick of the tile's last deposit,
+ *                   <= tick. Meat is energy (I15, meatEnergy).
  * =============================================================================
  */
 
  /**
   * @brief The energy ledger by cause (I15). Every unit created is booked to one in* category,
   *        every unit destroyed to one out*. Moved energy (eating, eggs, a death's energy and hp
-  *        returned to tiles, diffusion, energy into hp by healing or growth and back by paying from
-  *        health) is not a flow. Categories only grow.
+  *        left as meat, the plant part of decayed meat, diffusion, energy into hp by healing or growth
+  *        and back by paying from health) is not a flow. Categories only grow.
   */
 struct EnergyFlows {
     // created
@@ -144,14 +145,16 @@ struct EnergyFlows {
                                 // newborn head's GROW_COST less its biomass, layEgg)
     int64_t outLay = 0;         // LAY_COST per egg (layEgg); the egg's energy, NEWBORN_HP and head biomass move
     int64_t outHeal = 0;        // HEAL_ENERGY_PER_HP - 1 per hp healed: the hp itself holds the rest (healPhase)
-    int64_t outSpill = 0;       // a dead worm's energy that fit on no tile (world full)
+    int64_t outSpill = 0;       // plant food from decayed meat that fit on no tile (every tile full; depositFood),
+                                // and a body-less carcass's reserve (dropCarcass; should not happen)
+    int64_t outDecay = 0;       // the part of decayed meat that does not become plant food (decayMeat)
     int64_t outExternal = 0;    // ledger-safe hand edits (tests, tools), and food buried under new rock (setTerrain)
 
     int64_t totalIn() const  { 
         return inSpawn + inSeed + inProduction + inExternal; 
     }
     int64_t totalOut() const {
-        return outUpkeep + outAgility + outAge + outMove + outGrow + outLay + outHeal + outSpill + outExternal;
+        return outUpkeep + outAgility + outAge + outMove + outGrow + outLay + outHeal + outSpill + outDecay + outExternal;
     }
 };
 
@@ -197,6 +200,7 @@ struct World {
     int64_t  energyEaten = 0;            // energy moved from tiles into worms (plants and meat)
     int64_t  meatEaten = 0;              // the part of energyEaten that was meat
     uint64_t hpDamaged = 0;              // hp removed by contest damage (applyDamage); it becomes meat on the head's tile
+    int64_t  meatRotted = 0;             // meat that decayed (decayMeat): its plant part moved, the rest outDecay
     uint64_t segmentsGrown = 0;          // segments added (each paid growCost)
     uint64_t hpStarved = 0;              // hp moved into energy to pay costs energy could not (payFromHealth)
     uint64_t segmentsShed = 0;           // segments shed at 0 hp (payFromHealth)
@@ -315,7 +319,7 @@ struct World {
     /**
      * @brief Put `amount` food on `cell` up to its capacity; what does not fit spreads to the nearest tiles with
      *        room (spreadFood), and only with every tile full is the rest destroyed (flows.outSpill). Deterministic,
-     *        no draws. Unused since meat (K1c); decay will spill plant food through it (K1d).
+     *        no draws. Used by decayMeat for the plant part of decayed meat.
      */
     void depositFood(int cell, int amount);
 
@@ -521,12 +525,21 @@ struct World {
 
     // ---- 7. ENVIRONMENT ----
     /**
-     * @brief Diffusion every DIFFUSION_INTERVAL ticks (if > 0), then production: FOOD_RATE x openTiles a tick
+     * @brief Meat decay (decayMeat), then diffusion every DIFFUSION_INTERVAL ticks (if > 0), then production: FOOD_RATE x openTiles a tick
      *        into foodAccum, each whole FOOD_DROP a drop on a tile drawn by fertility (I17; rng() % cells
      *        when uniform, so old seeds replay), topped up only to the tile's capacity. Only food that lands counts
      *        in flows.inProduction. Draws: one per drop.
      */
     void environmentPhase();
+
+    /**
+     * @brief Decay stale meat (I23): on every tile with meat and tick - meatTick >= MEAT_FRESH_TICKS,
+     *        max(1, meat x MEAT_DECAY_PERCENT / 100) of it decays (none if the percent is 0; never more than lies there).
+     *        Of that, x MEAT_TO_PLANT_PERCENT / 100 (rounded down) becomes plant food on the tile (depositFood:
+     *        spilling to the nearest tiles with room), the rest is booked to flows.outDecay; all of it counts in meatRotted.
+     *        meatTick is not changed. Cells in index order; no draws.
+     */
+    void decayMeat();
 
     /**
      * @brief One explicit diffusion step: across each neighboring pair, floor(|a - b| x DIFFUSION_NUM /

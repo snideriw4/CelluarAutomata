@@ -41,11 +41,17 @@ inline constexpr int GROW_COST[]  = {    0,  500, 1000, 2000, 1000, 1500, 1000 }
 inline constexpr int ATTACK[]     = {    0,    0,    0,    0,    0,  200,    0 };  // collision damage it deals
 inline constexpr int DEFENSE[]    = {    0,    0,    0,    0,  100,    0,    0 };  // collision damage it blocks
 
-// ==================================================================== 3. ground (World::seedFood, environmentPhase, diffuseFood)
+// ==================================================================== 3. ground (World::seedFood, environmentPhase, decayMeat, diffuseFood)
 inline constexpr int FOOD_MAX = 10000; // 100% food capacity: what a tile holds unless its map says otherwise (also the food view's full scale)
 inline constexpr int FOOD_SEED_PERCENT = 10;   // at startup each tile gets 0..this % of its capacity
 inline constexpr int FOOD_RATE = 4;    // energy per tile per tick, paid out as drops ...
 inline constexpr int FOOD_DROP         = 1200;  // ... of this size, on tiles picked by fertility
+// Meat (World I23, decayMeat): a tile's meat stays fresh for MEAT_FRESH_TICKS after its last deposit, then
+// loses MEAT_DECAY_PERCENT of what is left every tick (at least 1). Of what decays, MEAT_TO_PLANT_PERCENT
+// becomes plant food on the tile (spilling to its neighbours when full, depositFood); the rest is lost (outDecay).
+inline constexpr int MEAT_FRESH_TICKS = 20;      // ticks a deposit stays whole; any new deposit restarts it
+inline constexpr int MEAT_DECAY_PERCENT = 5;     // % of the tile's meat that decays each tick once stale
+inline constexpr int MEAT_TO_PLANT_PERCENT = 50; // % of decayed meat that feeds the plants
 // Eating (World::biteFor, eatPhase): a bigger body has a bigger mouth.
 inline constexpr int BITE_LENGTH_PERCENT = 20; // each segment past the head adds this % of biteSize to every bite
 // Diffusion is the discrete heat equation: each neighbouring pair moves floor(difference x NUM / DEN)
@@ -229,6 +235,9 @@ static_assert(segmentHpValid(), "every segment type needs 1..65535 hp (EMPTY has
 static_assert(FOOD_MAX > 0 && FOOD_MAX <= 65535, "food is stored in a uint16_t");
 static_assert(FOOD_SEED_PERCENT >= 0 && FOOD_SEED_PERCENT <= 100, "seed percent is 0..100");
 static_assert(FOOD_RATE >= 0 && FOOD_DROP > 0 && FOOD_DROP <= FOOD_MAX, "food rate is non-negative and a drop fits on a tile");
+static_assert(MEAT_FRESH_TICKS >= 0 && MEAT_DECAY_PERCENT >= 0 && MEAT_DECAY_PERCENT <= 100
+    && MEAT_TO_PLANT_PERCENT >= 0 && MEAT_TO_PLANT_PERCENT <= 100,
+    "meat stays fresh a non-negative time and decays (and feeds plants) 0..100 %");
 static_assert(BITE_LENGTH_PERCENT >= 0
     && int64_t(BITE.limit[1]) * (100 + int64_t(BITE_LENGTH_PERCENT) * (LENGTH.limit[1] - 1)) < 2147483647,
     "the length bonus is non-negative and the largest bite fits in an int");

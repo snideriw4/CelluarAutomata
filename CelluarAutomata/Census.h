@@ -81,6 +81,7 @@ struct Census {
     int64_t eaten = 0;
     int64_t meatEaten = 0;                               // the meat part of eaten (World::meatEaten)
     uint64_t hpDamaged = 0;                              // hp removed by contest damage, left as meat (World::hpDamaged)
+    int64_t meatRotted = 0;                              // meat that decayed: part to plants, the rest flows.outDecay (World::meatRotted)
     uint64_t segmentsGrown = 0;
     uint64_t hpStarved = 0, segmentsShed = 0, hpHealed = 0;
     uint64_t stepsRefused = 0, strandedTicks = 0, wormTicks = 0;

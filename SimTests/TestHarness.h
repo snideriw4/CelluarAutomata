@@ -111,6 +111,17 @@ namespace th {
         w.grid.food[tile] = uint16_t(amount);
     }
 
+    /**
+     * @brief Set a tile's meat by hand, keeping the energy ledger exact (I15): booked as external. A deposit (more than
+     *        before) also stamps meatTick = now, as World::dropMeat does (I23); removing meat leaves the stamp alone.
+     */
+    inline void setMeat(World& w, size_t tile, uint32_t amount) {
+        const uint32_t before = w.grid.meat[tile];
+        if (amount >= before) w.flows.inExternal += int64_t(amount - before); else w.flows.outExternal += int64_t(before - amount);
+        if (amount > before) w.grid.meatTick[tile] = w.tick;
+        w.grid.meat[tile] = amount;
+    }
+
     /** @brief Set a worm's energy by hand, keeping the energy ledger exact (I15): booked as external. */
     inline void setEnergy(World& w, Organism& o, int amount) {
         if (amount >= o.energy) w.flows.inExternal += amount - o.energy; else w.flows.outExternal += o.energy - amount;

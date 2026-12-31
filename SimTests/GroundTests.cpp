@@ -14,10 +14,13 @@
  *   F. Food capacity per tile (I14): seeding, drops, diffusion, spreading and death respect each
  *      tile's capacity, and setTerrain trims food above a lowered one.
  *   G. Rough ground: footing, the terrain term of the step cost, its charge and affordability (I18).
+ *   H. Meat decay (I23): freshness and its restart, the decay amount and its split into plant food and
+ *      outDecay, the plant part spilling past a full tile, small piles rotting away, and decay in step().
  * 
- * Expected flows are computed from Tune::DIFFUSION_NUM / DIFFUSION_DEN and expected production
- * from FOOD_RATE / FOOD_DROP, so retuning those values does not break these tests.
- * Dependencies: TestHarness.h (setFood, setEnergy, placeWorm, makeGenome), Tuning.h, Fertility.h, World.h.
+ * Expected flows are computed from Tune::DIFFUSION_NUM / DIFFUSION_DEN, expected production
+ * from FOOD_RATE / FOOD_DROP and expected decay from the MEAT_* constants, so retuning those values does not
+ * break these tests.
+ * Dependencies: TestHarness.h (setFood, setMeat, setEnergy, placeWorm, makeGenome), Tuning.h, Fertility.h, World.h.
  * Called by: main.cpp (runGroundTests).
  */
 #include "TestHarness.h"
@@ -817,6 +820,117 @@ namespace th {
             e.empty() ? "terrainCharged " + std::to_string(w.terrainCharged) : "tick " + std::to_string(t) + ": " + e);
     }
 
+    // =================================================================================
+    // H. Meat decay
+    // =================================================================================
+
+    /** @brief The meat one decayMeat call removes from a stale pile of `meat` (World::decayMeat's rule). */
+    static int64_t rotFor(int64_t meat) {
+        if (Tune::MEAT_DECAY_PERCENT <= 0 || meat <= 0) return 0;
+        return std::min<int64_t>(meat, std::max<int64_t>(1, meat * Tune::MEAT_DECAY_PERCENT / 100));
+    }
+
+    /** @brief The plant food a decay of `rot` becomes. */
+    static int64_t plantFor(int64_t rot) { return rot * Tune::MEAT_TO_PLANT_PERCENT / 100; }
+
+    /**
+     * Freshness: a pile stays whole while tick - meatTick < MEAT_FRESH_TICKS; on the first stale tick it loses rotFor of
+     * itself, plantFor of that lands on its tile as food, the rest is booked to outDecay and all of it to meatRotted.
+     * A new deposit restarts the freshness.
+     */
+    static void testMeatFreshness(Stats& s) {
+        World w(9, 9);
+        const size_t c = size_t(w.grid.idx(4, 4));
+        const uint32_t pile = 5000;
+        setMeat(w, c, pile);                                                        // deposited at tick 0
+        bool fresh = true;
+        for (int t = 0; t < Tune::MEAT_FRESH_TICKS; ++t) {
+            w.tick = uint64_t(t);
+            w.decayMeat();
+            fresh = fresh && w.grid.meat[c] == pile && w.meatRotted == 0;
+        }
+        check(s, fresh && w.validate().empty(), "meat stays whole for MEAT_FRESH_TICKS after its deposit", w.validate());
+
+        w.tick = uint64_t(Tune::MEAT_FRESH_TICKS);
+        w.decayMeat();
+        const int64_t rot = rotFor(pile), plant = plantFor(rot);
+        check(s, int64_t(w.grid.meat[c]) == pile - rot && w.grid.food[c] == plant && w.meatRotted == rot
+                 && w.flows.outDecay == rot - plant && w.flows.outSpill == 0 && w.validate().empty(),
+            "on its first stale tick a pile loses MEAT_DECAY_PERCENT, MEAT_TO_PLANT_PERCENT of that becomes food on its tile, the rest outDecay",
+            "meat " + std::to_string(w.grid.meat[c]) + ", food " + std::to_string(w.grid.food[c]) + "; " + w.validate());
+
+        const uint32_t left = w.grid.meat[c];
+        setMeat(w, c, left + 100);                                                  // a new deposit, now
+        w.decayMeat();
+        check(s, w.grid.meat[c] == left + 100 && w.grid.meatTick[c] == w.tick && w.meatRotted == rot && w.validate().empty(),
+            Tune::MEAT_FRESH_TICKS > 0 ? "a new deposit makes the whole pile fresh again" : "with MEAT_FRESH_TICKS 0 nothing is ever fresh",
+            w.validate());
+    }
+
+    /**
+     * Decayed meat's plant part spills like any deposit (depositFood): past a full tile onto its neighbours, and destroyed
+     * (outSpill) only when every tile is full. Its tile's meat never moves.
+     */
+    static void testMeatDecaySpill(Stats& s) {
+        const uint32_t pile = 8000;
+        const int64_t rot = rotFor(pile), plant = plantFor(rot);
+        {
+            World w(9, 9);
+            const size_t c = size_t(w.grid.idx(4, 4));
+            setFood(w, c, Tune::FOOD_MAX);
+            setMeat(w, c, pile);
+            w.tick = uint64_t(Tune::MEAT_FRESH_TICKS);
+            w.decayMeat();
+            int ring = 0;
+            for (int d = 0; d < 6; ++d) ring += w.grid.food[size_t(w.grid.neighbor(int(c), d))];
+            check(s, w.grid.food[c] == Tune::FOOD_MAX && ring == plant && w.foodEnergy() == Tune::FOOD_MAX + plant
+                     && int64_t(w.grid.meat[c]) == pile - rot && w.flows.outSpill == 0 && w.validate().empty(),
+                "the plant part of meat decaying on a full tile spills onto its neighbours", w.validate());
+        }
+        {
+            World w(1, 1);
+            setFood(w, 0, Tune::FOOD_MAX);
+            setMeat(w, 0, pile);
+            w.tick = uint64_t(Tune::MEAT_FRESH_TICKS);
+            w.decayMeat();
+            check(s, w.grid.food[0] == Tune::FOOD_MAX && w.flows.outSpill == plant && w.flows.outDecay == rot - plant && w.validate().empty(),
+                "with every tile full the plant part is destroyed (outSpill), and the ledger stays exact", w.validate());
+        }
+    }
+
+    /** A small pile rots by at least 1 a tick, so every stale pile is gone in time; nothing is created or lost unbooked. */
+    static void testMeatRotsAway(Stats& s) {
+        World w(5, 5);
+        const size_t c = size_t(w.grid.idx(2, 2));
+        const uint32_t pile = 7;
+        setMeat(w, c, pile);
+        w.tick = uint64_t(Tune::MEAT_FRESH_TICKS);
+        int calls = 0;
+        for (; calls < 1000 && w.grid.meat[c] > 0; ++calls, ++w.tick) w.decayMeat();
+        if (Tune::MEAT_DECAY_PERCENT > 0)
+            check(s, w.grid.meat[c] == 0 && w.meatRotted == pile && calls <= int(pile) && w.validate().empty(),
+                "a small stale pile rots by at least 1 a tick until none is left", w.validate());
+        else
+            check(s, w.grid.meat[c] == pile && w.meatRotted == 0 && w.validate().empty(), "with MEAT_DECAY_PERCENT 0 meat never rots");
+    }
+
+    /** In step(): a carcass on an empty world rots once stale; the meat left plus meatRotted is the carcass, and the ledger holds. */
+    static void testMeatDecayInStep(Stats& s) {
+        World w(12, 9);
+        const int p = w.grid.idx(6, 4);
+        const size_t k = placeWorm(w, p, 0, makeGenome({ T_STORAGE }, 3, Moves::Never), lineFrom(w, p, 3, 2));
+        setEnergy(w, w.orgs[k], 4000);
+        const int64_t held = w.wormEnergy() + w.healthEnergy() + w.biomassEnergy();
+        w.kill(w.orgs[k]);
+        const int ticks = Tune::MEAT_FRESH_TICKS + 10;
+        std::string e;
+        for (int t = 0; t < ticks && e.empty(); ++t) { w.step(); e = w.validate(); }
+        const bool rotted = Tune::MEAT_DECAY_PERCENT > 0 ? w.meatRotted >= 10 : w.meatRotted == 0;
+        check(s, e.empty() && rotted && w.meatEnergy() + w.meatRotted == held && w.flows.outDecay <= w.meatRotted,
+            "in step() a stale carcass rots every tick, the world stays valid, and meat left + rotted == the carcass",
+            e.empty() ? "rotted " + std::to_string(w.meatRotted) + ", meat " + std::to_string(w.meatEnergy()) : e);
+    }
+
     void runGroundTests(Stats& s) {
         std::printf("[ground]\n");
         testProductionRate(s);
@@ -843,6 +957,10 @@ namespace th {
         testFootingAndCharge(s);
         testTerrainAffordability(s);
         testRoughSoak(s);
+        testMeatFreshness(s);
+        testMeatDecaySpill(s);
+        testMeatRotsAway(s);
+        testMeatDecayInStep(s);
     }
 
 } // namespace th
