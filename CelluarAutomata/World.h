@@ -106,7 +106,7 @@
 
  /**
   * @brief The energy ledger by cause [ledger]. Every unit created is booked to one in* category,
-  *        every unit destroyed to one out*. Moved energy (eating, eggs, a death's energy and hp
+  *        every unit destroyed to one out*. Moved energy (the digested part of eating, eggs, a death's energy and hp
   *        left as meat, the plant part of decayed meat, diffusion, energy into hp by healing or growth
   *        and back by paying from health) is not a flow. Categories only grow.
   */
@@ -128,13 +128,14 @@ struct EnergyFlows {
     int64_t outSpill = 0;       // plant food from decayed meat that fit on no tile (every tile full; depositFood),
                                 // and a body-less carcass's reserve (dropCarcass; should not happen)
     int64_t outDecay = 0;       // the part of decayed meat that does not become plant food (decayMeat)
+    int64_t outDigest = 0;      // food eaten but not digested: the 100 - efficiency % of each bite (takeBite)
     int64_t outExternal = 0;    // ledger-safe hand edits (tests, tools), and food buried under new rock (setTerrain)
 
     int64_t totalIn() const  { 
         return inSpawn + inSeed + inProduction + inExternal; 
     }
     int64_t totalOut() const {
-        return outUpkeep + outAgility + outAge + outMove + outGrow + outLay + outHeal + outSpill + outDecay + outExternal;
+        return outUpkeep + outAgility + outAge + outMove + outGrow + outLay + outHeal + outSpill + outDecay + outDigest + outExternal;
     }
 };
 
@@ -177,7 +178,7 @@ struct World {
     uint64_t deaths = 0;
     uint64_t starvations = 0;            // deaths with cause Starved (a subset of deaths)
     uint64_t births = 0;                 // eggs laid; equals the organisms with a parent
-    int64_t  energyEaten = 0;            // energy moved from tiles into worms (plants and meat)
+    int64_t  energyEaten = 0;            // food taken from tiles by worms (plants and meat), before digestion
     int64_t  meatEaten = 0;              // the part of energyEaten that was meat
     uint64_t hpDamaged = 0;              // hp removed by contest damage (applyDamage); it becomes meat on the head's tile
     int64_t  meatRotted = 0;             // meat that decayed (decayMeat): its plant part moved, the rest outDecay
@@ -459,16 +460,19 @@ struct World {
     // ---- 3. EAT ----
     /**
      * @brief Graze, then bite: each grazeCells tile gives its worm up to biteFor / 2 (in the order
-     *        left), then each living head eats up to biteFor from its tile. Every bite takes meat first,
-     *        then plants (a placeholder until diet, K2b). Energy only moves; energyEaten counts it
-     *        (meatEaten the meat part); lastAteTick = tick if anything was eaten.
+     *        left), then each living head eats up to biteFor from its tile (takeBite: the better-digested
+     *        food first, the loss booked to outDigest); lastAteTick = tick if anything was eaten.
      */
     void eatPhase();
 
-    /** 
-    * @brief Move up to most energy from tile into o, meat first then plants, 
-    *        limited by what lies there and o's room. @return Amount eaten. 
-    */    
+    /**
+     * @brief Eat up to `most` food from `tile` (the mouth's size, counted before digestion): the food o digests
+     *        better first (meat on a tie, Tune::prefersMeat), then the other. Each unit eaten gives o its efficiency %
+     *        (Tune::plantEfficiency / meatEfficiency, rounded down per source), never more than o's free room; the rest
+     *        is booked to flows.outDigest. Food at 0% efficiency is left alone. energyEaten counts what left the tile,
+     *        meatEaten its meat part. No draws.
+     * @return Food taken from the tile (> 0 means it ate).
+     */
     int takeBite(Organism& o, size_t tile, int most);
 
     // ---- 4. METABOLISM ----

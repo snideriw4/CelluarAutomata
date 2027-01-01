@@ -2,16 +2,16 @@
  * @file EnergyTests.cpp
  * @brief Tests of a worm's energy, phase by phase: what it gains and what it pays.
  *
- *   A. Eating: the bite rule, only the head eats, the dead do not eat, and EAT runs before
- *      METABOLISM.
+ *   A. Eating: the bite rule, digestion by diet (the better-digested food first, the loss booked
+ *      to outDigest), only the head eats, the dead do not eat, and EAT runs before METABOLISM.
  *   B. Growth: the growth gate (length, per-worm timer, threshold, reserve) and its price.
  *   C. Metabolism: the upkeep and move-cost formulas, what a tick charges (booked by category in
  *      EnergyFlows), and the agility and ageing costs, rounded and charged in full every tick.
  *   D. Health and starvation: what energy cannot pay comes out of health from the tail up, emptied 
  *      segments are shed (the tail first, which must then be regrown first), the worm starves when 
  *      its head is spent, and healing buys health back at a loss.
- *   E. Death and overflow: a dead worm's energy goes onto its tiles, overflows outward to the
- *      nearest tiles with room, and is destroyed only when every tile is full.
+ *   E. Death: a dead worm's energy, hp and biomass lie on its tiles as meat, whole, however full
+ *      the ground is.
  *   F. The energy view helper (energyFillById).
  *
  * Each test drives one phase directly (eatPhase, applyMove, metabolismPhase, kill) on a hand-made
@@ -53,7 +53,7 @@ namespace th {
 
     /** 
      *  The bite rule (a lone head, so biteFor == biteSize): a worm eats the smallest of its bite,
-     *  the food on its tile and its free room; eating only moves energy (tile -> worm) and is counted in energyEaten. 
+     *  the food on its tile and its free room; a grazer (diet 0) digests plants fully, so eating only moves energy (tile -> worm), counted in energyEaten.
      */
     static void testBiteRule(Stats& s) {
         struct Case { const char* name; int bite, room, food, taken; };
@@ -78,30 +78,60 @@ namespace th {
     }
 
     /**
-     * Meat first (K1c placeholder until diet): a bite takes the tile's meat before its plants, within the same limits
-     * (bite, room); meatEaten counts the meat part, energyEaten the whole.
+     * Digestion (K2b): each bite takes the food its worm digests better first (meat on a tie), then the other, within the
+     * bite (counted before digestion) and the worm's room (counted after). The worm keeps plantEfficiency / meatEfficiency
+     * % of each source (rounded down); the rest is booked to outDigest, so the ledger holds. energyEaten counts what left
+     * the tile, meatEaten its meat part. The expected amounts are worked out here from the Tune curves.
      */
-    static void testMeatFirst(Stats& s) {
-        struct Case { const char* name; int bite, meat, food, fromMeat, fromFood; };
+    static void testDigestion(Stats& s) {
+        struct Case { const char* name; float diet; int bite, room, food, meat; };
         const Case cases[] = {
-            { "meat covers the bite",      20, 50, 50, 20,  0 },
-            { "meat, then plants",         20,  8, 50,  8, 12 },
-            { "no meat: plants only",      20,  0, 50,  0, 20 },
-            { "meat only",                 20, 50,  0, 20,  0 },
+            { "grazer, both on the tile: plants only",        0.0f, 20, 100, 50, 50 },
+            { "grazer, little plants: then meat, poorly",     0.0f, 20, 100,  8, 50 },
+            { "meat eater, both on the tile: meat only",      1.0f, 20, 100, 50, 50 },
+            { "meat eater, plants only: poorly",              1.0f, 20, 100, 50,  0 },
+            { "meat eater, room-limited on plants",           1.0f, 20,   2, 50,  0 },
+            { "an even diet: meat first on a tie",            0.5f, 20, 100, 50, 50 },
+            { "mixed diet, little meat: meat, then plants",   0.7f, 20, 100, 50,  5 },
+            { "a full worm eats nothing",                     1.0f, 20,   0, 50, 50 },
         };
         std::string bad;
         for (const Case& c : cases) {
-            World w = makeEater(c.bite, 100, c.food);
-            w.grid.meat[55] = uint32_t(c.meat);
-            w.flows.inExternal += c.meat;                                         // a hand edit, booked [ledger]
+            World w = makeEater(c.bite, c.room, c.food);
+            w.orgs[0].genome.diet = c.diet;
+            setMeat(w, 55, uint32_t(c.meat));
+            // The expected bite, source by source.
+            const int pe = Tune::plantEfficiency(c.diet), me = Tune::meatEfficiency(c.diet);
+            const bool meatFirst = me >= pe;
+            int most = c.bite, room = c.room, gain = 0, fromFood = 0, fromMeat = 0;
+            auto take = [&](int available, int eff) {
+                if (eff <= 0 || most <= 0 || room <= 0) return 0;
+                const int t = std::min({ most, available, room * 100 / eff });
+                const int g = t * eff / 100;
+                most -= t; room -= g; gain += g;
+                return t;
+            };
+            if (meatFirst) { fromMeat = take(c.meat, me); fromFood = take(c.food, pe); }
+            else           { fromFood = take(c.food, pe); fromMeat = take(c.meat, me); }
             const int before = w.orgs[0].energy;
             w.eatPhase();
-            const bool ok = w.orgs[0].energy == before + c.fromMeat + c.fromFood && int(w.grid.meat[55]) == c.meat - c.fromMeat
-                && w.grid.food[55] == c.food - c.fromFood && w.meatEaten == c.fromMeat && w.energyEaten == c.fromMeat + c.fromFood
-                && w.validate().empty();
-            if (!ok) bad += std::string(c.name) + "; ";
+            const bool ok = w.orgs[0].energy == before + gain && w.grid.food[55] == c.food - fromFood
+                && int(w.grid.meat[55]) == c.meat - fromMeat && w.energyEaten == fromFood + fromMeat && w.meatEaten == fromMeat
+                && w.flows.outDigest == fromFood + fromMeat - gain && w.validate().empty();
+            if (!ok) bad += std::string(c.name) + " (gained " + std::to_string(w.orgs[0].energy - before) + ", expected "
+                + std::to_string(gain) + "); ";
         }
-        check(s, bad.empty(), "a bite takes meat first, then plants, within its size and the worm's room; meatEaten counts the meat", bad);
+        check(s, bad.empty(), "a bite eats the better-digested food first, keeps its efficiency %, and books the rest to outDigest", bad);
+
+        // The curves: full efficiency at each end, linear in between, and the grazer eats plants first.
+        bool curves = Tune::plantEfficiency(0.0f) == 100 && Tune::meatEfficiency(1.0f) == 100
+            && Tune::plantEfficiency(1.0f) == 100 - Tune::PLANT_LOSS && Tune::meatEfficiency(0.0f) == 100 - Tune::MEAT_LOSS;
+        for (int i = 1; i <= 100; ++i) {
+            const float a = float(i - 1) / 100.0f, b = float(i) / 100.0f;
+            curves = curves && Tune::plantEfficiency(b) <= Tune::plantEfficiency(a) && Tune::meatEfficiency(b) >= Tune::meatEfficiency(a);
+        }
+        check(s, curves && (Tune::MEAT_LOSS == 0 || !Tune::prefersMeat(0.0f)) && Tune::prefersMeat(1.0f),
+            "plant efficiency falls and meat efficiency rises with diet, each 100% at its own end; diet 0 grazes, diet 1 eats meat first");
     }
 
     /**
@@ -818,7 +848,7 @@ namespace th {
     void runEnergyTests(Stats& s) {
         std::printf("[energy]\n");
         testBiteRule(s);                     testBiteScalesWithLength(s);
-        testOnlyLivingHeadsEat(s);           testMeatFirst(s);
+        testOnlyLivingHeadsEat(s);           testDigestion(s);
         testEatBeforePaying(s);              testGrowthGate(s);
         testGrowCostFollowsTheNewSegment(s); testCostFormulas(s);
         testMetabolismCharges(s);            testAgilityCost(s);

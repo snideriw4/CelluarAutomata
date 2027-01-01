@@ -94,7 +94,8 @@ Genome Genome::random(std::mt19937& rng) {
 	// ---- ageing (HP3)
 	g.maintenance = Tune::MAINTENANCE.start[0] + (Tune::MAINTENANCE.start[1] - Tune::MAINTENANCE.start[0]) * u01(rng);
 	// ---- diet (K2a)
-	g.diet = Tune::DIET.start[0] + (Tune::DIET.start[1] - Tune::DIET.start[0]) * u01(rng);	// ---- new genes go here
+	g.diet = Tune::DIET.start[0] + (Tune::DIET.start[1] - Tune::DIET.start[0]) * u01(rng);	
+	// ---- new genes go here
 	return g;
 }
 

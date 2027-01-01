@@ -598,7 +598,7 @@ namespace th {
         check(s, w.contests == 1 && w.orgs[0].body.front() == 2 && w.orgs[1].body.front() == 3
             && w.orgs[0].hp[0] == Tune::SEGMENT_HP[T_HEAD] - damage && w.deaths == 0 && w.validate().empty()
             && w.hpDamaged == uint64_t(damage)
-            && int64_t(w.grid.meat[2]) + w.meatEaten == damage,           // left on the head's tile; the head's own bite (meat first) may eat it this tick
+            && int64_t(w.grid.meat[2]) + w.meatEaten == damage,           // left on the head's tile; the head's own bite may eat it this tick
             "one contest: the winner moves in, the loser stays, and the winner's head takes max(0, loser attack - winner defense), left as meat on its tile",
             "head hp " + std::to_string(w.orgs[0].hp[0]) + ", expected " + std::to_string(Tune::SEGMENT_HP[T_HEAD] - damage)
             + "; meat on its tile " + std::to_string(w.grid.meat[2]) + " + eaten " + std::to_string(w.meatEaten) + ", expected " + std::to_string(damage));

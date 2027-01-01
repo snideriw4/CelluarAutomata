@@ -644,19 +644,34 @@ void World::eatPhase() {
 }
 
 int World::takeBite(Organism& o, size_t tile, int most) {
-    const int room = std::min(most, energyCapacity(o) - o.energy);
-    if (room <= 0) return 0;
-    uint32_t& meat = grid.meat[tile];                        // meat first: a placeholder until diet decides (K2b)
-    const int fromMeat = int(std::min<int64_t>(room, meat));
-    meat -= uint32_t(fromMeat);
-    uint16_t& food = grid.food[tile];
-    const int fromFood = std::min(room - fromMeat, int(food));
-    food = uint16_t(food - fromFood);
-    const int bite = fromMeat + fromFood;
-    o.energy += bite;
-    energyEaten += bite;
-    meatEaten += fromMeat;
-    return bite;
+    int room = energyCapacity(o) - o.energy;                 // digested energy that still fits
+    if (most <= 0 || room <= 0) return 0;
+    int taken = 0;
+    // Take from one source: as much as the mouth, the tile and the room allow; keep eff %, book the rest.
+    auto eat = [&](int64_t available, int eff) -> int {
+        if (eff <= 0 || most <= 0 || room <= 0) return 0;
+        const int64_t fits = int64_t(room) * 100 / eff;      // the most whose digested part fits the room
+        const int take = int(std::min<int64_t>({ int64_t(most), available, fits }));
+        if (take <= 0) return 0;
+        const int gain = int(int64_t(take) * eff / 100);
+        o.energy += gain;
+        flows.outDigest += take - gain;
+        most -= take; room -= gain; taken += take;
+        return take;
+        };
+    auto eatMeat = [&] {
+        const int t = eat(grid.meat[tile], Tune::meatEfficiency(o.genome.diet));
+        grid.meat[tile] -= uint32_t(t);
+        meatEaten += t;
+        };
+    auto eatPlants = [&] {
+        const int t = eat(grid.food[tile], Tune::plantEfficiency(o.genome.diet));
+        grid.food[tile] = uint16_t(grid.food[tile] - t);
+        };
+    if (Tune::prefersMeat(o.genome.diet)) { eatMeat(); eatPlants(); }
+    else { eatPlants(); eatMeat(); }
+    energyEaten += taken;
+    return taken;
 }
 
 // ---- 4. METABOLISM ----
@@ -1235,7 +1250,7 @@ namespace {
     std::string checkLedger(const World& w) {
         const EnergyFlows& f = w.flows;
         for (int64_t c : { f.inSpawn, f.inSeed, f.inProduction, f.inExternal, f.outUpkeep, f.outAge, f.outAgility,
-                           f.outMove, f.outGrow, f.outLay, f.outHeal, f.outSpill, f.outDecay, f.outExternal })
+                           f.outMove, f.outGrow, f.outLay, f.outHeal, f.outSpill, f.outDecay, f.outDigest, f.outExternal })
             if (c < 0)
                 return "energy flow counters are negative (in " + to_string(w.energyIn()) + ", out " + to_string(w.energyOut()) + ") [ledger]";
         const int64_t held = w.totalEnergy(), booked = w.energyIn() - w.energyOut();

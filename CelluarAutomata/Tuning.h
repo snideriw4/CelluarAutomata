@@ -49,11 +49,22 @@ inline constexpr int FOOD_DROP         = 1200;  // ... of this size, on tiles pi
 // Meat ([meat], decayMeat): a tile's meat stays fresh for MEAT_FRESH_TICKS after its last deposit, then
 // loses MEAT_DECAY_PERCENT of what is left every tick (at least 1). Of what decays, MEAT_TO_PLANT_PERCENT
 // becomes plant food on the tile (spilling to its neighbours when full, depositFood); the rest is lost (outDecay).
-inline constexpr int MEAT_FRESH_TICKS = 20;      // ticks a deposit stays whole; any new deposit restarts it
-inline constexpr int MEAT_DECAY_PERCENT = 5;     // % of the tile's meat that decays each tick once stale
-inline constexpr int MEAT_TO_PLANT_PERCENT = 50; // % of decayed meat that feeds the plants
+inline constexpr int MEAT_FRESH_TICKS = 40;      // ticks a deposit stays whole; any new deposit restarts it
+inline constexpr int MEAT_DECAY_PERCENT = 1;     // % of the tile's meat that decays each tick once stale
+inline constexpr int MEAT_TO_PLANT_PERCENT = 75; // % of decayed meat that feeds the plants
 // Eating (World::biteFor, eatPhase): a bigger body has a bigger mouth.
 inline constexpr int BITE_LENGTH_PERCENT = 20; // each segment past the head adds this % of biteSize to every bite
+// Digestion (World::takeBite): Genome::diet trades plants for meat. A worm keeps plantEfficiency(diet) % of the
+// plants it eats and meatEfficiency(diet) % of the meat; the rest is lost (flows.outDigest). Each bite takes the
+// food it digests better first (meat on a tie: it rots, plants don't).
+inline constexpr int PLANT_LOSS = 75;          // % of plant energy a pure meat eater (diet 1) loses
+inline constexpr int MEAT_LOSS = 75;           // % of meat energy a pure plant eater (diet 0) loses
+/** % of plant energy kept: 100 at diet 0, 100 - PLANT_LOSS at diet 1. */
+constexpr int plantEfficiency(float diet) { return 100 - int(diet * float(PLANT_LOSS) + 0.5f); }
+/** % of meat energy kept: 100 - MEAT_LOSS at diet 0, 100 at diet 1. */
+constexpr int meatEfficiency(float diet) { return 100 - int((1.0f - diet) * float(MEAT_LOSS) + 0.5f); }
+/** True if a worm of this diet digests meat at least as well as plants, so it eats meat first. */
+constexpr bool prefersMeat(float diet) { return meatEfficiency(diet) >= plantEfficiency(diet); }
 // Diffusion is the discrete heat equation: each neighbouring pair moves floor(difference x NUM / DEN)
 // toward the emptier tile. NUM/DEN <= 1/6 or it overshoots; differences under DEN/NUM never move, so
 // slow diffusion with the interval rather than the rate.
@@ -340,6 +351,10 @@ static_assert(nested(HEAL_THRESHOLD) && within(HEAL_THRESHOLD.limit, 0, 100), "h
 static_assert(nested(HEAL_RATE) && within(HEAL_RATE.limit, 0, 65535), "healRate: nested and fits a uint16_t");
 static_assert(nested(MAINTENANCE) && within(MAINTENANCE.limit, 0, 1e9), "maintenance: nested and never negative [genome]");
 static_assert(nested(DIET) && within(DIET.limit, 0, 1) && DIET.limit[1] > DIET.limit[0], "diet: nested and a fraction 0..1 [genome]");
+static_assert(PLANT_LOSS >= 0 && PLANT_LOSS <= 100 && MEAT_LOSS >= 0 && MEAT_LOSS <= 100,
+    "digestion losses are percentages, so both efficiencies stay 0..100 for every diet");
+static_assert(plantEfficiency(0.0f) == 100 && meatEfficiency(1.0f) == 100,
+    "a pure plant eater digests plants fully, and a pure meat eater meat");
 constexpr bool distanceWeightsValid(const DistanceWeights& w) {
     float total = 0.0f;
     for (float x : { w.period, w.pattern, w.targetLength, w.matureLength, w.growInterval, w.growThreshold, w.agility, w.moveWeight,

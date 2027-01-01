@@ -152,6 +152,7 @@ static std::vector<Column> makeColumns() {
         { "g_heal_rate",    [](const Window& x) { return num(x.now.healRate); } },
         { "g_maint",        [](const Window& x) { return num(x.now.maintenance); } },
         { "g_diet",         [](const Window& x) { return num(x.now.diet); } },
+        { "s_meat_eater",   [](const Window& x) { return num(x.now.meatEaterShare); } },
         // health
         { "health_mean",    [](const Window& x) { return num(x.now.meanHealth); } },
         { "tailless",       [](const Window& x) { return num(x.now.taillessShare); } },
@@ -165,6 +166,7 @@ static std::vector<Column> makeColumns() {
         { "r_production",   [=](const Window& x) { return num(rate(x, x.now.flows.inProduction, x.prev.flows.inProduction)); } },
         { "r_eaten",        [=](const Window& x) { return num(rate(x, x.now.eaten, x.prev.eaten)); } },
         { "r_meat_eaten",   [=](const Window& x) { return num(rate(x, x.now.meatEaten, x.prev.meatEaten)); } },
+        { "r_digest",       [=](const Window& x) { return num(rate(x, x.now.flows.outDigest, x.prev.flows.outDigest)); } },
         { "r_rot",          [=](const Window& x) { return num(rate(x, x.now.meatRotted, x.prev.meatRotted)); } },
         { "r_decay",        [=](const Window& x) { return num(rate(x, x.now.flows.outDecay, x.prev.flows.outDecay)); } },
         { "r_upkeep",       [=](const Window& x) { return num(rate(x, x.now.flows.outUpkeep, x.prev.flows.outUpkeep)); } },
