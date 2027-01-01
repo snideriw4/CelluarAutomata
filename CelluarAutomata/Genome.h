@@ -41,6 +41,7 @@ struct Genome {
 
     // ==================================================================== eating (World::eatPhase)
     uint16_t biteSize = 2000;                   // most energy the head eats per tick (0 = cannot eat)
+    float    diet = 0.0f;                       // 0 plants only .. 1 meat only: how well each is digested (K2b); 0..1, not NaN
 
     // ==================================================================== reproduction (World::layPhase)
     uint8_t  matureLength = 1;                  // lays once this long, 1..targetLength (low: r-selected, = target: K-selected)

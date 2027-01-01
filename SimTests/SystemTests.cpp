@@ -22,6 +22,7 @@
 #include <iterator>
 #include <limits>
 #include <climits>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -160,6 +161,8 @@ namespace th {
             { "genome.targetLength = 0",         "targetLength is 0",        [&](World& w) { w.orgs[K].genome.targetLength = 0; } },
             { "genome.growThreshold above 100",  "growThreshold",            [&](World& w) { w.orgs[K].genome.growThreshold = 101; } },
             { "genome.maintenance negative",     "maintenance",              [&](World& w) { w.orgs[K].genome.maintenance = -1.0f; } },
+            { "genome.diet above 1",             "diet is outside 0..1",     [&](World& w) { w.orgs[K].genome.diet = 1.5f; } },
+            { "genome.diet not a number",        "diet is outside 0..1",     [&](World& w) { w.orgs[K].genome.diet = std::nanf(""); } },
             { "genome.healThreshold above 100",  "healThreshold",            [&](World& w) { w.orgs[K].genome.healThreshold = 101; } },
             { "genome.matureLength = 0",         "matureLength",             [&](World& w) { w.orgs[K].genome.matureLength = 0; } },
             { "matureLength above targetLength", "matureLength",             [&](World& w) { w.orgs[K].genome.matureLength = uint8_t(w.orgs[K].genome.targetLength + 1); } },

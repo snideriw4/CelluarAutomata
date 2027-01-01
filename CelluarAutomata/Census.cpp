@@ -98,7 +98,7 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
         c.growThreshold += g.growThreshold; c.layThreshold += g.layThreshold;
         c.layInterval += g.layInterval;     c.eggEnergy += g.eggEnergy;
         c.healThreshold += g.healThreshold; c.healRate += g.healRate;
-        c.maintenance += g.maintenance;
+        c.maintenance += g.maintenance;     c.diet += g.diet;
         double weights = 0.0;
         for (float x : g.moveWeight) weights += x;
         c.stayShare += weights > 0.0 ? double(g.moveWeight[Genome::STAY]) / weights : 0.0;
@@ -109,7 +109,7 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
         for (double* m : { &c.meanLength, &c.meanFullness, &c.meanAge, &c.meanGeneration,
                            &c.targetLength, &c.matureLength, &c.agility, &c.biteSize, &c.growThreshold,
                            &c.layThreshold, &c.layInterval, &c.eggEnergy, &c.stayShare,
-                           &c.healThreshold, &c.healRate, &c.meanHealth, &c.maintenance }) *m /= n;
+                           &c.healThreshold, &c.healRate, &c.meanHealth, &c.maintenance, &c.diet }) *m /= n;
         uint32_t largest = 0;
         for (uint32_t count : livingInLineage)
             if (count > 0) { ++c.lineages; largest = std::max(largest, count); }

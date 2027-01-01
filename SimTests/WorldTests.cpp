@@ -90,7 +90,7 @@ namespace th {
         const int N = 1500;
         std::mt19937 rng(2024);
         std::string inRange;                               // first problem found, if any
-        float stayLo = 1.0e9f;
+        float stayLo = 1.0e9f, dietLo = 1.0e9f, dietHi = -1.0f;
         int stayDominant = 0, matureAtMin = 0, matureAtTarget = 0;
         for (int n = 0; n < N; ++n) {
             const Genome g = Genome::random(rng);
@@ -99,6 +99,8 @@ namespace th {
             for (int i = 0; i < Genome::PATTERN_SLOTS; ++i)
                 if (g.pattern[i] < T_MOVER || g.pattern[i] > T_OFFENSE) inRange = "pattern";
             if (g.agility < Tune::AGILITY.start[0] || g.agility > Tune::AGILITY.start[1]) inRange = "agility";
+            if (!(g.diet >= Tune::DIET.start[0] && g.diet <= Tune::DIET.start[1])) inRange = "diet";
+            dietLo = std::min(dietLo, g.diet); dietHi = std::max(dietHi, g.diet);
             int bonused = 0, bonusIndex = -1;
             for (int i = 0; i < Genome::MOVE_OPTIONS; ++i) {
                 const float wgt = g.moveWeight[i];
@@ -113,7 +115,7 @@ namespace th {
             if (g.matureLength == matureMin) ++matureAtMin;
             if (g.matureLength == g.targetLength) ++matureAtTarget;
         }
-        check(s, inRange.empty(), "every random genome is in range: period, pattern, agility, move weights (one bonus, never backward), matureLength",
+        check(s, inRange.empty(), "every random genome is in range: period, pattern, agility, diet, move weights (one bonus, never backward), matureLength",
               "out of range: " + inRange);
 
         std::string coverage;
@@ -121,10 +123,14 @@ namespace th {
             const int slack = (r.hi - r.lo) / 100;              // wide ranges (bite, eggs) need only come within 1% of each end
             if (r.seenLo < r.lo || r.seenHi > r.hi || r.seenLo > r.lo + slack || r.seenHi < r.hi - slack)
                 coverage += std::string(r.name) + " saw " + std::to_string(r.seenLo) + ".." + std::to_string(r.seenHi) + "; ";
-        }        const float span = Tune::MOVE_WEIGHT.start[1] + Tune::MOVE_WEIGHT_BONUS - Tune::MOVE_WEIGHT.start[0];
+        }
+        const float span = Tune::MOVE_WEIGHT.start[1] + Tune::MOVE_WEIGHT_BONUS - Tune::MOVE_WEIGHT.start[0];
         if (span > 0.0f && stayLo >= Tune::MOVE_WEIGHT.start[0] + 0.02f * span) coverage += "the stay weight never came near Tune::MOVE_WEIGHT.start[0]; ";
         if (matureAtMin == 0 || matureAtTarget == 0) coverage += "matureLength never reached one of its ends; ";
-        check(s, coverage.empty(), "the integer genes, the stay weight and matureLength each cover their whole starting range", coverage);
+        const float dietSpan = Tune::DIET.start[1] - Tune::DIET.start[0];
+        if (dietLo > Tune::DIET.start[0] + 0.02f * dietSpan || dietHi < Tune::DIET.start[1] - 0.02f * dietSpan)
+            coverage += "diet saw " + std::to_string(dietLo) + ".." + std::to_string(dietHi) + "; ";
+        check(s, coverage.empty(), "the integer genes, the stay weight, diet and matureLength each cover their whole starting range", coverage);
 
         check(s, !bonusVisible || nearRate(stayDominant, N, 1.0 / 6.0),
               "stay gets the dominance bonus in about 1 of 6 random genomes", std::to_string(stayDominant) + " of " + std::to_string(N));
@@ -153,6 +159,7 @@ namespace th {
         if (outside(g.healThreshold, Tune::HEAL_THRESHOLD.limit[0], Tune::HEAL_THRESHOLD.limit[1])) return "healThreshold " + std::to_string(int(g.healThreshold));
         if (outside(g.healRate, Tune::HEAL_RATE.limit[0], Tune::HEAL_RATE.limit[1])) return "healRate " + std::to_string(int(g.healRate));
         if (outside(g.maintenance, Tune::MAINTENANCE.limit[0], Tune::MAINTENANCE.limit[1])) return "maintenance " + std::to_string(g.maintenance);
+        if (outside(g.diet, Tune::DIET.limit[0], Tune::DIET.limit[1])) return "diet " + std::to_string(g.diet);
         for (int i = 0; i < Genome::MOVE_OPTIONS; ++i)
             if (outside(g.moveWeight[i], Tune::MOVE_WEIGHT.limit[0], Tune::MOVE_WEIGHT.limit[1])) return "moveWeight " + std::to_string(i);
         return "";
@@ -180,6 +187,7 @@ namespace th {
         edge.healThreshold = uint8_t(Tune::HEAL_THRESHOLD.limit[1]); 
         edge.healRate = uint16_t(Tune::HEAL_RATE.limit[0]);
         edge.maintenance = Tune::MAINTENANCE.limit[1];
+        edge.diet = Tune::DIET.limit[1];
         for (float& x : edge.moveWeight) x = Tune::MOVE_WEIGHT.limit[1];
         if (problem.empty()) problem = genomeProblem(edge);
         for (int n = 0; n < 1000 && problem.empty(); ++n) { edge.mutate(rng); problem = genomeProblem(edge); }
@@ -211,6 +219,21 @@ namespace th {
               "an integer gene and a pattern slot each change at about MUTATION_RATE (a mutated slot always changes type)",
               "targetLength " + std::to_string(lengthChanged) + ", pattern[0] " + std::to_string(slotChanged) + " of " + std::to_string(N));
         check(s, headOrTail == 0, "head and tail types never mutate");
+
+        // diet steps by its whole 0..1 range: one mutation moves it by at most MUTATION_STEP x that range, and a long
+        // lineage can leave the narrow founder range and reach meat-eating diets.
+        const float dietStep = Tune::MUTATION_STEP * (Tune::DIET.limit[1] - Tune::DIET.limit[0]);
+        Genome d;
+        float dietMax = d.diet, worstStep = 0.0f;
+        for (int n = 0; n < 20000; ++n) {
+            const float before = d.diet;
+            d.mutate(rng);
+            worstStep = std::max(worstStep, std::fabs(d.diet - before));
+            dietMax = std::max(dietMax, d.diet);
+        }
+        check(s, worstStep <= dietStep * 1.0001f && dietMax > Tune::DIET.start[1],
+              "diet mutates by at most MUTATION_STEP of its whole range and a long lineage can leave the founder range",
+              "largest step " + std::to_string(worstStep) + ", highest diet " + std::to_string(dietMax));
     }
 
     /**
@@ -241,7 +264,7 @@ namespace th {
         auto ints = [u](double a, double b) { return std::fabs(u(a) - u(b)); };
         auto floats = [](double a, double b, double scale) { return std::fabs(a - b) / (double(Tune::MUTATION_STEP) * scale); };
         const double agilityScale = Tune::AGILITY.start[1], weightScale = Tune::MOVE_WEIGHT.start[1] + Tune::MOVE_WEIGHT_BONUS,
-            maintScale = Tune::MAINTENANCE.start[1];
+            maintScale = Tune::MAINTENANCE.start[1], dietScale = Tune::DIET.limit[1] - Tune::DIET.limit[0];
         struct Case { const char* name; float Tune::DistanceWeights::* weight; void (*edit)(Genome&); double steps; };
         const Genome base;
         const Case cases[] = {
@@ -264,6 +287,7 @@ namespace th {
             { "healThreshold", &Tune::DistanceWeights::healThreshold, [](Genome& g) { g.healThreshold = 10; },     ints(10, base.healThreshold) },
             { "healRate",      &Tune::DistanceWeights::healRate,      [](Genome& g) { g.healRate = 300; },         ints(300, base.healRate) },
             { "maintenance",   &Tune::DistanceWeights::maintenance,   [](Genome& g) { g.maintenance = 0.5f; },     floats(0.5f, base.maintenance, maintScale) },
+            { "diet",          &Tune::DistanceWeights::diet,          [](Genome& g) { g.diet = 0.4f; },            floats(0.4f, base.diet, dietScale) },
         };
         std::string bad;
         for (const Case& c : cases) {
@@ -316,6 +340,7 @@ namespace th {
             count(parent.healThreshold != child.healThreshold, w.healThreshold);
             count(parent.healRate != child.healRate, w.healRate);
             count(parent.maintenance != child.maintenance, w.maintenance);
+            count(parent.diet != child.diet, w.diet);
             // matureLength is clamped to a shrunken targetLength after mutating, which can move it more than one step.
             const bool clamped = child.targetLength < parent.matureLength;
             if (changed > 0.0 && !clamped) worst = std::max(worst, d / changed);

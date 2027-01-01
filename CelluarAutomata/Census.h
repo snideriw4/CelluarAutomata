@@ -67,6 +67,7 @@ struct Census {
     double targetLength = 0, matureLength = 0, agility = 0, biteSize = 0, growThreshold = 0;
     double layThreshold = 0, layInterval = 0, eggEnergy = 0, stayShare = 0;   // stayShare: moveWeight[STAY] / sum
     double healThreshold = 0, healRate = 0, maintenance = 0;
+    double diet = 0;                     // 0 plants only .. 1 meat only (Genome::diet)
 
     // ---- health (living) ----
     double meanHealth = 0;               // 0..1: mean of (sum of hp) / fullHealth

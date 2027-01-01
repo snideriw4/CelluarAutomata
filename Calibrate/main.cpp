@@ -151,6 +151,7 @@ static std::vector<Column> makeColumns() {
         { "g_heal_thr",     [](const Window& x) { return num(x.now.healThreshold); } },
         { "g_heal_rate",    [](const Window& x) { return num(x.now.healRate); } },
         { "g_maint",        [](const Window& x) { return num(x.now.maintenance); } },
+        { "g_diet",         [](const Window& x) { return num(x.now.diet); } },
         // health
         { "health_mean",    [](const Window& x) { return num(x.now.meanHealth); } },
         { "tailless",       [](const Window& x) { return num(x.now.taillessShare); } },
@@ -267,7 +268,7 @@ static std::string familiesFile(const Config& cfg) {
 /** @brief Header of the family tree CSV: one row per family, its record then its founder's genes. */
 static const char* FAMILY_HEADER =
 "map,seed,family,parent,depth,founder,born,extinct,living,members,joined,peak,r,g,b,"
-"period,pattern,target,mature,grow_int,grow_thr,agility,bite,lay_thr,lay_int,egg,heal_thr,heal_rate,maint,stay\n";
+"period,pattern,target,mature,grow_int,grow_thr,agility,bite,lay_thr,lay_int,egg,heal_thr,heal_rate,maint,stay,diet\n";
 
 /** @brief Write every family of w (alive or extinct) as rows of the family tree CSV. extinct is blank while alive. */
 static void writeFamilies(std::ofstream& out, const World& w, const std::string& map, uint32_t seed) {
@@ -286,7 +287,8 @@ static void writeFamilies(std::ofstream& out, const World& w, const std::string&
             << int(g.period) << ',' << pattern << ',' << int(g.targetLength) << ',' << int(g.matureLength) << ','
             << int(g.growInterval) << ',' << int(g.growThreshold) << ',' << num(g.agility) << ',' << g.biteSize << ','
             << int(g.layThreshold) << ',' << g.layInterval << ',' << g.eggEnergy << ',' << int(g.healThreshold) << ','
-            << g.healRate << ',' << num(g.maintenance) << ',' << num(weights > 0.0 ? g.moveWeight[Genome::STAY] / weights : 0.0) << '\n';
+            << g.healRate << ',' << num(g.maintenance) << ',' << num(weights > 0.0 ? g.moveWeight[Genome::STAY] / weights : 0.0) << ','
+            << num(g.diet) << '\n';
     }
 }
 

@@ -29,8 +29,7 @@
  *        S            : spawn 20 random babies
  *        Right drag   : pan          Mouse wheel : zoom
  *        SPACE        : pause/resume Up/Down     : sim speed
- *        TAB          : cycle the worm view   (WORM_VIEW_NAMES: type -> family)
- *        G            : cycle the ground view (GROUND_VIEW_NAMES: food -> meat -> fertility -> capacity -> roughness)
+ *        TAB          : cycle the worm view (WORM_VIEW_NAMES: type -> family -> diet) *        G            : cycle the ground view (GROUND_VIEW_NAMES: food -> meat -> fertility -> capacity -> roughness)
  *        M            : cycle map (Fert::presets); food stays, except under rock, and worms under rock die
  *        R            : clear world (keeps the map)
  *        H            : hide/show the HUD      F1-F5 : toggle HUD groups (see HudSettings)
@@ -177,6 +176,10 @@ int main() {
             const std::vector<Rgb> colors = world.colorById();
             viewData.wormColor.reserve(colors.size());
             for (const Rgb& c : colors) viewData.wormColor.push_back(Color{ c.r, c.g, c.b, 255 });
+        } else if (view.worm == WORM_DIET) {
+            viewData.diet.assign(world.orgs.size() + 1, 0.0f);              // index = organism id [ids]
+            for (size_t k = 0; k < world.orgs.size(); ++k)
+                if (world.orgs[k].alive) viewData.diet[k + 1] = world.orgs[k].genome.diet;
         }
         drawGrid(world.grid, layout, cam.zoom > 0.6f, view, viewData);
         if (hoverOk)

@@ -67,8 +67,8 @@ struct HexLayout {
  */
 
 /** @brief How worm cells are colored, in TAB order. */
-enum WormView { WORM_TYPE = 0, WORM_FAMILY, WORM_VIEW_COUNT };
-inline constexpr const char* WORM_VIEW_NAMES[] = { "type", "family" };
+enum WormView { WORM_TYPE = 0, WORM_FAMILY, WORM_DIET, WORM_VIEW_COUNT };
+inline constexpr const char* WORM_VIEW_NAMES[] = { "type", "family", "diet" };
 
 /** @brief How open tiles are colored, in G order. */
 enum GroundView { GROUND_FOOD = 0, GROUND_MEAT, GROUND_FERTILITY, GROUND_CAPACITY, GROUND_ROUGHNESS, GROUND_VIEW_COUNT };
@@ -87,6 +87,7 @@ struct View {
  */
 struct ViewData {
     std::vector<Color> wormColor;    // WORM_FAMILY: each worm's color (World::colorById)
+    std::vector<float> diet;         // WORM_DIET: each worm's Genome::diet, 0..1
 };
 
 static_assert(sizeof(WORM_VIEW_NAMES) / sizeof(WORM_VIEW_NAMES[0]) == WORM_VIEW_COUNT, "one name per WormView");
@@ -99,15 +100,15 @@ static_assert(sizeof(GROUND_VIEW_NAMES) / sizeof(GROUND_VIEW_NAMES[0]) == GROUND
  * @param g    Grid to read (read-only).
  * @param i    Flat cell index.
  * @param view The current worm and ground views.
- * @param data Per-organism data; WORM_FAMILY reads data.wormColor (may be empty: gray).
+ * @param data Per-organism data; WORM_FAMILY reads data.wormColor, WORM_DIET data.diet (either may be empty: gray).
  * Ground views (black = none or zero in each):
  *   food      green, brighter with more food, full at Tune::FOOD_MAX (more stays full).
  *   meat      red, brighter with more meat, full at Tune::FOOD_MAX (more stays full).
  *   fertility blue, full at 2x FERTILITY_MEAN [fertility].
  *   capacity  amber, full at 200% of FOOD_MAX (100% is dimmer than full; above 200% stays full).
  *   roughness brown for rough ground, full at 500%; cyan for smooth, full at Tune::ROUGHNESS_MIN; black at 0.
- * Worm views: type, one color per cell type; family, each worm's own color (World::colorById),
- * its head blended toward white.
+ * Worm views: type, one color per cell type; family, each worm's own color (World::colorById);
+ * diet, green (plants only) through yellow to red (meat only). In family and diet the head is blended toward white.
  * Called by: drawGrid.
  */
 Color cellColor(const HexGrid& g, int i, const View& view, const ViewData& data);

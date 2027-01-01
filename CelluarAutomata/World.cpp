@@ -1023,6 +1023,7 @@ namespace {
         // !(x >= 0) also rejects NaN.
         if (!(g.agility >= 0.0f))     return gene + "agility is negative or not a number [genome]";
         if (!(g.maintenance >= 0.0f)) return gene + "maintenance is negative or not a number [genome]";
+        if (!(g.diet >= 0.0f && g.diet <= 1.0f)) return gene + "diet is outside 0..1 or not a number [genome]";
         for (int i = 0; i < Genome::MOVE_OPTIONS; ++i)
             if (!(g.moveWeight[i] >= 0.0f))
                 return gene + "moveWeight[" + to_string(i) + "] is negative or not a number [genome]";

@@ -53,6 +53,10 @@ static constexpr float ROUGH_VIEW_SCALE = 500.0f;
 static constexpr float SMOOTH_HUE = 185.0f;
 static constexpr float SMOOTH_SAT = 0.7f;
 static_assert(Tune::ROUGHNESS_MIN < 0, "the smooth half of the roughness view divides by ROUGHNESS_MIN");
+/** Diet view: hue runs from green (diet 0, plants only) through yellow to red (diet 1, meat only). */
+static constexpr float DIET_PLANT_HUE = 120.0f;
+static constexpr float DIET_SAT = 0.85f;
+static constexpr float DIET_VALUE = 0.95f;
 
 /** Color of open tile i under ground view `ground`. Reads the grid only. */
 static Color groundColor(const HexGrid& g, size_t i, int ground) {
@@ -73,7 +77,7 @@ static Color groundColor(const HexGrid& g, size_t i, int ground) {
     }
 }
 
-/** Family view: a head is its worm's color blended this far toward white, so heads stand out. */
+/** Family and diet views: a head is its worm's color blended this far toward white, so heads stand out. */
 static constexpr float HEAD_BLEND = 0.6f;
 
 static Color towardWhite(Color c, float t) {
@@ -87,6 +91,13 @@ static Color wormColor(const HexGrid& g, int i, uint8_t t, int worm, const ViewD
     case WORM_FAMILY: {
         const uint32_t id = g.orgId[i];
         const Color c = (id < data.wormColor.size()) ? data.wormColor[id] : GRAY;
+        return t == T_HEAD ? towardWhite(c, HEAD_BLEND) : c;
+    }
+    case WORM_DIET: {
+        const uint32_t id = g.orgId[i];
+        if (id >= data.diet.size()) return GRAY;
+        const float d = std::clamp(data.diet[id], 0.0f, 1.0f);
+        const Color c = ColorFromHSV(DIET_PLANT_HUE * (1.0f - d), DIET_SAT, DIET_VALUE);
         return t == T_HEAD ? towardWhite(c, HEAD_BLEND) : c;
     }
     default:

@@ -31,6 +31,9 @@ static constexpr float AGILITY_SCALE = Tune::AGILITY.start[1];
 static constexpr float MOVE_WEIGHT_SCALE = Tune::MOVE_WEIGHT.start[1] + Tune::MOVE_WEIGHT_BONUS;
 static constexpr float MAINTENANCE_SCALE = Tune::MAINTENANCE.start[1];
 
+// diet steps by its whole limit range, not its start range: founders start near plants only, and a lineage must
+// be able to cross to meat (one mutation moves it by up to MUTATION_STEP of the way).
+static constexpr float DIET_SCALE = Tune::DIET.limit[1] - Tune::DIET.limit[0];
 // ==================================================================== step helpers
 
 namespace {
@@ -90,7 +93,8 @@ Genome Genome::random(std::mt19937& rng) {
 	g.healRate = uint16_t(Tune::HEAL_RATE.start[0] + rng() % uint32_t(Tune::HEAL_RATE.start[1] - Tune::HEAL_RATE.start[0] + 1));
 	// ---- ageing (HP3)
 	g.maintenance = Tune::MAINTENANCE.start[0] + (Tune::MAINTENANCE.start[1] - Tune::MAINTENANCE.start[0]) * u01(rng);
-	// ---- new genes go here
+	// ---- diet (K2a)
+	g.diet = Tune::DIET.start[0] + (Tune::DIET.start[1] - Tune::DIET.start[0]) * u01(rng);	// ---- new genes go here
 	return g;
 }
 
@@ -133,6 +137,8 @@ void Genome::mutate(std::mt19937& rng) {
 	stepInt(healRate, Tune::HEAL_RATE.limit[0], Tune::HEAL_RATE.limit[1]);
 	// ---- ageing (HP3)
 	stepFloat(maintenance, MAINTENANCE_SCALE, Tune::MAINTENANCE.limit[0], Tune::MAINTENANCE.limit[1]);
+	// ---- diet (K2a)
+	stepFloat(diet, DIET_SCALE, Tune::DIET.limit[0], Tune::DIET.limit[1]);
 	// ---- new genes go here
 	matureLength = std::min(matureLength, targetLength);   // last: targetLength may have shrunk below it [genome]
 }
@@ -163,5 +169,7 @@ double Genome::distance(const Genome& a, const Genome& b) {
 	add(w.healThreshold, intSteps(a.healThreshold, b.healThreshold));
 	add(w.healRate, intSteps(a.healRate, b.healRate));
 	add(w.maintenance, floatSteps(a.maintenance, b.maintenance, MAINTENANCE_SCALE));
+	// diet
+	add(w.diet, floatSteps(a.diet, b.diet, DIET_SCALE));
 	return sum;
 }

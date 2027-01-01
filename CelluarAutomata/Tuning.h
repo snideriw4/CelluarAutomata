@@ -143,20 +143,21 @@ inline constexpr int   LAY_MIN_AGE = JUVENILE_TICKS;   // no laying before this 
 // ==================================================================== 10. genes (Genome::random draws from start; Genome::mutate clamps to limit)
 // Evolutionary bounds. [genome] (World.h) is the looser rule the code needs to run, so hand-made test
 // genomes may sit outside these; nothing random or mutated can.
-//                                                 start (founders)      limit (evolution)
-inline constexpr GeneRange<int>   LENGTH         { {  6,  14 },          {  5,   40 } };              // targetLength, segments
-inline constexpr GeneRange<int>   MATURE_LENGTH  { {  5,  LENGTH.start[1] }, { 5, LENGTH.limit[1] } }; // only [0] is used: the top is the worm's own targetLength
-inline constexpr GeneRange<int>   GROW_INTERVAL  { {  3,   5 },          {  1,   50 } };              // ticks between growths
-inline constexpr GeneRange<int>   GROW_THRESHOLD { { 30,  90 },          {  0,  100 } };              // % of capacity needed to grow
-inline constexpr GeneRange<float> AGILITY        { { 0.0f, 3.0f },       { 0.0f, 10.0f } };           // contest strength
-inline constexpr GeneRange<float> MOVE_WEIGHT    { { 0.0f, 1.0f },       { 0.0f, 10.0f } };           // each move choice, stay included
-inline constexpr GeneRange<int>   BITE           { { 500, 2000 },        { 100, 25500 } };            // most energy eaten per tick
-inline constexpr GeneRange<int>   LAY_THRESHOLD  { { 50,  95 },          {  0,  100 } };              // % of capacity needed to lay
-inline constexpr GeneRange<int>   LAY_INTERVAL   { { 50, 400 },          {  30, 2000 } };              // ticks between eggs
-inline constexpr GeneRange<int>   EGG_ENERGY     { { 1500, 3000 },        { 1000, CAPACITY[T_HEAD] } }; // energy given to each egg
-inline constexpr GeneRange<int>   HEAL_THRESHOLD { { 40, 100 },          {  0,  100 } };              // heals below this % of full health
-inline constexpr GeneRange<int>   HEAL_RATE      { { 100, 500 },         {  0,  5000 } };             // most hp healed per tick
-inline constexpr GeneRange<float> MAINTENANCE    { { 0.0f, 1.0f },       { 0.0f, 4.0f } };            // slows ageing at a per-tick cost (section 8)
+//                                                start (founders)            limit (evolution)
+inline constexpr GeneRange<int>   LENGTH         { { 6,    14 },             { 5,    40 } };               // targetLength, segments
+inline constexpr GeneRange<int>   MATURE_LENGTH  { { 5,    LENGTH.start[1] },{ 5,    LENGTH.limit[1] } };  // only [0] is used: the top is the worm's own targetLength
+inline constexpr GeneRange<int>   GROW_INTERVAL  { { 3,    5 },              { 1,    50 } };               // ticks between growths
+inline constexpr GeneRange<int>   GROW_THRESHOLD { { 30,   90 },             { 0,    100 } };              // % of capacity needed to grow
+inline constexpr GeneRange<float> AGILITY        { { 0.0f, 3.0f },           { 0.0f, 10.0f } };            // contest strength
+inline constexpr GeneRange<float> MOVE_WEIGHT    { { 0.0f, 1.0f },           { 0.0f, 10.0f } };            // each move choice, stay included
+inline constexpr GeneRange<int>   BITE           { { 500,  2000 },           { 100,  25500 } };            // most energy eaten per tick
+inline constexpr GeneRange<int>   LAY_THRESHOLD  { { 50,   95 },             { 0,    100 } };              // % of capacity needed to lay
+inline constexpr GeneRange<int>   LAY_INTERVAL   { { 50,   400 },            { 30,   2000 } };             // ticks between eggs
+inline constexpr GeneRange<int>   EGG_ENERGY     { { 1500, 3000 },           { 1000, CAPACITY[T_HEAD] } }; // energy given to each egg
+inline constexpr GeneRange<int>   HEAL_THRESHOLD { { 40,   100 },            { 0,    100 } };              // heals below this % of full health
+inline constexpr GeneRange<int>   HEAL_RATE      { { 100,  500 },            { 0,    5000 } };             // most hp healed per tick
+inline constexpr GeneRange<float> MAINTENANCE    { { 0.0f, 1.0f },           { 0.0f, 4.0f } };             // slows ageing at a per-tick cost (section 8)
+inline constexpr GeneRange<float> DIET           { { 0.0f, 0.2f },           { 0.0f, 1.0f } };             // 0 plants only .. 1 meat only (digestion: K2b)
 inline constexpr float MOVE_WEIGHT_BONUS = 3.0f;   // added to one random move choice of each founder (forward, sideways or stay)
 
 // Gene distance (Genome::distance): roughly how many mutation steps apart two genomes are, as a
@@ -164,7 +165,7 @@ inline constexpr float MOVE_WEIGHT_BONUS = 3.0f;   // added to one random move c
 // steps; the weight below applies to each of them. A weight of 0 ignores the gene; 1 counts its steps as they are.
 struct DistanceWeights {
     float period, pattern, targetLength, matureLength, growInterval, growThreshold, agility, moveWeight,
-        biteSize, layThreshold, layInterval, eggEnergy, healThreshold, healRate, maintenance;
+        biteSize, layThreshold, layInterval, eggEnergy, healThreshold, healRate, maintenance, diet;
 };
 inline constexpr DistanceWeights DISTANCE_WEIGHT{
     1.0f,   // period
@@ -182,11 +183,12 @@ inline constexpr DistanceWeights DISTANCE_WEIGHT{
     1.0f,   // healThreshold
     1.0f,   // healRate
     1.0f,   // maintenance
+    1.0f,   // diet
 };
 /** Sum of the weights: the divisor of Genome::distance's weighted mean. */
 constexpr float totalWeight(const DistanceWeights& w) {
     return w.pattern + w.targetLength + w.matureLength + w.growInterval + w.growThreshold + w.agility + w.moveWeight
-        + w.biteSize + w.layThreshold + w.layInterval + w.eggEnergy + w.healThreshold + w.healRate + w.maintenance;
+        + w.biteSize + w.layThreshold + w.layInterval + w.eggEnergy + w.healThreshold + w.healRate + w.maintenance + w.diet;
 }
 
 // ==================================================================== 11. display (never read by the simulation's rules)
@@ -337,10 +339,11 @@ static_assert(nested(EGG_ENERGY) && within(EGG_ENERGY.limit, 1, CAPACITY[T_HEAD]
 static_assert(nested(HEAL_THRESHOLD) && within(HEAL_THRESHOLD.limit, 0, 100), "healThreshold: nested and a percentage [genome]");
 static_assert(nested(HEAL_RATE) && within(HEAL_RATE.limit, 0, 65535), "healRate: nested and fits a uint16_t");
 static_assert(nested(MAINTENANCE) && within(MAINTENANCE.limit, 0, 1e9), "maintenance: nested and never negative [genome]");
+static_assert(nested(DIET) && within(DIET.limit, 0, 1) && DIET.limit[1] > DIET.limit[0], "diet: nested and a fraction 0..1 [genome]");
 constexpr bool distanceWeightsValid(const DistanceWeights& w) {
     float total = 0.0f;
     for (float x : { w.period, w.pattern, w.targetLength, w.matureLength, w.growInterval, w.growThreshold, w.agility, w.moveWeight,
-        w.biteSize, w.layThreshold, w.layInterval, w.eggEnergy, w.healThreshold, w.healRate, w.maintenance }) {
+        w.biteSize, w.layThreshold, w.layInterval, w.eggEnergy, w.healThreshold, w.healRate, w.maintenance, w.diet }) {
         if (!(x >= 0.0f)) return false;
         total += x;
     }
