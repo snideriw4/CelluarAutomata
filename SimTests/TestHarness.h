@@ -9,7 +9,7 @@
  *
  * Conventions used by every test file:
  *  - Each test builds its own small, hand-made world so that expected values can be written
- *    out exactly. Long random runs, the energy ledger (I15) and the bookkeeping counters are
+ *    out exactly. Long random runs, the energy ledger [ledger] and the bookkeeping counters are
  *    covered once, in SystemTests (validator soak, regression), so unit tests end with a single
  *    `validate().empty()` check instead of re-checking the ledger by hand.
  *  - Hand edits to food or worm energy go through setFood / setEnergy, which book the change as
@@ -79,7 +79,7 @@ namespace th {
      * @brief 64-bit fingerprint of everything visible in the world: every cell's type, orgId and hp,
      *        tick, contests, deaths, the alive count, food, meat, every worm's energy and family, the number of families, and the ledger.
      * Two worlds with the same fingerprint are, for practical purposes, identical.
-     * @note Reads only. Not stable across compilers or standard libraries (see I11); compare
+     * @note Reads only. Not stable across compilers or standard libraries (see [rng]); compare
      *       fingerprints only between runs of the same build toolchain.
      */
     inline uint64_t fingerprint(const World& w) {
@@ -104,7 +104,7 @@ namespace th {
 
     // ============================== ledger-safe edits ==============================
 
-    /** @brief Set a tile's food by hand, keeping the energy ledger exact (I15): booked as external. */
+    /** @brief Set a tile's food by hand, keeping the energy ledger exact [ledger]: booked as external. */
     inline void setFood(World& w, size_t tile, int amount) {
         const int before = w.grid.food[tile];
         if (amount >= before) w.flows.inExternal += amount - before; else w.flows.outExternal += before - amount;
@@ -112,8 +112,8 @@ namespace th {
     }
 
     /**
-     * @brief Set a tile's meat by hand, keeping the energy ledger exact (I15): booked as external. A deposit (more than
-     *        before) also stamps meatTick = now, as World::dropMeat does (I23); removing meat leaves the stamp alone.
+     * @brief Set a tile's meat by hand, keeping the energy ledger exact [ledger]: booked as external. A deposit (more than
+     *        before) also stamps meatTick = now, as World::dropMeat does [meat]; removing meat leaves the stamp alone.
      */
     inline void setMeat(World& w, size_t tile, uint32_t amount) {
         const uint32_t before = w.grid.meat[tile];
@@ -122,16 +122,16 @@ namespace th {
         w.grid.meat[tile] = amount;
     }
 
-    /** @brief Set a worm's energy by hand, keeping the energy ledger exact (I15): booked as external. */
+    /** @brief Set a worm's energy by hand, keeping the energy ledger exact [ledger]: booked as external. */
     inline void setEnergy(World& w, Organism& o, int amount) {
         if (amount >= o.energy) w.flows.inExternal += amount - o.energy; else w.flows.outExternal += o.energy - amount;
         o.energy = amount;
     }
 
     /**
-     * @brief Replace a worm's hp by hand, keeping the energy ledger exact (I15: health is energy, 1 unit per hp):
-     *        the change in total hp is booked as external. `hp` must have one entry per segment (I3). Retypes the
-     *        grid mirror (I5), so `id` must be the worm's id.
+     * @brief Replace a worm's hp by hand, keeping the energy ledger exact ([ledger]: health is energy, 1 unit per hp):
+     *        the change in total hp is booked as external. `hp` must have one entry per segment [body]. Retypes the
+     *        grid mirror [grid], so `id` must be the worm's id.
      */
     inline void setHealth(World& w, Organism& o, uint32_t id, const std::vector<int>& hp) {
         int64_t before = 0, after = 0;
@@ -143,7 +143,7 @@ namespace th {
     }
 
     /**
-     * @brief Give every segment the biomass its type holds (I22), keeping the ledger exact: the change in total biomass
+     * @brief Give every segment the biomass its type holds [body], keeping the ledger exact: the change in total biomass
      *        is booked as external. Call after building or reshaping a body by hand (the vector is resized to the body).
      */
     inline void setBiomass(World& w, Organism& o) {
@@ -204,7 +204,7 @@ namespace th {
 
     /**
      * @brief Spawn a worm with its head on `cell`, facing `facing`, then extend its body onto `rest`
-     *        (each cell must be empty and the chain adjacent), keeping I3 and I5.
+     *        (each cell must be empty and the chain adjacent), keeping [body] [grid].
      * @return Its index in w.orgs (organism id = index + 1). Spawning draws its facing from rng first.
      */
     inline size_t placeWorm(World& w, int cell, int facing, const Genome& g, const std::vector<int>& rest = {}) {
@@ -213,12 +213,12 @@ namespace th {
         Organism& o = w.orgs[k];
         o.facing = facing;
         for (int c : rest) o.body.push_back(c);
-        o.tailless = rest.empty();                     // a built body has its tail; a lone head has none (I3)
+        o.tailless = rest.empty();                     // a built body has its tail; a lone head has none [body]
         std::vector<int> full(o.body.size());
         for (int i = 0; i < int(o.body.size()); ++i) full[size_t(i)] = w.segmentMaxHp(o, i);   // every segment full (HP4)
         o.hp.resize(o.body.size(), 0);                 // the new segments start empty, so setHealth books all their hp
-        setHealth(w, o, uint32_t(k + 1), full);        // health is energy: booked as external (I15)
-        setBiomass(w, o);                              // and every segment its biomass (I22), booked the same way
+        setHealth(w, o, uint32_t(k + 1), full);        // health is energy: booked as external [ledger]
+        setBiomass(w, o);                              // and every segment its biomass [body], booked the same way
         return k;
     }
 

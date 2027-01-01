@@ -5,13 +5,13 @@
  *   A. Laying: what an egg is (placement beside the tail, energy moved from the parent, lineage
  *      fields, the parent's genome mutated with the next random draws), and each requirement that
  *      can stop a worm from laying.
- *   B. Lineage and families: worm colors (I16), maxLivingGeneration, the census grouping by
- *      founder, and families (I20): root families at spawning, an egg staying in or splitting from its
+ *   B. Lineage and families: worm colors [life], maxLivingGeneration, the census grouping by
+ *      founder, and families [families]: root families at spawning, an egg staying in or splitting from its
  *      family by Genome::distance to the frozen founder genome, extinction, and the family census.
  *   C. Census: body classification, counts and gene means, body composition, and the survival and
  *      death-window statistics, plus the cumulative counters the calibration runner subtracts.
  *
- * Whole-world properties under reproduction (I16 lineage, the births bookkeeping, the ledger) are
+ * Whole-world properties under reproduction ([life] lineage, the births bookkeeping, the ledger) are
  * checked every tick by the validator soak in SystemTests.
  * Dependencies: TestHarness.h (fixtures), Census.h, Tuning.h, World.h. Called by: main.cpp (runLifeTests).
  */
@@ -55,8 +55,8 @@ namespace th {
             o.tailless = false;
             std::vector<int> full(o.hp.size());
             for (size_t i = 0; i < full.size(); ++i) full[i] = w.segmentMaxHp(o, int(i));
-            setHealth(w, o, uint32_t(k + 1), full);                                   // health is energy (I15)
-            setBiomass(w, o);                                                         // and so is biomass (I22)
+            setHealth(w, o, uint32_t(k + 1), full);                                   // health is energy [ledger]
+            setBiomass(w, o);                                                         // and so is biomass [body]
             w.retype(o, uint32_t(k + 1));
         }
         setEnergy(w, o, w.energyCapacity(o));
@@ -256,7 +256,7 @@ namespace th {
     }
 
     /**
-     * Families (I20): each spawned worm founds a root family (parentFamily 0, depth 0, its genome frozen);
+     * Families [families]: each spawned worm founds a root family (parentFamily 0, depth 0, its genome frozen);
      * an egg within SPECIATION_STEPS of its family founder's frozen genome joins the family, and one
      * further away founds a daughter family (parentFamily = the parent's family, depth + 1, the egg's
      * genome frozen); a daughter family's eggs are measured against the daughter's founder; when the last

@@ -1,91 +1,65 @@
 #pragma once
 /**
  * @file Genome.h
- * @brief Heritable body plan and behavior parameters for a worm.
- * Dependencies: CellType.h (default member values use T_HEAD, T_MOVER, T_TAIL).
- * Used by: Organism.h (stored by value), World (typeAt in hot loops), main, SimTests.
- * Implementation: Genome.cpp (random() only; everything else is inline here).
+ * @brief A worm's heritable genes: body plan, growth, movement, eating, reproduction, health and ageing.
+ * Dependencies: CellType.h. Used by: Organism.h (by value), World, Census, main, SimTests.
+ * Implementation: Genome.cpp (random, mutate, distance); typeAt is inline here.
  */
 #include <cstdint>
-#include <random>      // std::mt19937 appears in random()'s signature
+#include <random>      // std::mt19937 in random() and mutate()
 #include "CellType.h"
 
 /**
- * @brief Heritable description of a worm's body plan and behavior.
- *
- * Body plan: `headType`, `tailType`, and a repeating `pattern[0..period-1]` for the
- * middle segments (see typeAt). The worm grows toward `targetLength`, adding at most
- * one segment every `growInterval` ticks and only when it can pay for it
- * (`growThreshold`, see World::applyMove).
- *
- * Behavior: `moveWeight[]` weighs the MOVE_OPTIONS choices a worm has each tick: the
- * six directions relative to its facing (0 straight, 1 60L, 2 120L, 3 backward,
- * 4 120R, 5 60R) and STAY (do not move). `agility` is its contest strength
- * (World::decide), paid for every tick in agility upkeep (World::agilityCost),
- * and `biteSize` the most energy its head eats per tick (World::eatPhase).
- * 
- * Reproduction: a worm may lay an egg once its body is at least `matureLength` segments, 
- * its energy is at least `layThreshold` percent of its
- * capacity, and `layInterval` ticks have passed since its last egg. Each egg gets
- * `eggEnergy` from the parent. A low matureLength lays young and small (r-selected);
- * matureLength == targetLength lays only when fully grown (K-selected).
- *
- * Health: costs a worm cannot pay are paid from its health (World::payFromHealth). While its total
- * health is below `healThreshold` percent of full, it heals up to `healRate` hp per tick
- * (World::healPhase), paying Tune::HEAL_ENERGY_PER_HP energy per point.
- * Ageing: a worm ages on doubling time Tune::AGE_DOUBLING x (1 + maintenance); 
- * maintenance costs upkeep every tick (World::ageCost).
- * 
- * @warning Must satisfy I10 (World.h): period 1..PATTERN_SLOTS, growInterval >= 1,
- *          targetLength >= 1, 1 <= matureLength <= targetLength, growThreshold, 
- *          layThreshold and healThreshold <= 100, layInterval >= 1, eggEnergy >= 1, 
- *          maintenance >= 0, agility and every moveWeight[] >= 0 and not NaN.
- * @note A default-constructed Genome is valid. Its defaults are fixed values for
- *       tests and hand-made worms (agility 0, so they pay no agility upkeep);
- *       random() draws from the ranges in Tuning.h.
+ * @brief The genes of one worm. Each field's comment gives its meaning and valid range; together those
+ *        ranges are [genome] (World.h). A default-constructed Genome is valid: fixed values for tests and
+ *        hand-made worms (agility 0, so no agility upkeep). random() draws founders from Tuning.h's
+ *        start ranges; mutate() keeps every gene within its limit range.
  */
 struct Genome {
-    static constexpr int PATTERN_SLOTS = 5;     // size of pattern[]; period is 1..PATTERN_SLOTS
-    static constexpr int DIRECTIONS    = 6;     // relative directions: moveWeight[0..5]
-    static constexpr int STAY          = 6;     // index of the "do not move" choice in moveWeight[]
-    static constexpr int MOVE_OPTIONS  = 7;     // DIRECTIONS + STAY: the size of moveWeight[]
+    // ==================================================================== constants
+    static constexpr int PATTERN_SLOTS = 5;     // size of pattern[]
+    static constexpr int DIRECTIONS    = 6;     // moveWeight[0..5]: directions relative to facing
+    static constexpr int STAY          = 6;     // moveWeight[STAY]: do not move
+    static constexpr int MOVE_OPTIONS  = 7;     // size of moveWeight[]
     static_assert(STAY == DIRECTIONS && MOVE_OPTIONS == DIRECTIONS + 1, "STAY must be the last move option");
 
-    uint8_t  headType = T_HEAD;                 // type of segment 0
-    uint8_t  tailType = T_TAIL;                 // type of the last segment (bodies of 2 or more)
+    // ==================================================================== body plan (typeAt)
+    uint8_t  headType = T_HEAD;                 // segment 0; never mutates
+    uint8_t  tailType = T_TAIL;                 // last segment of bodies of 2 or more; never mutates
+    uint8_t  period = 1;                        // pattern slots in use, 1..PATTERN_SLOTS
+    uint8_t  pattern[PATTERN_SLOTS] = { T_MOVER, T_MOVER, T_MOVER, T_MOVER, T_MOVER };   // middle types, T_MOVER..T_OFFENSE
 
-    // Genes
-    uint8_t  period = 1;                        // how many pattern[] slots repeat (1..PATTERN_SLOTS)
-    uint8_t  pattern[PATTERN_SLOTS] = { T_MOVER, T_MOVER, T_MOVER, T_MOVER, T_MOVER };   // middle-segment types
-    uint8_t  targetLength = 10;                 // the worm stops growing at this many segments
-    uint8_t  growInterval = 2;                  // at least this many ticks between segments, counted per worm from birth or its last growth
-    uint8_t  growThreshold = 50;                // growth needs energy >= this percent of capacity (and the growth cost affordable)
-    float    agility = 0.0f;                    // contest strength when two heads want the same cell
-    uint16_t biteSize = 2000;                     // most energy the head can eat from its tile in one tick (0 = cannot eat)
-    uint8_t  matureLength = 1;                  // may lay eggs once the body has this many segments (1..targetLength)
-    uint8_t  layThreshold = 80;                 // may lay eggs with energy >= this percent of capacity
-    uint16_t layInterval = 50;                  // minimum ticks between eggs (>= 1)
-    uint16_t eggEnergy = 1000;                    // energy the parent gives each egg (>= 1)
-    float    moveWeight[MOVE_OPTIONS] = { 1, 1, 1, 1, 1, 1, 1 };   // [0..5] directions relative to facing, [STAY] stay put
-    uint8_t  healThreshold = 50;                // heals only while total health is below this percent of full (0..100)
-    uint16_t  healRate = 0;                      // most hp healed per tick, paying Tune::HEAL_ENERGY_PER_HP each (0 = never heals)
-    float    maintenance = 0.0f;                // ages on doubling time AGE_DOUBLING x (1 + maintenance), at a per-tick cost (HP3)
+    // ==================================================================== growth (World::applyMove)
+    uint8_t  targetLength = 10;                 // stops growing at this many segments, >= 1
+    uint8_t  growInterval = 2;                  // ticks between segments (from birth or the last growth), >= 1
+    uint8_t  growThreshold = 50;                // grows only with energy >= this % of capacity, 0..100
 
+    // ==================================================================== movement and contests (World::decide)
+    float    moveWeight[MOVE_OPTIONS] = { 1, 1, 1, 1, 1, 1, 1 };   // relative odds: 0 straight, 1 60L, 2 120L, 3 back,
+                                                                   // 4 120R, 5 60R, STAY; each >= 0, not NaN
+    float    agility = 0.0f;                    // contest strength, paid every tick (World::agilityCost); >= 0, not NaN
+
+    // ==================================================================== eating (World::eatPhase)
+    uint16_t biteSize = 2000;                   // most energy the head eats per tick (0 = cannot eat)
+
+    // ==================================================================== reproduction (World::layPhase)
+    uint8_t  matureLength = 1;                  // lays once this long, 1..targetLength (low: r-selected, = target: K-selected)
+    uint8_t  layThreshold = 80;                 // lays only with energy >= this % of capacity, 0..100
+    uint16_t layInterval = 50;                  // ticks between eggs, >= 1
+    uint16_t eggEnergy = 1000;                  // reserve energy given to each egg, >= 1
+
+    // ==================================================================== health and ageing (World::healPhase, ageCost)
+    uint8_t  healThreshold = 50;                // heals only while total health < this % of full, 0..100
+    uint16_t healRate = 0;                      // most hp healed per tick at Tune::HEAL_ENERGY_PER_HP each (0 = never)
+    float    maintenance = 0.0f;                // ages on doubling time AGE_DOUBLING x (1 + this), for upkeep; >= 0, not NaN
+
+    // ==================================================================== functions
     /**
-     * @brief Cell type of segment `i` in a body of `len` segments.
-     * @param i        Segment index, 0 = head.
-     * @param len      Current body length (organism.body.size()).
-     * @param tailless Organism::tailless: the worm has shed its tail and not regrown it.
-     * @return A CellType value. Index 0 is always the head type, so a single-cell worm is a
-     *         head. Otherwise the last index is the tail type, unless the worm is tailless, and
-     *         every other index follows pattern[(i-1) % period].
-     * @note Shedding the tail changes no other segment's type: the middle segments keep their
-     *       indices, and only the last one stops being the tail.
-     * @warning Types depend on `len`, so they change when the worm grows (the old tail index
-     *          becomes a pattern segment). Call World::retype() after any length change (I4/I5).
-     *          `tailless` has no default on purpose, so a caller cannot forget it.
-     * Called by: World::retype, attackPower, defensePower, energyCapacity, upkeepCost,
-     * moverCount, growingSegmentType, validate; classifyBody and takeCensus (Census.cpp).
+     * @brief Cell type of segment `i` in a body of `len` segments: the head at 0; the tail at len - 1 unless
+     *        `tailless` (no default, so callers can't forget it); otherwise pattern[(i - 1) % period].
+     * @warning Depends on `len`: call World::retype() after any length change [body] [retype]. Shedding the tail
+     *          changes no other segment's type.
+     * Called by: World (retype, capacity, upkeep, combat, growth, validate), Census, tests.
      */
     uint8_t typeAt(int i, int len, bool tailless) const {
         if (i == 0) return headType;
@@ -94,72 +68,38 @@ struct Genome {
     }
 
     /**
-     * @brief Build a random genome.
-     * @param rng The world's RNG (advanced by this call; see I11).
-     * @return A valid genome (I10) with: period 1..PATTERN_SLOTS; every pattern slot
-     *         uniform in T_MOVER..T_OFFENSE (only the first `period` are used);
-     *         targetLength in Tune::LENGTH.start; growInterval in
-     *         Tune::GROW_INTERVAL.start; agility in 0..Tune::AGILITY.start[1]; every
-     *         moveWeight (STAY included) in Tune::MOVE_WEIGHT.start, plus
-     *         Tune::MOVE_WEIGHT_BONUS on one of straight, 60L, 120L, 120R, 60R, or stay so
-     *         each worm has a clear dominant tendency (never backward);
-     *         biteSize in Tune::BITE.start; growThreshold in
-     *         Tune::GROW_THRESHOLD.start; then, in this order, matureLength in
-     *         Tune::MATURE_LENGTH.start[0]..targetLength, layThreshold in
-     *         Tune::LAY_THRESHOLD.start, layInterval in Tune::LAY_INTERVAL.start,
-     *         maintenance in Tune::MAINTENANCE.start, eggEnergy in Tune::EGG_ENERGY.start 
-     *         then healThreshold in Tune::HEAL_THRESHOLD.start and healRate in Tune::HEAL_RATE.start.
-     *         Head and tail types keep their defaults.
-     * @note The order of the random draws is part of the simulation's behavior
-     *       (I11). Add new genes at the END of random(), or every seeded run and
-     *       regression golden changes.
-     * Called by: main (click spawn), World::spawnRandom, tests.
+     * @brief A random founder genome [genome]: each gene uniform in its Tune::*.start range (matureLength in
+     *        MATURE_LENGTH.start[0]..targetLength), each pattern slot uniform in T_MOVER..T_OFFENSE, and
+     *        MOVE_WEIGHT_BONUS added to one move option other than backward. Head and tail keep their defaults.
+     * @note The draw order is part of the simulation [rng]: new genes go at the END.
+     * Called by: World::spawnRandom, main (click spawn), tests.
      */
     static Genome random(std::mt19937& rng);
 
     /**
-     * @brief Mutate this genome in place (used on each egg's copy of its parent's genome).
-     * @param rng The world's RNG (advanced by this call; see I11).
-     *
-     * Every gene, and every pattern slot and move weight separately, mutates with
-     * probability Tune::MUTATION_RATE. Integer genes move by a nonzero step of up to
-     * max(1, Tune::MUTATION_STEP * value); float genes by up to MUTATION_STEP times the
-     * top of their random range; a pattern slot switches to one of the other middle types
-     * (T_MOVER..T_OFFENSE). Results are clamped to the Tune::*_LIMIT bounds, and
-     * matureLength is finally clamped to targetLength.
-     * headType and tailType never mutate.
-     *
-     * @pre  The genome satisfies I10.
-     * Every gene is clamped to its gene limits [X_LIMIT_MIN, X_LIMIT_MAX] in Tuning.h; matureLength's
-     * upper limit is the worm's own targetLength. Head and tail types never mutate.
-     * @post It still satisfies I10 and every gene is within its Tune::*_LIMIT bound.
-     * @note The draw order is fixed (gene by gene, in declaration order) and part of the
-     *       simulation's behavior: one "does it mutate?" draw per gene, plus step draws
-     *       only for genes that do. Add new genes at the END of mutate().
-     * Called by: World's reproduction phase (from R4), tests.
+     * @brief Mutate in place (each egg's copy of its parent's genome). Each gene, pattern slot and move weight
+     *        mutates with probability MUTATION_RATE: integers by a nonzero step of up to max(1, MUTATION_STEP x value),
+     *        floats by up to MUTATION_STEP x their scale, a slot to one of the other middle types. Each result is
+     *        clamped to its Tune::*.limit; matureLength last to targetLength. Head and tail never mutate.
+     * @pre/@post [genome].
+     * @note One "does it mutate?" draw per gene, plus step draws only when it does; the order is part of the
+     *       simulation [rng]: new genes go at the END.
+     * Called by: World::layEgg, tests.
      */
     void mutate(std::mt19937& rng);
 
     /**
-     * @brief Roughly how many mutation steps separate two genomes: the sum over every gene of its
-     *        difference in that gene's own mutation steps, times Tune::DISTANCE_WEIGHT for the gene.
-     *        Compares genes, not bodies: a period or slot change counts even where the body built
-     *        is the same, and a targetLength change counts only as a targetLength change.
-     *   - period and each pattern slot (used or not): period |a - b| steps; a slot that differs is 1 step.
-     *   - integer genes (period, lengths, intervals, thresholds, biteSize, eggEnergy, healRate) mutate by
-     *     up to max(1, MUTATION_STEP x value), so the steps between them are |u(a) - u(b)|, where
-     *     u(v) = v below K = 1 / MUTATION_STEP and K + K ln(v / K) above it (1 per unit while steps are 1,
-     *     then logarithmic once they grow with the value).
-     *   - float genes (agility, maintenance, each of the 7 move weights) mutate by up to
-     *     MUTATION_STEP x their mutation scale (the same scale mutate() uses), so |a - b| / that step.
-     * One mutation of one gene moves the distance by at most about 1 (times the gene's weight).
-     * @return >= 0, unbounded; symmetric; 0 when a == b.
-     * @note Pure: no rng draws (I11), no effect on the simulation by itself.
-     *       New genes (the mind module) add their own term and weight.
-     * Called by: (S2) World's reproduction phase, to decide when an egg founds a new family; tests.
+     * @brief About how many mutation steps apart two genomes are: over every gene, its difference counted in its
+     *        own mutation steps, times Tune::DISTANCE_WEIGHT. Compares genes, not bodies (unused slots count).
+     *          - pattern slot: 1 if different.
+     *          - integer gene: |u(a) - u(b)|, u(v) = v up to K = 1 / MUTATION_STEP, K + K ln(v / K) above
+     *            (steps are 1 at first, then grow with the value).
+     *          - float gene: |a - b| / (MUTATION_STEP x its scale), the scale mutate() uses.
+     * @return >= 0, symmetric, 0 when equal; one mutation moves it by about 1 x the gene's weight.
+     * @note Pure: no draws [rng].
+     * Called by: World::layEgg and nearestDaughter (family choice, S2), Census (drift, gap), tests.
      */
     static double distance(const Genome& a, const Genome& b);
-
 
     /** @brief Every field equal (a NaN gene is never equal). Called by: tests. */
     bool operator==(const Genome&) const = default;

@@ -6,15 +6,15 @@
  *      and seedFood.
  *   B. Diffusion: the heat-equation step (exact flows, edges, food under worms), conservation and
  *      the maximum principle, the rounding dead zone, and the diffusion interval.
- *   C. Fertility: normalization (I17), degenerate maps, and drops that follow fertility.
+ *   C. Fertility: normalization [fertility], degenerate maps, and drops that follow fertility.
  *   D. Maps: region shapes, stacking and clamping, the preset list, the layers each preset uses, and that
  *      every preset's open ground is connected.
- *   E. Terrain: the four map layers, setTerrain (I21), rock on the ground (seeding, production,
+ *   E. Terrain: the four map layers, setTerrain [terrain], rock on the ground (seeding, production,
  *      diffusion, spreading) and rock as an obstacle (spawning, moving).
- *   F. Food capacity per tile (I14): seeding, drops, diffusion, spreading and death respect each
+ *   F. Food capacity per tile [food]: seeding, drops, diffusion, spreading and death respect each
  *      tile's capacity, and setTerrain trims food above a lowered one.
- *   G. Rough ground: footing, the terrain term of the step cost, its charge and affordability (I18).
- *   H. Meat decay (I23): freshness and its restart, the decay amount and its split into plant food and
+ *   G. Rough ground: footing, the terrain term of the step cost, its charge and affordability [credit].
+ *   H. Meat decay [meat]: freshness and its restart, the decay amount and its split into plant food and
  *      outDecay, the plant part spilling past a full tile, small piles rotting away, and decay in step().
  * 
  * Expected flows are computed from Tune::DIFFUSION_NUM / DIFFUSION_DEN, expected production
@@ -99,9 +99,9 @@ namespace th {
 
     /**
      * One diffusion step from a single peak: an interior peak gives floor(peak * NUM / DEN) to each of
-     * its six neighbors, including the tile under a worm (I14: worms neither block nor absorb the flow),
+     * its six neighbors, including the tile under a worm ([food]: worms neither block nor absorb the flow),
      * and loses six times that; a corner peak gives only to the neighbors it has (insulated edge).
-     * Food on a tile stays there when the cell is cleared (I14). No food is created or destroyed.
+     * Food on a tile stays there when the cell is cleared [food]. No food is created or destroyed.
      */
     static void testSinglePeak(Stats& s) {
         const int f = flowFor(60);
@@ -196,7 +196,7 @@ namespace th {
     // =================================================================================
 
     /**
-     * setFertility normalizes (I17): a new world is uniform at FERTILITY_MEAN; any map sums to exactly
+     * setFertility normalizes [fertility]: a new world is uniform at FERTILITY_MEAN; any map sums to exactly
      * w*h * FERTILITY_MEAN, each tile within one unit of its exact share, raw 0 staying 0; scaling a map
      * changes nothing; raising one region lowers every other tile; a wrongly sized map is rejected and an
      * all-zero map falls back to uniform.
@@ -465,7 +465,7 @@ namespace th {
     }
 
     /**
-     * setTerrain (I21): rock is placed with no food, fertility, capacity or roughness; fertility still sums to
+     * setTerrain [terrain]: rock is placed with no food, fertility, capacity or roughness; fertility still sums to
      * its target over the open tiles; capacity is FOOD_MAX x percent / 100 and roughness is clamped to
      * ROUGHNESS_MIN..MAX; a worm with a segment on new rock dies (External) and the others live; food under
      * rock is booked out (the ledger stays exact). A map without that rock reopens it. clear() keeps the rock.
@@ -493,7 +493,7 @@ namespace th {
             else uniform = uniform && w.grid.fertility[c] + 1 >= openFertility && w.grid.fertility[c] <= openFertility + 1;
         }
         check(s, set && bare && uniform && openFertility > HexGrid::FERTILITY_MEAN && w.openTiles == cells - H,
-            "rock is bare (no food, fertility, capacity or roughness) and the open tiles share all the fertility (I17, I21)");
+            "rock is bare (no food, fertility, capacity or roughness) and the open tiles share all the fertility [fertility] [terrain]");
         check(s, w.grid.foodCap[size_t(w.grid.idx(1, 1))] == Tune::FOOD_MAX * 250 / 100
             && w.grid.foodCap[size_t(w.grid.idx(0, 0))] == Tune::FOOD_MAX
             && w.grid.roughness[size_t(w.grid.idx(2, 1))] == Tune::ROUGHNESS_MAX
@@ -522,7 +522,7 @@ namespace th {
     }
 
     /**
-     * Rock on the ground (I21): seeding gives it nothing (one draw per tile all the same); production is
+     * Rock on the ground [terrain]: seeding gives it nothing (one draw per tile all the same); production is
      * FOOD_RATE x openTiles and never lands on it; diffusion neither feeds nor drains it; spreadFood neither
      * fills nor crosses it, so food never jumps a wall.
      */
@@ -613,7 +613,7 @@ namespace th {
     }
 
     /**
-     * Seeding and drops follow each tile's capacity (I14): seedFood(100) gives a 50% tile at most half of
+     * Seeding and drops follow each tile's capacity [food]: seedFood(100) gives a 50% tile at most half of
      * FOOD_MAX and lets a 300% tile go past FOOD_MAX; with every tile one short of its capacity, enough
      * drops fill every tile exactly to it and create exactly one unit per tile.
      */
@@ -682,7 +682,7 @@ namespace th {
         for (int d = 0; d < 6; ++d) t.foodCap[size_t(w.grid.neighbor(center, d))] = 0;
         w.setTerrain(t);
         World m = w;                                                                // the same ground, for the death
-        w.flows.inExternal += 3000;                                                 // a hand-made deposit, booked (I15)
+        w.flows.inExternal += 3000;                                                 // a hand-made deposit, booked [ledger]
         w.depositFood(center, 3000);
         int ring = w.grid.food[size_t(center)];
         for (int d = 0; d < 6; ++d) ring += w.grid.food[size_t(w.grid.neighbor(center, d))];
@@ -691,7 +691,7 @@ namespace th {
 
         const size_t k = placeWorm(m, center, 0, makeGenome({ T_MOVER }, 1, Moves::Never));
         setEnergy(m, m.orgs[k], 3000);
-        const int held = 3000 + m.orgs[k].hp[0] + m.orgs[k].biomass[0];             // its reserve, health and biomass (I15, I22)
+        const int held = 3000 + m.orgs[k].hp[0] + m.orgs[k].biomass[0];             // its reserve, health and biomass [ledger] [body]
         m.kill(m.orgs[k]);
         check(s, m.grid.meat[size_t(center)] == uint32_t(held) && m.foodEnergy() == 0 && m.validate().empty(),
             "a worm dying on a 0% tile leaves all of itself there as meat: meat has no capacity", m.validate());
@@ -783,7 +783,7 @@ namespace th {
     }
 
     /**
-     * Affordability includes the terrain (I18): on 500% ground, a worm with one unit less than tickBill(o, 1)
+     * Affordability includes the terrain [credit]: on 500% ground, a worm with one unit less than tickBill(o, 1)
      * is refused the step it could have paid on flat ground, and nothing is ever moved on credit.
      */
     static void testTerrainAffordability(Stats& s) {
@@ -802,7 +802,7 @@ namespace th {
             "on rough ground a worm short of tickBill(o, 1) by one unit is refused a step flat ground would have allowed", w.validate());
     }
 
-    /** A soak on a half rough (+400%), half smooth (-100%) map: valid every tick, terrain charged, nothing on credit (I18). */
+    /** A soak on a half rough (+400%), half smooth (-100%) map: valid every tick, terrain charged, nothing on credit [credit]. */
     static void testRoughSoak(Stats& s) {
         using Fert::Layer;
         const int W = 30, H = 20;

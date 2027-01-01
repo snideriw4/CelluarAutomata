@@ -76,7 +76,7 @@ namespace Fert {
     //   * Each layer starts at its base (fertility: Map::base; capacity: 100 %; roughness: 0 %; rock: 0)
     //     and every region adds its delta where it covers. The "-> value" comments give the resulting
     //     value, so changing a region usually means changing the regions stacked on it too.
-    //   * Fertility is a share (I17): only the ratios between areas matter, and a small rich area takes
+    //   * Fertility is a share [fertility]: only the ratios between areas matter, and a small rich area takes
     //     most of the production. Capacity and roughness are absolute (percent of FOOD_MAX, and percent
     //     of TERRAIN_SEGMENT_COST per segment per step). Rock removes its tiles' production entirely.
     //   * Keep at least one way between every two open areas (GroundTests checks the open ground is

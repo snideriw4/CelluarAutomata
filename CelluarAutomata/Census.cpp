@@ -38,7 +38,7 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
     c.organisms = w.orgs.size();
 
     std::vector<double> runway, mealGap, lifespan, ages;
-    std::vector<uint32_t> founder(w.orgs.size() + 1, 0);       // index = organism id (I1)
+    std::vector<uint32_t> founder(w.orgs.size() + 1, 0);       // index = organism id [ids]
     std::vector<uint32_t> livingInLineage(w.orgs.size() + 1, 0);
     std::vector<int> lengthCount;                                // index = body length
     int atFloor = 0, adults = 0, tailless = 0;
@@ -46,7 +46,7 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
     for (size_t k = 0; k < w.orgs.size(); ++k) {
         const Organism& o = w.orgs[k];
         const uint32_t id = uint32_t(k + 1);
-        // Parents have lower ids (I16), so the parent's founder is already known.
+        // Parents have lower ids [life], so the parent's founder is already known.
         founder[id] = (o.parentId == 0 || o.parentId >= id) ? id : founder[o.parentId];
 
         if (!o.alive) {
@@ -115,7 +115,7 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
             if (count > 0) { ++c.lineages; largest = std::max(largest, count); }
         c.largestLineageShare = double(largest) / n;
 
-        // Families (I20): living members per family, from the family records.
+        // Families [families]: living members per family, from the family records.
         double entropy = 0.0;
         int biggest = 0;
         for (const Family& f : w.families) {

@@ -3,10 +3,10 @@
  * @brief Tests of the world's structure and movement: the rules that do not depend on energy
  *        bookkeeping.
  *
- *   A. Geometry and genomes: hex neighbors (I9), body decoding (I4), random genomes against
- *      their starting ranges, and mutation against the gene limits (I10, Tuning.h), and gene distance.
- *   B. Spawning and clear: newborn endowment, crowded spawning, spawned lineage (I16), clear().
- *   C. Movement: step budgets, rounds on the updated world (I8), growth once per tick, grazing
+ *   A. Geometry and genomes: hex neighbors (HexGrid.h), body decoding [body], random genomes against
+ *      their starting ranges, and mutation against the gene limits ([genome], Tuning.h), and gene distance.
+ *   B. Spawning and clear: newborn endowment, crowded spawning, spawned lineage [life], clear().
+ *   C. Movement: step budgets, rounds on the updated world [targets], growth once per tick, grazing
  *      on tiles passed through, and the stay option.
  *   D. Contests and combat: resolution, collision damage, and death between rounds.
  *
@@ -30,7 +30,7 @@ namespace th {
     // A. Geometry and genomes
     // =================================================================================
 
-    /** I9: every neighbor link is two-way and in range, off-edge steps give -1, and interior cells on both row parities have six distinct neighbors. */
+    /** Directions (HexGrid.h): every neighbor link is two-way and in range, off-edge steps give -1, and interior cells on both row parities have six distinct neighbors. */
     static void testNeighbors(Stats& s) {
         const HexGrid g(7, 5);                             // odd width and height: both row parities, all four edges
         bool links = true;
@@ -51,7 +51,7 @@ namespace th {
     }
 
     /**
-     * I4: a body decodes as head, then the repeating middle pattern, then tail (length 1 is a head, length 2
+     * [body]: a body decodes as head, then the repeating middle pattern, then tail (length 1 is a head, length 2
      * head + tail). A tailless body is the same with its last segment decoded as a pattern segment, so
      * shedding the tail changes no other segment's type.
      */
@@ -160,7 +160,7 @@ namespace th {
 
     /**
      * Genome::mutate: evolved genomes never leave the gene limits (long lineages, and a genome pinned at
-     * every bound); a hand-made genome below the floors never gets an inverted range and keeps I10; each
+     * every bound); a hand-made genome below the floors never gets an inverted range and keeps [genome]; each
      * gene changes at about MUTATION_RATE (a mutated pattern slot always changes type); head and tail
      * never mutate. Determinism of mutation is covered by the regression run (same seed, same world).
      */
@@ -336,7 +336,7 @@ namespace th {
     /**
      * spawn/spawnRandom: a newborn holds NEWBORN_ENERGY and a head at NEWBORN_HP with its biomass, all booked as spawn energy; a spawn on an occupied
      * tile fails and creates nothing; spawned worms are generation 0 with no parent, born (and last
-     * laid) on the current tick (I16); spawnRandom stops when the grid is full, never overlapping.
+     * laid) on the current tick [life]; spawnRandom stops when the grid is full, never overlapping.
      */
     static void testSpawning(Stats& s) {
         World w(10, 10);
@@ -352,7 +352,7 @@ namespace th {
         for (const Organism& o : w.orgs)
             lineage = lineage && o.parentId == 0 && o.generation == 0 && o.birthTick == 3 && o.lastLaidTick == 3;
         check(s, w.orgs.size() == 4 && lineage && w.validate().empty(),
-              "spawned worms are generation 0, have no parent, and are born on the current tick (I16)", w.validate());
+              "spawned worms are generation 0, have no parent, and are born on the current tick [life]", w.validate());
 
         World crowded(3, 1);
         crowded.spawnRandom(10);                           // only 3 tiles exist
@@ -361,7 +361,7 @@ namespace th {
     }
 
     /**
-     * I19: the living list holds the ids of living worms in ascending order. A worm that dies stays listed
+     * [ids]: the living list holds the ids of living worms in ascending order. A worm that dies stays listed
      * until pruneLiving() (the start of the next step); a new worm is appended with the largest id.
      */
     static void testLivingList(Stats& s) {
@@ -430,7 +430,7 @@ namespace th {
     }
 
     /**
-     * moveRounds: round k is step k, and each round decides on the grid the previous round left (I8).
+     * moveRounds: round k is step k, and each round decides on the grid the previous round left [targets].
      * (1) A cell freed by a tail in round 1 can be entered in round 2.
      * (2) Losing round 1 does not cost the later rounds: B loses to C, C moves on in round 2 (B, deciding
      *     before C's move, is blocked and spends that step), and B takes the cell with its third step.

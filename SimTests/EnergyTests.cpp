@@ -93,7 +93,7 @@ namespace th {
         for (const Case& c : cases) {
             World w = makeEater(c.bite, 100, c.food);
             w.grid.meat[55] = uint32_t(c.meat);
-            w.flows.inExternal += c.meat;                                         // a hand edit, booked (I15)
+            w.flows.inExternal += c.meat;                                         // a hand edit, booked [ledger]
             const int before = w.orgs[0].energy;
             w.eatPhase();
             const bool ok = w.orgs[0].energy == before + c.fromMeat + c.fromFood && int(w.grid.meat[55]) == c.meat - c.fromMeat
@@ -243,7 +243,7 @@ namespace th {
         bool ok = true;
         for (int len = 1; len <= 4; ++len) {
             o.body.assign(size_t(len), 0);
-            o.tailless = len == 1;                                   // a lone head has no tail (I3)
+            o.tailless = len == 1;                                   // a lone head has no tail [body]
             const uint8_t t = w.growingSegmentType(o);
             const int before = w.energyCapacity(o);
             ok = ok && t == expected[len] && w.growCost(o) == Tune::GROW_COST[t];
@@ -486,8 +486,8 @@ namespace th {
     /**
      * What energy cannot pay comes out of health, 1 hp per unit: the shortfall moves from its last segment (here a
      * single cell, so its head) into energy, counted in hpStarved, and the costs are paid in the fixed order (upkeep,
-     * then agility, then movement; movement is always affordable by I18), each category booking its whole cost however
-     * it was paid (health is energy, I15). A worm left at 0 energy lives on. It starves only when its head's hp
+     * then agility, then movement; movement is always affordable by [credit]), each category booking its whole cost however
+     * it was paid (health is energy, [ledger]). A worm left at 0 energy lives on. It starves only when its head's hp
      * reaches exactly 0: recorded as Starved this tick, counted in starvations, its tile freed, only its head's biomass left on the ground.
      */
     static void testShortfallFromHealth(Stats& s) {
@@ -544,7 +544,7 @@ namespace th {
     }
 
     /**
-     * HP2 (I18): a worm takes step k of a tick only if its energy covers tickBill(o, k), the whole bill
+     * HP2 [credit]: a worm takes step k of a tick only if its energy covers tickBill(o, k), the whole bill
      * (upkeep + agility units + k x moveCost). A refused step is counted in stepsRefused, a refused first
      * step also in strandedTicks, and the worm stays put. Whatever it does take, METABOLISM then pays from
      * energy alone: no health is spent and movesOnCredit stays 0.
@@ -577,7 +577,7 @@ namespace th {
     }
 
     /**
-     * HP2 (I18): growth may not leave the step it happens on unpayable. A worm grows only if, after paying
+     * HP2 [credit]: growth may not leave the step it happens on unpayable. A worm grows only if, after paying
      * growCost, its energy still covers tickBill(o, 1, growingSegmentType(o)), the bill priced with the grown
      * body. Set up so that GROW_RESERVE and the threshold pass and only this rule decides: a long body with no
      * movers, whose grown bill is larger than GROW_RESERVE. It is past youth, so the bill is not discounted.
@@ -611,7 +611,7 @@ namespace th {
 
     /**
      * payFromHealth drains from the last segment toward the head, moving each hp into energy (health is energy:
-     * nothing is booked, I15). A segment at 0 hp is shed: its cell is cleared, its tile keeps its food and gains the segment's biomass as meat (I22), the
+     * nothing is booked, [ledger]). A segment at 0 hp is shed: its cell is cleared, its tile keeps its food and gains the segment's biomass as meat [body], the
      * first segment shed is the tail (the worm becomes tailless and its new last segment keeps its pattern type)
      * and it stays tailless down to a lone head. Only a spent head returns false.
      */
@@ -669,7 +669,7 @@ namespace th {
         Organism& o = w.orgs[0];
         o.tailless = true;                                                                     // ... with its tail shed
         setHp(w, o, 1u, o.hp.size() - 1, w.segmentMaxHp(o, int(o.hp.size()) - 1));            // now a mover, not a tail (HP4)
-        setBiomass(w, o);                                                                      // with a mover's biomass (I22)
+        setBiomass(w, o);                                                                      // with a mover's biomass [body]
         w.retype(o, 1u);
         const bool priced = w.growingSegmentType(o) == T_TAIL && w.growCost(o) == Tune::GROW_COST[T_TAIL];
         w.tick = 5;                                                                            // growth interval elapsed
@@ -755,7 +755,7 @@ namespace th {
     // =================================================================================
 
     /**
-     * kill() leaves a dead worm's energy, remaining hp and biomass (all energy, I15, I22) on the ground as meat (I23):
+     * kill() leaves a dead worm's energy, remaining hp and biomass (all energy, [ledger] [body]) on the ground as meat [meat]:
      * each segment's hp and biomass on its own tile, the reserve split evenly over the tiles with the remainder
      * going head-first, every tile's meatTick set to now. Meat has no capacity, so nothing overflows, spills or is
      * destroyed, and the tiles' plant food is untouched.

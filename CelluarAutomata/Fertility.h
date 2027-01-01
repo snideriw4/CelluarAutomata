@@ -4,7 +4,7 @@
  * @brief Terrain maps: shaped regions that raise or lower one of four layers (fertility, food
  *        capacity, roughness, rock), the preset list the driver offers, and the rasterizers:
  *        rasterize() gives the fertility layer alone (raw weights for World::setFertility, which
- *        normalizes them, I17); rasterizeTerrain() gives every layer, for World::setTerrain.
+ *        normalizes them, [fertility]); rasterizeTerrain() gives every layer, for World::setTerrain.
  *
  * Each layer starts every tile at its base and adds the delta of every region of that layer whose
  * shape contains the tile's center: fertility from Map::base, food capacity from 100 (percent of
@@ -14,7 +14,7 @@
  * Coordinates are integer permille (0..1000) of the world's width and height, so a map fits any
  * world size. A disc's radius is permille of the world's smaller side, measured in real hex
  * distance (rows are sqrt(3)/2 of a hex width apart), so discs come out round. All arithmetic is
- * integer, so a map produces identical tiles on every compiler (I11).
+ * integer, so a map produces identical tiles on every compiler [rng].
  *
  * No raylib and no World dependency: the caller passes the world's size. Values are only clamped to
  * their storage types here; World::setTerrain applies the game's limits.

@@ -81,7 +81,7 @@ struct View {
 };
 
 /**
- * @brief Per-organism data some worm views need, indexed by organism id (I1; index 0 = no organism).
+ * @brief Per-organism data some worm views need, indexed by organism id ([ids]; index 0 = no organism).
  *        The driver builds it from World each frame, only for the current worm view; it may stay
  *        empty otherwise (the view then falls back to a default). Ground views read the grid only.
  */
@@ -103,7 +103,7 @@ static_assert(sizeof(GROUND_VIEW_NAMES) / sizeof(GROUND_VIEW_NAMES[0]) == GROUND
  * Ground views (black = none or zero in each):
  *   food      green, brighter with more food, full at Tune::FOOD_MAX (more stays full).
  *   meat      red, brighter with more meat, full at Tune::FOOD_MAX (more stays full).
- *   fertility blue, full at 2x FERTILITY_MEAN (I17).
+ *   fertility blue, full at 2x FERTILITY_MEAN [fertility].
  *   capacity  amber, full at 200% of FOOD_MAX (100% is dimmer than full; above 200% stays full).
  *   roughness brown for rough ground, full at 500%; cyan for smooth, full at Tune::ROUGHNESS_MIN; black at 0.
  * Worm views: type, one color per cell type; family, each worm's own color (World::colorById),

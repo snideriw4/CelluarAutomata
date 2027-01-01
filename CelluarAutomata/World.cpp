@@ -70,7 +70,7 @@ void World::clear() {
 }
 
 void World::step() {
-    pruneLiving();                               // drop last tick's dead (I19)
+    pruneLiving();                               // drop last tick's dead [ids]
     wormTicks += living.size();
     rollSteps();                                 // 1. ROLL
     moveRounds();                                // 2. MOVE
@@ -84,7 +84,7 @@ void World::step() {
 
 // ==================================================================== 6. population: birth, death, families
 
-/** Integer hash (lowbias32) for colors: well mixed, draws no rng (I11). */
+/** Integer hash (lowbias32) for colors: well mixed, draws no rng [rng]. */
 static uint32_t hashId(uint32_t x) {
     x ^= x >> 16; x *= 0x7feb352dU;
     x ^= x >> 15; x *= 0x846ca68bU;
@@ -127,21 +127,21 @@ bool World::spawn(int cellIdx, const Genome& g) {
     o.genome = g;
     o.facing = int(rng() % 6);
     o.body.push_back(cellIdx);
-    o.hp.assign(1, Tune::NEWBORN_HP);            // health is energy: booked below with the endowment (I15)
-    o.biomass.assign(1, Tune::biomassFor(T_HEAD));   // booked below with the endowment (I22)
-    o.tailless = true;                           // a lone head has no tail (I3)
-    o.parentId = 0;                              // spawned: no parent, generation 0 (I16)
+    o.hp.assign(1, Tune::NEWBORN_HP);            // health is energy: booked below with the endowment [ledger]
+    o.biomass.assign(1, Tune::biomassFor(T_HEAD));   // booked below with the endowment [body]
+    o.tailless = true;                           // a lone head has no tail [body]
+    o.parentId = 0;                              // spawned: no parent, generation 0 [life]
     o.generation = 0;
     o.birthTick = tick;                          // laying and growth clocks count from birth
     o.lastLaidTick = tick;
     o.lastGrowTick = tick;
     o.lastAteTick = tick;
-    o.color = founderColor(uint32_t(orgs.size() + 1));             // its id once pushed (I1)
-    o.familyId = foundFamily(uint32_t(orgs.size() + 1), g, o.color, 0);   // a root family (I20)
+    o.color = founderColor(uint32_t(orgs.size() + 1));             // its id once pushed [ids]
+    o.familyId = foundFamily(uint32_t(orgs.size() + 1), g, o.color, 0);   // a root family [families]
     o.energy = Tune::NEWBORN_ENERGY;
     flows.inSpawn += Tune::NEWBORN_ENERGY + Tune::NEWBORN_HP + Tune::biomassFor(T_HEAD);
     orgs.push_back(o);
-    living.push_back(uint32_t(orgs.size()));     // the largest id: stays ascending (I19)
+    living.push_back(uint32_t(orgs.size()));     // the largest id: stays ascending [ids]
     retype(orgs.back(), uint32_t(orgs.size()));
     return true;
 }
@@ -161,9 +161,9 @@ void World::layEgg(size_t parentIndex, int cell, int egg) {
     child.facing = int(rng() % 6);               // draw: facing
     child.genome.mutate(rng);                    // draws: mutation
     child.body.push_back(cell);
-    child.hp.assign(1, Tune::NEWBORN_HP);        // paid by the parent below (I15)
+    child.hp.assign(1, Tune::NEWBORN_HP);        // paid by the parent below [ledger]
     child.biomass.assign(1, Tune::biomassFor(T_HEAD));
-    child.tailless = true;                       // a lone head has no tail (I3)
+    child.tailless = true;                       // a lone head has no tail [body]
     child.parentId = uint32_t(parentIndex + 1);
     child.generation = orgs[parentIndex].generation + 1;
     child.birthTick = tick;
@@ -172,7 +172,7 @@ void World::layEgg(size_t parentIndex, int cell, int egg) {
     child.lastAteTick = tick;
     child.energy = egg;
 
-    const uint32_t id = uint32_t(orgs.size() + 1);                 // its id once pushed (I1)
+    const uint32_t id = uint32_t(orgs.size() + 1);                 // its id once pushed [ids]
     const uint32_t parentFamily = orgs[parentIndex].familyId;
     const bool leaves = Genome::distance(child.genome, families[parentFamily - 1].founderGenome) > double(Tune::SPECIATION_STEPS);
     const uint32_t daughter = leaves ? nearestDaughter(parentFamily, child.genome) : 0;
@@ -191,15 +191,15 @@ void World::layEgg(size_t parentIndex, int cell, int egg) {
         f.peakLiving = std::max(f.peakLiving, f.living);
     }
 
-    Organism& parent = orgs[parentIndex];        // not used after push_back (I2)
+    Organism& parent = orgs[parentIndex];        // not used after push_back [pointers]
     parent.energy -= Tune::eggBill(egg);         // egg, head hp and head biomass move to the child; the rest is spent
     flows.outGrow += Tune::GROW_COST[T_HEAD] - Tune::biomassFor(T_HEAD);
     flows.outLay += Tune::LAY_COST;
     parent.lastLaidTick = tick;
     ++births;
 
-    orgs.push_back(child);                       // may reallocate orgs (I2)
-    living.push_back(uint32_t(orgs.size()));     // the largest id: stays ascending (I19)
+    orgs.push_back(child);                       // may reallocate orgs [pointers]
+    living.push_back(uint32_t(orgs.size()));     // the largest id: stays ascending [ids]
     retype(orgs.back(), uint32_t(orgs.size()));
 }
 
@@ -221,7 +221,7 @@ uint32_t World::foundFamily(uint32_t founderId, const Genome& g, Rgb color, uint
 uint32_t World::nearestDaughter(uint32_t parentFamily, const Genome& g) const {
     uint32_t best = 0;
     double bestSteps = double(Tune::SPECIATION_JOIN_STEPS);
-    for (size_t k = parentFamily; k < families.size(); ++k) {     // daughters always have larger ids (I20)
+    for (size_t k = parentFamily; k < families.size(); ++k) {     // daughters always have larger ids [families]
         const Family& f = families[k];
         if (f.parentFamily != parentFamily || f.living <= 0) continue;
         const double steps = Genome::distance(g, f.founderGenome);
@@ -250,7 +250,7 @@ void World::dropCarcass(Organism& o) {
     const int extra = reserve % n;               // the first `extra` segments get one more unit
     for (int i = 0; i < n; ++i) {
         const size_t k = size_t(i);
-        const int amount = share + (i < extra ? 1 : 0) + std::max(0, o.hp[k]) + o.biomass[k];   // all of it energy (I15)
+        const int amount = share + (i < extra ? 1 : 0) + std::max(0, o.hp[k]) + o.biomass[k];   // all of it energy [ledger]
         o.hp[k] = 0;
         o.biomass[k] = 0;
         dropMeat(o.body[k], amount);
@@ -286,10 +286,10 @@ int World::spreadFood(const std::deque<int>& sources, int amount) {
             const int nb = grid.neighbor(queue[head], d);
             if (nb < 0 || seen[size_t(nb)]) continue;
             seen[size_t(nb)] = 1;
-            if (grid.isRock(size_t(nb))) continue;        // rock is neither filled nor crossed (I21)
+            if (grid.isRock(size_t(nb))) continue;        // rock is neither filled nor crossed [terrain]
             queue.push_back(nb);
             uint16_t& tile = grid.food[size_t(nb)];
-            const int put = std::min(amount, std::max(0, int(grid.foodCap[size_t(nb)]) - int(tile)));   // I14
+            const int put = std::min(amount, std::max(0, int(grid.foodCap[size_t(nb)]) - int(tile)));   // [food]
             tile = uint16_t(tile + put);
             amount -= put;
         }
@@ -300,7 +300,7 @@ int World::spreadFood(const std::deque<int>& sources, int amount) {
 void World::depositFood(int cell, int amount) {
     if (amount <= 0) return;
     uint16_t& tile = grid.food[size_t(cell)];
-    const int put = std::min(amount, std::max(0, int(grid.foodCap[size_t(cell)]) - int(tile)));   // I14
+    const int put = std::min(amount, std::max(0, int(grid.foodCap[size_t(cell)]) - int(tile)));   // [food]
     tile = uint16_t(tile + put);
     if (amount > put) flows.outSpill += spreadFood({ cell }, amount - put);   // nonzero only if every tile is full
 }
@@ -459,16 +459,16 @@ bool World::payFromHealth(Organism& o, uint32_t id, int amount) {
         const size_t last = o.hp.size() - 1;
         const int take = std::min(amount, o.hp[last]);
         o.hp[last] -= take;
-        o.energy += take;                            // health is energy: it moves, nothing is booked (I15)
+        o.energy += take;                            // health is energy: it moves, nothing is booked [ledger]
         amount -= take;
         hpStarved += uint64_t(take);
         if (o.hp[last] > 0) break;                   // this segment holds: the debt is paid
         if (last == 0) return false;                 // the head is spent: the caller kills the worm
         const int shed = o.body.back();
-        grid.clearCell(shed);                        // shed it; the tile keeps its food (I14)
+        grid.clearCell(shed);                        // shed it; the tile keeps its food [food]
         o.body.pop_back();
         o.hp.pop_back();
-        dropMeat(shed, o.biomass.back());            // its biomass is left on its tile as meat (I22, I23)
+        dropMeat(shed, o.biomass.back());            // its biomass is left on its tile as meat [body] [meat]
         o.biomass.pop_back();
         ++segmentsShed;
         o.tailless = true;                           // the first segment shed is the tail
@@ -486,7 +486,7 @@ void World::rollSteps() {
     std::uniform_real_distribution<float> u01(0.0f, 1.0f);
     for (uint32_t id : living) {
         if (!orgs[id - 1].alive) continue;
-        orgs[id - 1].footing = footingOf(orgs[id - 1]);   // fixed for the tick: every step costs the same (I18)
+        orgs[id - 1].footing = footingOf(orgs[id - 1]);   // fixed for the tick: every step costs the same [credit]
         int steps = 1;
         const int movers = moverCount(orgs[id - 1]);
         for (int m = 0; m < movers; ++m)                  // each mover rolls on its own
@@ -506,7 +506,7 @@ void World::moveRounds() {
         for (uint32_t id : living) {
             const size_t i = id - 1;
             if (!orgs[i].alive || id >= stepBudget.size() || stepBudget[id] < round) continue;
-            // I18: energy must cover the whole tick's bill including this step. Energy cannot rise
+            // [credit]: energy must cover the whole tick's bill including this step. Energy cannot rise
             // between rounds, so a refused worm stays refused for the rest of the tick.
             if (orgs[i].energy < tickBill(orgs[i], int(moved[id]) + 1)) {
                 ++stepsRefused;
@@ -590,7 +590,7 @@ void World::applyMove(Organism& o, uint32_t id, const Intent& in) {
     const bool keepsReserve = o.energy - cost >= Tune::GROW_RESERVE;
     const bool fullEnough = o.energy * 100 >= int(o.genome.growThreshold) * energyCapacity(o);
     const uint8_t added = wantsToGrow ? growingSegmentType(o) : uint8_t(T_EMPTY);
-    const bool keepsStepPaid = wantsToGrow && o.energy - cost >= tickBill(o, 1, added);   // I18
+    const bool keepsStepPaid = wantsToGrow && o.energy - cost >= tickBill(o, 1, added);   // [credit]
     const bool grow = wantsToGrow && keepsReserve && fullEnough && keepsStepPaid;
 
     if (!firstStep) grazeCells.emplace_back(id, o.body.front());   // leaving a tile it entered this tick
@@ -604,7 +604,7 @@ void World::applyMove(Organism& o, uint32_t id, const Intent& in) {
         else { o.hp.insert(o.hp.end() - 1, Tune::growHp(added)); o.biomass.insert(o.biomass.end() - 1, Tune::biomassFor(added)); }
         o.tailless = false;
         o.energy -= cost;
-        flows.outGrow += cost - Tune::growHp(added) - Tune::biomassFor(added);   // the rest lives in its hp and biomass (I15, I22)
+        flows.outGrow += cost - Tune::growHp(added) - Tune::biomassFor(added);   // the rest lives in its hp and biomass [ledger] [body]
         ++segmentsGrown;
         o.lastGrowTick = tick;
     }
@@ -622,7 +622,7 @@ void World::applyDamage() {
         const int removed = std::min(damage[id], orgs[i].hp[0]);
         orgs[i].hp[0] -= removed;
         hpDamaged += uint64_t(removed);
-        dropMeat(orgs[i].body.front(), removed);                        // the wound's hp is left on the head's tile (I23)
+        dropMeat(orgs[i].body.front(), removed);                        // the wound's hp is left on the head's tile [meat]
         if (orgs[i].hp[0] <= 0) kill(orgs[i], DeathCause::Combat);      // head destroyed (for now: the whole worm)
         else                    retype(orgs[i], id);
     }
@@ -673,7 +673,7 @@ void World::metabolismPhase() {
         const int owedAge = ageCost(o);
         const int owedAgility = agilityCost(o);
         const int owedMove = moveCost(o) * steps;
-        terrainCharged += int64_t(moveCost(o) - moveCostFor(int(o.body.size()), moverCount(o))) * steps;   // all paid (I18)
+        terrainCharged += int64_t(moveCost(o) - moveCostFor(int(o.body.size()), moverCount(o))) * steps;   // all paid [credit]
         // Health first makes up any shortfall (hp moves into energy); then energy pays
         // upkeep -> ageing -> agility -> movement, as far as it goes.
         const int owed = owedUpkeep + owedAge + owedAgility + owedMove;
@@ -689,7 +689,7 @@ void World::metabolismPhase() {
         flows.outAgility += payAgility;
         flows.outMove += payMove;
         o.energy = left;
-        // Movement is paid last, so whatever energy alone could not cover falls on it first: always 0 (I18).
+        // Movement is paid last, so whatever energy alone could not cover falls on it first: always 0 [credit].
         movesOnCredit += uint64_t(std::min(owedMove, std::max(0, owed - energyAlone)));
         if (!headLeft) {                                      // the head ran out: every hp was spent paying
             kill(o, DeathCause::Starved);                     // energy and hp are 0: nothing goes back to the tiles
@@ -712,14 +712,14 @@ void World::healPhase() {
         int points = std::min({ int(o.genome.healRate), full - health, affordable });
         if (points <= 0) continue;
         o.energy -= points * Tune::HEAL_ENERGY_PER_HP;
-        flows.outHeal += int64_t(points) * (Tune::HEAL_ENERGY_PER_HP - 1);   // 1 per point moves into hp (I15)
+        flows.outHeal += int64_t(points) * (Tune::HEAL_ENERGY_PER_HP - 1);   // 1 per point moves into hp [ledger]
         hpHealed += uint64_t(points);
         for (size_t i = 0; i < o.hp.size() && points > 0; ++i) {                      // head first
             const int give = std::min(points, segmentMaxHp(o, int(i)) - o.hp[i]);       // up to its own maximum
             o.hp[i] += give;
             points -= give;
         }
-        retype(o, id);                                                                  // the hp mirror (I5)
+        retype(o, id);                                                                  // the hp mirror [grid]
     }
 }
 
@@ -730,7 +730,7 @@ void World::layPhase() {
     for (size_t n = 0; n < parents; ++n) {
         const size_t k = living[n] - 1;          // by index: layEgg appends to living and orgs
         if (!orgs[k].alive) continue;
-        const Organism& p = orgs[k];             // used only before layEgg (I2)
+        const Organism& p = orgs[k];             // used only before layEgg [pointers]
         const Genome& g = p.genome;
         const int egg = std::min(int(g.eggEnergy), Tune::CAPACITY[g.headType]);   // must fit in the newborn's head
         if (egg < 1) continue;
@@ -760,14 +760,14 @@ void World::environmentPhase() {
         diffuseFood();
 
     const int cells = grid.w * grid.h;
-    foodAccum += int64_t(Tune::FOOD_RATE) * openTiles;     // rock produces nothing (I21)
+    foodAccum += int64_t(Tune::FOOD_RATE) * openTiles;     // rock produces nothing [terrain]
     const int64_t drops = foodAccum / Tune::FOOD_DROP;
     foodAccum -= drops * Tune::FOOD_DROP;
     const bool uniform = (drops > 0) ? buildFertilityPrefix() : true;
     for (int64_t d = 0; d < drops; ++d) {
         const size_t tile = uniform ? size_t(rng() % uint32_t(cells))   // the original pick: old seeds replay
-            : pickFertileTile();                                        // weighted by fertility (I17)
-        const int room = std::max(0, int(grid.foodCap[tile]) - int(grid.food[tile]));   // I14
+            : pickFertileTile();                                        // weighted by fertility [fertility]
+        const int room = std::max(0, int(grid.foodCap[tile]) - int(grid.food[tile]));   // [food]
         const int added = std::min(Tune::FOOD_DROP, room);
         grid.food[tile] = uint16_t(grid.food[tile] + added);
         flows.inProduction += added;
@@ -796,12 +796,12 @@ void World::diffuseFood() {
         for (int d = 0; d < 3; ++d) {            // E, NE, NW: the other three are the same pairs from the other side
             const int j = grid.neighbor(i, d);
             if (j < 0) continue;                 // edge: no flux
-            if (grid.isRock(size_t(i)) || grid.isRock(size_t(j))) continue;   // rock: no flux either (I21)
+            if (grid.isRock(size_t(i)) || grid.isRock(size_t(j))) continue;   // rock: no flux either [terrain]
             const int a = foodSnapshot[size_t(i)];
             const int b = foodSnapshot[size_t(j)];
             const size_t from = size_t(a > b ? i : j);
             const size_t to = size_t(a > b ? j : i);
-            const int room = int(grid.foodCap[to]) - int(foodSnapshot[to]);      // >= 0 by I14
+            const int room = int(grid.foodCap[to]) - int(foodSnapshot[to]);      // >= 0 by [food]
             const int flow = std::min(std::abs(a - b) * Tune::DIFFUSION_NUM / Tune::DIFFUSION_DEN, room / 6);
             if (flow == 0) continue;
             // In place is safe: with NUM/DEN <= 1/6 a tile's total outflow <= its snapshot value, and each
@@ -819,9 +819,9 @@ void World::seedFood(int percentOfMax) {
     const int percent = std::clamp(percentOfMax, 0, 100);
     for (size_t i = 0; i < grid.food.size(); ++i) {
         uint16_t& f = grid.food[i];
-        const int top = int(grid.foodCap[i]) * percent / 100;                // 0 on rock (I21)
+        const int top = int(grid.foodCap[i]) * percent / 100;                // 0 on rock [terrain]
         const int want = int(rng() % uint32_t(top + 1));                     // drawn for rock too (see World.h)
-        const int room = std::max(0, int(grid.foodCap[i]) - int(f));         // I14
+        const int room = std::max(0, int(grid.foodCap[i]) - int(f));         // [food]
         const int added = std::min(want, room);
         f = uint16_t(f + added);
         flows.inSeed += added;
@@ -832,10 +832,10 @@ bool World::setTerrain(const Fert::Terrain& t) {
     const size_t cells = grid.type.size();
     if (t.fertility.size() != cells || t.foodCap.size() != cells || t.roughness.size() != cells || t.rock.size() != cells)
         return false;
-    if (uint64_t(cells) * HexGrid::FERTILITY_MEAN > UINT32_MAX) return false;     // setFertility's limit (I17)
+    if (uint64_t(cells) * HexGrid::FERTILITY_MEAN > UINT32_MAX) return false;     // setFertility's limit [fertility]
     int open = 0;
     for (uint8_t r : t.rock) open += (r == 0);
-    if (open == 0) return false;                 // nothing could live or grow (I21)
+    if (open == 0) return false;                 // nothing could live or grow [terrain]
 
     // Nothing can fail from here on. 1: worms caught under new rock die; their energy goes to their tiles
     // (what lands on new rock is buried with the food in step 2).
@@ -845,10 +845,10 @@ bool World::setTerrain(const Fert::Terrain& t) {
         for (int c : o.body)
             if (t.rock[size_t(c)]) { kill(o, DeathCause::External); break; }
     }
-    // 2: the grid. Food under new rock is buried (booked as an external flow, I15).
+    // 2: the grid. Food under new rock is buried (booked as an external flow, [ledger]).
     for (size_t i = 0; i < cells; ++i) {
         if (t.rock[i]) {
-            flows.outExternal += int64_t(grid.food[i]) + grid.meat[i];   // a carcass caught here is buried too (I23)
+            flows.outExternal += int64_t(grid.food[i]) + grid.meat[i];   // a carcass caught here is buried too [meat]
             grid.food[i] = 0;
             grid.meat[i] = 0;
             grid.type[i] = T_ROCK;               // owner and hp are already 0: no worm stands here now
@@ -858,7 +858,7 @@ bool World::setTerrain(const Fert::Terrain& t) {
         }
         if (grid.isRock(i)) grid.type[i] = T_EMPTY;   // rock this map does not have
         grid.foodCap[i] = uint16_t(std::min<int64_t>(int64_t(Tune::FOOD_MAX) * t.foodCap[i] / 100, 65535));
-        if (grid.food[i] > grid.foodCap[i]) {    // a lower capacity: the excess goes the way buried food does (I14, I15)
+        if (grid.food[i] > grid.foodCap[i]) {    // a lower capacity: the excess goes the way buried food does [food] [ledger]
             flows.outExternal += grid.food[i] - grid.foodCap[i];
             grid.food[i] = grid.foodCap[i];
         }
@@ -873,13 +873,13 @@ bool World::setFertility(const std::vector<uint32_t>& raw) {
     const size_t cells = grid.fertility.size();
     if (raw.size() != cells) return false;
     const uint64_t target = uint64_t(cells) * HexGrid::FERTILITY_MEAN;
-    if (target > UINT32_MAX) return false;       // one 32-bit draw must reach every tile (I17)
+    if (target > UINT32_MAX) return false;       // one 32-bit draw must reach every tile [fertility]
 
     std::vector<uint32_t> weight(raw);
     uint64_t sum = 0;
     size_t open = 0;
     for (size_t i = 0; i < cells; ++i) {
-        if (grid.isRock(i)) weight[i] = 0;       // rock is always barren (I21)
+        if (grid.isRock(i)) weight[i] = 0;       // rock is always barren [terrain]
         else ++open;
         sum += weight[i];
     }
@@ -922,7 +922,7 @@ bool World::buildFertilityPrefix() {
 }
 
 size_t World::pickFertileTile() {
-    const uint64_t r = uint64_t(rng()) % fertilityPrefix.back();    // one draw; total <= 2^32 (I17)
+    const uint64_t r = uint64_t(rng()) % fertilityPrefix.back();    // one draw; total <= 2^32 [fertility]
     // The first tile whose running total exceeds r: a barren tile adds nothing, so it is never first.
     return size_t(std::upper_bound(fertilityPrefix.begin(), fertilityPrefix.end(), r) - fertilityPrefix.begin());
 }
@@ -955,7 +955,7 @@ uint32_t World::maxLivingGeneration() const {
 }
 
 // ==================================================================== 11. diagnostics
-// validate() runs one check per section of World.h's I12 list, in order, and returns the first
+// validate() runs one check per section of World.h's STATE invariants, in order, and returns the first
 // failure. Each check returns "" when it passes. Messages name the organism, segment, cell or family
 // and the invariant; the tests match on them, so change them together.
 
@@ -967,121 +967,121 @@ namespace {
         return "cell " + to_string(i) + " (col " + to_string(i % g.w) + ", row " + to_string(i / g.w) + ")";
     }
 
-    /** I16 for one organism, dead or alive: parent and generation, then the life-record ticks. */
+    /** [life] for one organism, dead or alive: parent and generation, then the life-record ticks. */
     std::string checkLineage(const World& w, const Organism& o, uint32_t id, const std::string& who) {
         if (o.parentId != 0) {
             if (o.parentId >= id)
-                return who + ": parentId " + to_string(o.parentId) + " is not an earlier organism (I16)";
+                return who + ": parentId " + to_string(o.parentId) + " is not an earlier organism [life]";
             const uint32_t expectedGen = w.orgs[size_t(o.parentId - 1)].generation + 1;
             if (o.generation != expectedGen)
                 return who + ": generation " + to_string(o.generation) + " but parent " + to_string(o.parentId) +
-                    " has generation " + to_string(expectedGen - 1) + " (I16)";
+                    " has generation " + to_string(expectedGen - 1) + " [life]";
         }
         else if (o.generation != 0) {
-            return who + " has no parent but generation " + to_string(o.generation) + " (I16)";
+            return who + " has no parent but generation " + to_string(o.generation) + " [life]";
         }
         if (o.birthTick > o.lastLaidTick || o.lastLaidTick > w.tick)
             return who + ": birthTick " + to_string(o.birthTick) + " / lastLaidTick " + to_string(o.lastLaidTick) +
-                " are not in order birth <= lastLaid <= tick " + to_string(w.tick) + " (I16)";
+                " are not in order birth <= lastLaid <= tick " + to_string(w.tick) + " [life]";
         const auto within = [&](uint64_t t) { return o.birthTick <= t && t <= w.tick; };
-        const std::string span = " is outside birthTick " + to_string(o.birthTick) + "..tick " + to_string(w.tick) + " (I16)";
+        const std::string span = " is outside birthTick " + to_string(o.birthTick) + "..tick " + to_string(w.tick) + " [life]";
         if (!within(o.lastGrowTick)) return who + ": lastGrowTick " + to_string(o.lastGrowTick) + span;
         if (!within(o.lastAteTick))  return who + ": lastAteTick " + to_string(o.lastAteTick) + span;
         if (!Tune::colorAllowed(o.color.r, o.color.g, o.color.b))
             return who + ": color (" + to_string(int(o.color.r)) + ", " + to_string(int(o.color.g)) + ", " +
-            to_string(int(o.color.b)) + ") is too dark or too close to food green (I16)";
+            to_string(int(o.color.b)) + ") is too dark or too close to food green [life]";
         return {};
     }
 
-    /** A dead worm: no body, no energy, a valid death record (I1, I3, I13, I16). */
+    /** A dead worm: no body, no energy, a valid death record [ids] [body] [reserve] [life]. */
     std::string checkDead(const World& w, const Organism& o, const std::string& who) {
-        if (!o.body.empty() || !o.hp.empty()) return who + " is dead but still has body/hp entries (I1/I3)";
-        if (o.energy != 0) return who + " is dead but still holds energy " + to_string(o.energy) + " (I13)";
-        if (!o.biomass.empty()) return who + " is dead but still has biomass entries (I22)";
+        if (!o.body.empty() || !o.hp.empty()) return who + " is dead but still has body/hp entries [body]";
+        if (o.energy != 0) return who + " is dead but still holds energy " + to_string(o.energy) + " [reserve]";
+        if (!o.biomass.empty()) return who + " is dead but still has biomass entries [body]";
         if (o.deathCause == DeathCause::Alive || o.deathTick < o.birthTick || o.deathTick > w.tick)
             return who + " is dead but has an invalid death record (deathTick " + to_string(o.deathTick) +
-                ", cause " + to_string(int(o.deathCause)) + ") (I16)";
+                ", cause " + to_string(int(o.deathCause)) + ") [life]";
         return {};
     }
 
-    /** I10: the structural genome rules. */
+    /** [genome]: the structural genome rules. */
     std::string checkGenome(const Genome& g, const std::string& who) {
         const std::string gene = who + ": genome.";
         if (g.period < 1 || g.period > Genome::PATTERN_SLOTS)
-            return gene + "period " + to_string(int(g.period)) + " is outside 1.." + to_string(Genome::PATTERN_SLOTS) + " (I10)";
-        if (g.growInterval < 1) return gene + "growInterval is 0 (I10)";
-        if (g.targetLength < 1) return gene + "targetLength is 0 (I10)";
+            return gene + "period " + to_string(int(g.period)) + " is outside 1.." + to_string(Genome::PATTERN_SLOTS) + " [genome]";
+        if (g.growInterval < 1) return gene + "growInterval is 0 [genome]";
+        if (g.targetLength < 1) return gene + "targetLength is 0 [genome]";
         if (g.matureLength < 1 || g.matureLength > g.targetLength)
             return gene + "matureLength " + to_string(int(g.matureLength)) +
-                " is outside 1..targetLength " + to_string(int(g.targetLength)) + " (I10)";
-        if (g.layInterval < 1) return gene + "layInterval is 0 (I10)";
-        if (g.eggEnergy < 1)   return gene + "eggEnergy is 0 (I10)";
+                " is outside 1..targetLength " + to_string(int(g.targetLength)) + " [genome]";
+        if (g.layInterval < 1) return gene + "layInterval is 0 [genome]";
+        if (g.eggEnergy < 1)   return gene + "eggEnergy is 0 [genome]";
         const std::pair<const char*, uint8_t> percents[] = {
             { "layThreshold", g.layThreshold }, { "growThreshold", g.growThreshold }, { "healThreshold", g.healThreshold } };
         for (const auto& [name, value] : percents)
-            if (value > 100) return gene + name + " " + to_string(int(value)) + " is above 100 (I10)";
+            if (value > 100) return gene + name + " " + to_string(int(value)) + " is above 100 [genome]";
         // !(x >= 0) also rejects NaN.
-        if (!(g.agility >= 0.0f))     return gene + "agility is negative or not a number (I10)";
-        if (!(g.maintenance >= 0.0f)) return gene + "maintenance is negative or not a number (I10)";
+        if (!(g.agility >= 0.0f))     return gene + "agility is negative or not a number [genome]";
+        if (!(g.maintenance >= 0.0f)) return gene + "maintenance is negative or not a number [genome]";
         for (int i = 0; i < Genome::MOVE_OPTIONS; ++i)
             if (!(g.moveWeight[i] >= 0.0f))
-                return gene + "moveWeight[" + to_string(i) + "] is negative or not a number (I10)";
+                return gene + "moveWeight[" + to_string(i) + "] is negative or not a number [genome]";
         return {};
     }
 
-    /** A living worm's body against the grid (I3-I6, I8), then its energy (I13). Marks owner[cell] = id. */
+    /** A living worm's body against the grid [body] [grid], then its energy [reserve]. Marks owner[cell] = id. */
     std::string checkBody(const World& w, const Organism& o, uint32_t id, const std::string& who, std::vector<uint32_t>& owner) {
         const Genome& g = o.genome;
         const int cells = w.grid.w * w.grid.h;
-        if (o.facing < 0 || o.facing > 5) return who + ": facing " + to_string(o.facing) + " is outside 0..5 (I9)";
-        if (o.body.empty()) return who + " is alive but has an empty body (I3)";
+        if (o.facing < 0 || o.facing > 5) return who + ": facing " + to_string(o.facing) + " is outside 0..5 [body]";
+        if (o.body.empty()) return who + " is alive but has an empty body [body]";
         if (o.body.size() != o.hp.size())
-            return who + ": body has " + to_string(o.body.size()) + " segments but hp has " + to_string(o.hp.size()) + " (I3)";
+            return who + ": body has " + to_string(o.body.size()) + " segments but hp has " + to_string(o.hp.size()) + " [body]";
         if (o.body.size() != o.biomass.size())
-            return who + ": body has " + to_string(o.body.size()) + " segments but biomass has " + to_string(o.biomass.size()) + " (I22)";
+            return who + ": body has " + to_string(o.body.size()) + " segments but biomass has " + to_string(o.biomass.size()) + " [body]";
         if (o.body.size() > g.targetLength)
             return who + ": has " + to_string(o.body.size()) + " segments, more than genome.targetLength " + to_string(int(g.targetLength));
-        if (o.body.size() == 1 && !o.tailless) return who + " is a single cell not marked tailless (I3)";
+        if (o.body.size() == 1 && !o.tailless) return who + " is a single cell not marked tailless [body]";
 
         const int len = int(o.body.size());
         for (int i = 0; i < len; ++i) {
             const int c = o.body[size_t(i)];
             const std::string seg = who + " segment " + to_string(i);
-            if (c < 0 || c >= cells) return seg + ": cell index " + to_string(c) + " is outside the grid (I3)";
+            if (c < 0 || c >= cells) return seg + ": cell index " + to_string(c) + " is outside the grid [body]";
             const std::string at = seg + " at " + cellStr(w.grid, c);
             if (owner[size_t(c)] != 0)
-                return at + " is already occupied by organism " + to_string(owner[size_t(c)]) + " (cell shared, I3/I8)";
+                return at + " is already occupied by organism " + to_string(owner[size_t(c)]) + " (cell shared, [grid])";
             owner[size_t(c)] = id;
             if (i > 0) {
                 const int prev = o.body[size_t(i - 1)];  // validated on the previous iteration
                 bool adjacent = false;
                 for (int d = 0; d < 6 && !adjacent; ++d) adjacent = (w.grid.neighbor(prev, d) == c);
                 if (!adjacent)
-                    return at + " is not adjacent to segment " + to_string(i - 1) + " at " + cellStr(w.grid, prev) + " (I3)";
+                    return at + " is not adjacent to segment " + to_string(i - 1) + " at " + cellStr(w.grid, prev) + " [body]";
             }
             const uint8_t expect = g.typeAt(i, len, o.tailless);
             if (expect == T_EMPTY || expect >= T_COUNT)
-                return seg + ": genome gives invalid cell type " + to_string(int(expect)) + " (I4/I6)";
+                return seg + ": genome gives invalid cell type " + to_string(int(expect)) + " [body] [grid]";
             if (w.grid.type[size_t(c)] != expect)
                 return at + ": grid type is " + to_string(int(w.grid.type[size_t(c)])) +
-                    " but genome expects " + to_string(int(expect)) + " (I4/I5)";
+                    " but genome expects " + to_string(int(expect)) + " [body] [grid]";
             if (w.grid.orgId[size_t(c)] != id)
-                return at + ": grid orgId is " + to_string(w.grid.orgId[size_t(c)]) + ", expected " + to_string(id) + " (I5)";
+                return at + ": grid orgId is " + to_string(w.grid.orgId[size_t(c)]) + ", expected " + to_string(id) + " [grid]";
             if (o.biomass[size_t(i)] != Tune::biomassFor(expect))
                 return seg + ": biomass is " + to_string(o.biomass[size_t(i)]) + " but its type holds " +
-                to_string(Tune::biomassFor(expect)) + " (I22)";
+                to_string(Tune::biomassFor(expect)) + " [body]";
             const int hp = o.hp[size_t(i)];
             if (hp <= 0 || hp > Tune::SEGMENT_HP[expect])
                 return seg + ": hp is " + to_string(hp) +
-                    " (a living worm's segments must have hp > 0 and <= SEGMENT_HP of their type) (I3)";
+                    " (a living worm's segments must have hp > 0 and <= SEGMENT_HP of their type) [body]";
             if (w.grid.hp[size_t(c)] != uint16_t(std::clamp(hp, 0, 65535)))
                 return at + ": grid hp mirror is " + to_string(int(w.grid.hp[size_t(c)])) +
-                    " but segment hp is " + to_string(hp) + " (I5/I6)";
+                    " but segment hp is " + to_string(hp) + " [grid]";
         }
         // After the segment loop: energyCapacity indexes CAPACITY by type, safe only once every type is valid.
         const int capacity = w.energyCapacity(o);
         if (o.energy < 0 || o.energy > capacity)
-            return who + ": energy " + to_string(o.energy) + " is outside 0.." + to_string(capacity) + " (I13)";
+            return who + ": energy " + to_string(o.energy) + " is outside 0.." + to_string(capacity) + " [reserve]";
         return {};
     }
 
@@ -1096,7 +1096,7 @@ namespace {
                 if (!o.alive) e = checkDead(w, o, who);
                 else if (o.deathTick != 0 || o.deathCause != DeathCause::Alive)
                     e = who + " is alive but has a death record (deathTick " + to_string(o.deathTick) +
-                        ", cause " + to_string(int(o.deathCause)) + ") (I16)";
+                        ", cause " + to_string(int(o.deathCause)) + ") [life]";
                 else {
                     e = checkGenome(o.genome, who);
                     if (e.empty()) e = checkBody(w, o, id, who, owner);
@@ -1107,23 +1107,23 @@ namespace {
         return {};
     }
 
-    /** B2 (I19): living is in range and strictly ascending, and holds every living organism. */
+    /** B2 [ids]: living is in range and strictly ascending, and holds every living organism. */
     std::string checkLiving(const World& w) {
         const auto& L = w.living;
         for (size_t n = 0; n < L.size(); ++n)
             if (L[n] < 1 || L[n] > w.orgs.size() || (n > 0 && L[n] <= L[n - 1]))
                 return "living list entry " + to_string(n) + " (id " + to_string(L[n]) +
-                    ") is out of range or out of ascending order (I19)";
+                    ") is out of range or out of ascending order [ids]";
         for (size_t k = 0, n = 0; k < w.orgs.size(); ++k) {
             if (!w.orgs[k].alive) continue;
             while (n < L.size() && L[n] < k + 1) ++n;
             if (n == L.size() || L[n] != k + 1)
-                return "organism " + to_string(k + 1) + " is alive but missing from the living list (I19)";
+                return "organism " + to_string(k + 1) + " is alive but missing from the living list [ids]";
         }
         return {};
     }
 
-    /** B3 (I20): each organism's family relation, then each family record against a recount. */
+    /** B3 [families]: each organism's family relation, then each family record against a recount. */
     std::string checkFamilies(const World& w) {
         std::vector<int> livingIn(w.families.size() + 1, 0);
         std::vector<uint32_t> membersIn(w.families.size() + 1, 0);
@@ -1133,19 +1133,19 @@ namespace {
             const uint32_t id = uint32_t(k + 1);
             const std::string who = "organism " + to_string(id);
             if (o.familyId < 1 || o.familyId > w.families.size())
-                return who + ": familyId " + to_string(o.familyId) + " is not a family (I20)";
+                return who + ": familyId " + to_string(o.familyId) + " is not a family [families]";
             const Family& f = w.families[o.familyId - 1];
             const bool founder = f.founderId == id;
             if (o.parentId == 0) {
                 if (!founder || f.parentFamily != 0)
-                    return who + " was spawned but is not the founder of a root family (family " + to_string(o.familyId) + ") (I20)";
+                    return who + " was spawned but is not the founder of a root family (family " + to_string(o.familyId) + ") [families]";
             }
             else {
                 const uint32_t parentFamily = w.orgs[o.parentId - 1].familyId;    // parentId < id, checked in B
                 const bool joinedDaughter = !founder && o.familyId != parentFamily && f.parentFamily == parentFamily;
                 if (founder ? f.parentFamily != parentFamily : (o.familyId != parentFamily && !joinedDaughter))
                     return who + " is in family " + to_string(o.familyId) + " but its parent is in family " +
-                    to_string(parentFamily) + ", and it did not found or join a daughter of that family (I20)";
+                    to_string(parentFamily) + ", and it did not found or join a daughter of that family [families]";
                 if (joinedDaughter) ++joinedIn[o.familyId];
             }
             ++membersIn[o.familyId];
@@ -1156,62 +1156,62 @@ namespace {
             const uint32_t fid = uint32_t(k + 1);
             const std::string fam = "family " + to_string(fid);
             if (f.founderId < 1 || f.founderId > w.orgs.size() || w.orgs[f.founderId - 1].familyId != fid)
-                return fam + ": founder " + to_string(f.founderId) + " is not one of its members (I20)";
+                return fam + ": founder " + to_string(f.founderId) + " is not one of its members [families]";
             if (f.parentFamily >= fid)
-                return fam + ": parentFamily " + to_string(f.parentFamily) + " is not an earlier family (I20)";
+                return fam + ": parentFamily " + to_string(f.parentFamily) + " is not an earlier family [families]";
             const uint32_t expectDepth = f.parentFamily == 0 ? 0 : w.families[f.parentFamily - 1].depth + 1;
             if (f.depth != expectDepth)
-                return fam + ": depth " + to_string(f.depth) + ", expected " + to_string(expectDepth) + " (I20)";
+                return fam + ": depth " + to_string(f.depth) + ", expected " + to_string(expectDepth) + " [families]";
             if (f.bornTick != w.orgs[f.founderId - 1].birthTick)
-                return fam + ": bornTick " + to_string(f.bornTick) + " is not its founder's birthTick (I20)";
+                return fam + ": bornTick " + to_string(f.bornTick) + " is not its founder's birthTick [families]";
             if (!(f.color == w.orgs[f.founderId - 1].color))
-                return fam + ": color is not its founder's color (I20)";
+                return fam + ": color is not its founder's color [families]";
             if (f.living != livingIn[fid] || f.members != membersIn[fid])
                 return fam + ": living count " + to_string(f.living) + " / members " + to_string(f.members) +
-                    " but it has " + to_string(livingIn[fid]) + " living of " + to_string(membersIn[fid]) + " (I20)";
+                    " but it has " + to_string(livingIn[fid]) + " living of " + to_string(membersIn[fid]) + " [families]";
             if (f.joined != joinedIn[fid])
-                return fam + ": joined count " + to_string(f.joined) + " but " + to_string(joinedIn[fid]) + " members joined it (I20)";
+                return fam + ": joined count " + to_string(f.joined) + " but " + to_string(joinedIn[fid]) + " members joined it [families]";
             if (f.peakLiving < std::max(f.living, 1) || uint32_t(f.peakLiving) > f.members)
-                return fam + ": peakLiving " + to_string(f.peakLiving) + " is outside max(living, 1)..members (I20)";
+                return fam + ": peakLiving " + to_string(f.peakLiving) + " is outside max(living, 1)..members [families]";
             if (f.living > 0 && f.extinctTick != 0)
-                return fam + " has " + to_string(f.living) + " living members but extinctTick " + to_string(f.extinctTick) + " (I20)";
+                return fam + " has " + to_string(f.living) + " living members but extinctTick " + to_string(f.extinctTick) + " [families]";
             if (f.living == 0 && (f.extinctTick < f.bornTick || f.extinctTick > w.tick))
-                return fam + ": extinctTick " + to_string(f.extinctTick) + " is outside bornTick..tick (I20)";
+                return fam + ": extinctTick " + to_string(f.extinctTick) + " is outside bornTick..tick [families]";
         }
         return {};
     }
 
-    /** C: rock bare and open roughness in range (I21); meat not deposited in the future (I23); food within its tile's capacity (I14); empty cells clean and occupied cells owned by a living body (I5/I6). */
+    /** C: rock bare and open roughness in range [terrain]; meat not deposited in the future [meat]; food within its tile's capacity [food]; empty cells clean and occupied cells owned by a living body [grid]. */
     std::string checkGridSweep(const World& w, const std::vector<uint32_t>& owner) {
         const HexGrid& g = w.grid;
         for (int i = 0; i < g.w * g.h; ++i) {
             const size_t c = size_t(i);
             if (g.isRock(c)) {
                 if (g.orgId[c] != 0 || g.hp[c] != 0 || owner[c] != 0)
-                    return cellStr(g, i) + " is rock but has an owner or hp (I21)";
+                    return cellStr(g, i) + " is rock but has an owner or hp [terrain]";
                 if (g.food[c] != 0 || g.meat[c] != 0 || g.fertility[c] != 0 || g.foodCap[c] != 0 || g.roughness[c] != 0)
-                    return cellStr(g, i) + " is rock but has food, meat, fertility, foodCap or roughness (I21)";
+                    return cellStr(g, i) + " is rock but has food, meat, fertility, foodCap or roughness [terrain]";
                 continue;
             }
             if (g.roughness[c] < Tune::ROUGHNESS_MIN || g.roughness[c] > Tune::ROUGHNESS_MAX)
                 return cellStr(g, i) + " has roughness " + to_string(int(g.roughness[c])) + ", outside " +
-                to_string(Tune::ROUGHNESS_MIN) + ".." + to_string(Tune::ROUGHNESS_MAX) + " (I21)";
+                to_string(Tune::ROUGHNESS_MIN) + ".." + to_string(Tune::ROUGHNESS_MAX) + " [terrain]";
             if (g.meatTick[c] > w.tick)
-                return cellStr(g, i) + " has meat deposited at tick " + to_string(g.meatTick[c]) + ", after now (I23)";
+                return cellStr(g, i) + " has meat deposited at tick " + to_string(g.meatTick[c]) + ", after now [meat]";
             if (g.food[c] > g.foodCap[c])
                 return cellStr(g, i) + " holds food " + to_string(int(g.food[c])) +
-                ", above its capacity " + to_string(int(g.foodCap[c])) + " (I14)";
+                ", above its capacity " + to_string(int(g.foodCap[c])) + " [food]";
             if (g.type[c] == T_EMPTY) {
-                if (g.orgId[c] != 0 || g.hp[c] != 0) return cellStr(g, i) + " is empty but has stale orgId/hp (I5)";
+                if (g.orgId[c] != 0 || g.hp[c] != 0) return cellStr(g, i) + " is empty but has stale orgId/hp [grid]";
             }
             else if (owner[c] == 0) {
-                return cellStr(g, i) + " is occupied (type " + to_string(int(g.type[c])) + ") but no living organism owns it (I5/I6)";
+                return cellStr(g, i) + " is occupied (type " + to_string(int(g.type[c])) + ") but no living organism owns it [grid]";
             }
         }
         return {};
     }
 
-    /** D: the deaths, starvations and births counters against the organisms (I16). */
+    /** D: the deaths, starvations and births counters against the organisms [life]. */
     std::string checkCounters(const World& w) {
         uint64_t dead = 0, starved = 0, withParent = 0;
         for (const Organism& o : w.orgs) {
@@ -1224,41 +1224,41 @@ namespace {
         if (w.starvations > w.deaths)
             return "starvations counter " + to_string(w.starvations) + " exceeds deaths " + to_string(w.deaths);
         if (starved != w.starvations)
-            return "starvations counter " + to_string(w.starvations) + " but " + to_string(starved) + " organisms starved (I16)";
+            return "starvations counter " + to_string(w.starvations) + " but " + to_string(starved) + " organisms starved [life]";
         if (w.births != withParent)
             return "births counter " + to_string(w.births) + " but " + to_string(withParent) + " organisms have a parent";
         return {};
     }
 
-    /** E: ledger categories non-negative and balanced (I15); no movement on credit (I18). */
+    /** E: ledger categories non-negative and balanced [ledger]; no movement on credit [credit]. */
     std::string checkLedger(const World& w) {
         const EnergyFlows& f = w.flows;
         for (int64_t c : { f.inSpawn, f.inSeed, f.inProduction, f.inExternal, f.outUpkeep, f.outAge, f.outAgility,
                            f.outMove, f.outGrow, f.outLay, f.outHeal, f.outSpill, f.outDecay, f.outExternal })
             if (c < 0)
-                return "energy flow counters are negative (in " + to_string(w.energyIn()) + ", out " + to_string(w.energyOut()) + ") (I15)";
+                return "energy flow counters are negative (in " + to_string(w.energyIn()) + ", out " + to_string(w.energyOut()) + ") [ledger]";
         const int64_t held = w.totalEnergy(), booked = w.energyIn() - w.energyOut();
         if (held != booked)
-            return "energy ledger broken: the world holds " + to_string(held) + " but energyIn - energyOut is " + to_string(booked) + " (I15)";
+            return "energy ledger broken: the world holds " + to_string(held) + " but energyIn - energyOut is " + to_string(booked) + " [ledger]";
         if (w.movesOnCredit != 0)
-            return "movement was paid from health: movesOnCredit is " + to_string(w.movesOnCredit) + " (I18)";
+            return "movement was paid from health: movesOnCredit is " + to_string(w.movesOnCredit) + " [credit]";
         return {};
     }
 
-    /** F, G and H: the production carry-over (I14), the fertility sum (I17) and the open-tile count (I21). */
+    /** F, G and H: the production carry-over [food], the fertility sum [fertility] and the open-tile count [terrain]. */
     std::string checkGround(const World& w) {
         if (w.foodAccum < 0 || w.foodAccum >= Tune::FOOD_DROP)
-            return "food accumulator " + to_string(w.foodAccum) + " is outside 0.." + to_string(Tune::FOOD_DROP - 1) + " (I14)";
+            return "food accumulator " + to_string(w.foodAccum) + " is outside 0.." + to_string(Tune::FOOD_DROP - 1) + " [food]";
         uint64_t sum = 0;
         for (uint32_t f : w.grid.fertility) sum += f;
         const uint64_t target = uint64_t(w.grid.w) * uint64_t(w.grid.h) * HexGrid::FERTILITY_MEAN;
-        if (target > UINT32_MAX) return "world too large: w*h * FERTILITY_MEAN does not fit in 32 bits (I17)";
+        if (target > UINT32_MAX) return "world too large: w*h * FERTILITY_MEAN does not fit in 32 bits [fertility]";
         if (sum != target)
-            return "fertility sums to " + to_string(sum) + " but must be exactly " + to_string(target) + " (I17)";
+            return "fertility sums to " + to_string(sum) + " but must be exactly " + to_string(target) + " [fertility]";
         int open = 0;
         for (size_t c = 0; c < w.grid.type.size(); ++c) open += !w.grid.isRock(c);
         if (open < 1 || open != w.openTiles)
-            return "openTiles is " + to_string(w.openTiles) + " but " + to_string(open) + " cells are not rock (I21)";
+            return "openTiles is " + to_string(w.openTiles) + " but " + to_string(open) + " cells are not rock [terrain]";
         return {};
     }
 }
@@ -1273,11 +1273,11 @@ std::string World::validate() const {
 
     std::vector<uint32_t> owner(cells, 0);       // which living worm holds each cell (filled by B)
     std::string e;
-    if (!(e = checkOrganisms(*this, owner)).empty())  return e;   // B   organisms (I3-I6, I8-I10, I13, I16)
-    if (!(e = checkLiving(*this)).empty())            return e;   // B2  living list (I19)
-    if (!(e = checkFamilies(*this)).empty())          return e;   // B3  families (I20)
-    if (!(e = checkGridSweep(*this, owner)).empty())  return e;   // C   grid sweep (I5, I6, I14, I21)
+    if (!(e = checkOrganisms(*this, owner)).empty())  return e;   // B   organisms [body] [grid] [genome] [reserve] [life]
+    if (!(e = checkLiving(*this)).empty())            return e;   // B2  living list [ids]
+    if (!(e = checkFamilies(*this)).empty())          return e;   // B3  families [families]
+    if (!(e = checkGridSweep(*this, owner)).empty())  return e;   // C   grid sweep [grid] [food] [terrain]
     if (!(e = checkCounters(*this)).empty())          return e;   // D   counters
-    if (!(e = checkLedger(*this)).empty())            return e;   // E   ledger (I15, I18)
-    return checkGround(*this);                                    // F-H food carry-over, fertility, open tiles (I14, I17, I21)
+    if (!(e = checkLedger(*this)).empty())            return e;   // E   ledger [ledger] [credit]
+    return checkGround(*this);                                    // F-H food carry-over, fertility, open tiles [food] [fertility] [terrain]
 }

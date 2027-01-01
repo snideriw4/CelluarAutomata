@@ -34,7 +34,7 @@ template <class T> struct GeneRange {
 // ==================================================================== 2. segment tables
 // One entry per CellType, in enum order (section 12 fails the build if one is missing).
 //                                   EMPTY  HEAD MOVER  STOR   DEF   OFF  TAIL
-inline constexpr int SEGMENT_HP[] = {    0, 1500,  600, 1000, 1500,  600, 1000 };  // hp: damage it takes, credit against starvation; each hp holds 1 energy (World I15)
+inline constexpr int SEGMENT_HP[] = {    0, 1500,  600, 1000, 1500,  600, 1000 };  // hp: damage it takes, credit against starvation; each hp holds 1 energy [ledger]
 inline constexpr int CAPACITY[]   = {    0, 5000, 1000, 6000, 1000, 500, 1500 };
 inline constexpr int UPKEEP[]     = {    0,  200,  150,  100,  150,  50,    0 };  // energy it costs per tick
 inline constexpr int GROW_COST[]  = {    0,  500, 1000, 2000, 1000, 1500, 1000 };  // energy to grow it (the head is never grown)
@@ -46,7 +46,7 @@ inline constexpr int FOOD_MAX = 10000; // 100% food capacity: what a tile holds 
 inline constexpr int FOOD_SEED_PERCENT = 10;   // at startup each tile gets 0..this % of its capacity
 inline constexpr int FOOD_RATE = 4;    // energy per tile per tick, paid out as drops ...
 inline constexpr int FOOD_DROP         = 1200;  // ... of this size, on tiles picked by fertility
-// Meat (World I23, decayMeat): a tile's meat stays fresh for MEAT_FRESH_TICKS after its last deposit, then
+// Meat ([meat], decayMeat): a tile's meat stays fresh for MEAT_FRESH_TICKS after its last deposit, then
 // loses MEAT_DECAY_PERCENT of what is left every tick (at least 1). Of what decays, MEAT_TO_PLANT_PERCENT
 // becomes plant food on the tile (spilling to its neighbours when full, depositFood); the rest is lost (outDecay).
 inline constexpr int MEAT_FRESH_TICKS = 20;      // ticks a deposit stays whole; any new deposit restarts it
@@ -69,7 +69,7 @@ inline constexpr int ROUGHNESS_MAX = 1000;     // roughest ground
 // ==================================================================== 4. birth and growth (World::spawn, applyMove)
 inline constexpr int GROW_RESERVE = 1000; // energy a worm must still hold after paying GROW_COST
 inline constexpr int GROW_HP_PERCENT = 30;   // a grown segment starts at this % of its SEGMENT_HP; healing fills the rest
-inline constexpr int BIOMASS_PERCENT = 50;  // share of a segment's GROW_COST kept in the body as biomass (World I22)
+inline constexpr int BIOMASS_PERCENT = 50;  // share of a segment's GROW_COST kept in the body as biomass [body]
 // Biomass a segment of `type` holds for its whole life: GROW_COST[type] x BIOMASS_PERCENT / 100 (rounded down).
 // Of a growth's cost, growHp goes into the new segment's hp, this into its biomass, and only the rest is spent
 // (outGrow). Biomass never heals or drains; it returns to the ground when the segment is shed or the worm dies.
@@ -81,7 +81,7 @@ constexpr int growHp(int type) {
 }
 
 inline constexpr int NEWBORN_ENERGY  = CAPACITY[T_HEAD];   // energy of a spawned worm (hatched worms get their parent's eggEnergy)
-// hp a newborn head starts with (growHp of a head). Health is energy (World I15): a hatchling's parent pays
+// hp a newborn head starts with (growHp of a head). Health is energy [ledger]: a hatchling's parent pays
 // it on top of the egg's energy; a spawned worm is booked as spawn energy with its NEWBORN_ENERGY.
 inline constexpr int NEWBORN_HP = growHp(T_HEAD);
 
@@ -103,12 +103,12 @@ inline constexpr float JITTER             = 0.5f;   // contest score += random 0
 
 // ==================================================================== 6. metabolism (World::metabolismPhase)
 // A worm pays, in order: UPKEEP (section 2), ageing (8), agility, then its steps (5). Health covers any
-// shortfall except steps, which need energy up front (I18). Ageing and agility are rounded to whole
+// shortfall except steps, which need energy up front [credit]. Ageing and agility are rounded to whole
 // units each tick and charged in full; nothing is carried.
 inline constexpr int AGILITY_UPKEEP = 30;      // energy per unit of effective agility, per tick
 
 // ==================================================================== 7. health (World::payFromHealth, healPhase)
-// Health is energy: each hp holds 1 unit (World I15). An unpaid cost drains 1 hp per unit, from the last
+// Health is energy: each hp holds 1 unit [ledger]. An unpaid cost drains 1 hp per unit, from the last
 // segment forward; an emptied segment is shed (the tail first) and the worm starves when its head is empty.
 // Healing buys hp back: 1 of each HEAL_ENERGY_PER_HP goes into the hp, the rest is lost (outHeal):
 inline constexpr int HEAL_ENERGY_PER_HP = 2;   // >= 1, so borrowed health is always repaid at a loss
@@ -141,7 +141,7 @@ inline constexpr float SPECIATION_JOIN_STEPS = 10.0f; // ... and joins the neare
 inline constexpr int   LAY_MIN_AGE = JUVENILE_TICKS;   // no laying before this age: youth is for growing, not breeding
 
 // ==================================================================== 10. genes (Genome::random draws from start; Genome::mutate clamps to limit)
-// Evolutionary bounds. I10 (World.h) is the looser rule the code needs to run, so hand-made test
+// Evolutionary bounds. [genome] (World.h) is the looser rule the code needs to run, so hand-made test
 // genomes may sit outside these; nothing random or mutated can.
 //                                                 start (founders)      limit (evolution)
 inline constexpr GeneRange<int>   LENGTH         { {  6,  14 },          {  5,   40 } };              // targetLength, segments
@@ -251,7 +251,7 @@ static_assert(ROUGHNESS_MIN >= -100 && ROUGHNESS_MIN <= 0 && ROUGHNESS_MAX >= 0 
 // ---- 4. birth and growth ----
 static_assert(NEWBORN_ENERGY <= CAPACITY[T_HEAD] && NEWBORN_ENERGY > UPKEEP[T_HEAD],
     "a newborn's energy must fit in its head and pay its first tick");
-static_assert(GROW_RESERVE >= 1, "a worm must keep at least 1 energy after growing (I13)");
+static_assert(GROW_RESERVE >= 1, "a worm must keep at least 1 energy after growing [reserve]");
 // No dwarf trap: capacity never shrinks as a body grows, so the tightest points are a full lone head
 // growing its tail and a full head+tail growing its first middle segment.
 constexpr bool growthNeverStalls() {
@@ -269,7 +269,7 @@ constexpr bool growthIsNotACheapHeal() {
     return true;
 }
 static_assert(growthIsNotACheapHeal(),
-    "each growable segment must start within its own hp (I3) and cost at least growHp x HEAL_ENERGY_PER_HP");
+    "each growable segment must start within its own hp [body] and cost at least growHp x HEAL_ENERGY_PER_HP");
 // Biomass is part of the growth cost: the segment's hp and biomass together never exceed what growing it costs.
 static_assert(BIOMASS_PERCENT >= 0 && BIOMASS_PERCENT <= 100, "BIOMASS_PERCENT is a percentage");
 constexpr bool biomassFitsTheCost() {
@@ -324,19 +324,19 @@ static_assert(MUTATION_RATE >= 0.0f && MUTATION_RATE <= 1.0f && MUTATION_STEP > 
 static_assert(nested(LENGTH) && within(LENGTH.limit, 1, 255), "targetLength: nested and fits a uint8_t");
 static_assert(nested(MATURE_LENGTH) && MATURE_LENGTH.limit[0] >= 1 && MATURE_LENGTH.start[0] <= LENGTH.start[0]
     && LENGTH.limit[0] >= MATURE_LENGTH.start[0],
-    "matureLength: its floor is >= 1, every founder can mature, and targetLength never evolves below the floor (I10)");
-static_assert(nested(GROW_INTERVAL) && within(GROW_INTERVAL.limit, 1, 255), "growInterval: nested, >= 1 (I10), fits a uint8_t");
-static_assert(nested(GROW_THRESHOLD) && within(GROW_THRESHOLD.limit, 0, 100), "growThreshold: nested and a percentage (I10)");
-static_assert(nested(AGILITY) && within(AGILITY.limit, 0, 1e9), "agility: nested and never negative (I10)");
+    "matureLength: its floor is >= 1, every founder can mature, and targetLength never evolves below the floor [genome]");
+static_assert(nested(GROW_INTERVAL) && within(GROW_INTERVAL.limit, 1, 255), "growInterval: nested, >= 1 [genome], fits a uint8_t");
+static_assert(nested(GROW_THRESHOLD) && within(GROW_THRESHOLD.limit, 0, 100), "growThreshold: nested and a percentage [genome]");
+static_assert(nested(AGILITY) && within(AGILITY.limit, 0, 1e9), "agility: nested and never negative [genome]");
 static_assert(nested(MOVE_WEIGHT, MOVE_WEIGHT_BONUS) && within(MOVE_WEIGHT.limit, 0, 1e9) && MOVE_WEIGHT_BONUS >= 0.0f,
-    "moveWeight: nested with the bonus included, and never negative (I10)");
+    "moveWeight: nested with the bonus included, and never negative [genome]");
 static_assert(nested(BITE) && within(BITE.limit, 1, 65535), "biteSize: nested, >= 1, fits a uint16_t");
-static_assert(nested(LAY_THRESHOLD) && within(LAY_THRESHOLD.limit, 0, 100), "layThreshold: nested and a percentage (I10)");
-static_assert(nested(LAY_INTERVAL) && within(LAY_INTERVAL.limit, 1, 65535), "layInterval: nested, >= 1 (I10), fits a uint16_t");
-static_assert(nested(EGG_ENERGY) && within(EGG_ENERGY.limit, 1, CAPACITY[T_HEAD]), "eggEnergy: nested, >= 1 (I10), fits in a newborn head");
-static_assert(nested(HEAL_THRESHOLD) && within(HEAL_THRESHOLD.limit, 0, 100), "healThreshold: nested and a percentage (I10)");
+static_assert(nested(LAY_THRESHOLD) && within(LAY_THRESHOLD.limit, 0, 100), "layThreshold: nested and a percentage [genome]");
+static_assert(nested(LAY_INTERVAL) && within(LAY_INTERVAL.limit, 1, 65535), "layInterval: nested, >= 1 [genome], fits a uint16_t");
+static_assert(nested(EGG_ENERGY) && within(EGG_ENERGY.limit, 1, CAPACITY[T_HEAD]), "eggEnergy: nested, >= 1 [genome], fits in a newborn head");
+static_assert(nested(HEAL_THRESHOLD) && within(HEAL_THRESHOLD.limit, 0, 100), "healThreshold: nested and a percentage [genome]");
 static_assert(nested(HEAL_RATE) && within(HEAL_RATE.limit, 0, 65535), "healRate: nested and fits a uint16_t");
-static_assert(nested(MAINTENANCE) && within(MAINTENANCE.limit, 0, 1e9), "maintenance: nested and never negative (I10)");
+static_assert(nested(MAINTENANCE) && within(MAINTENANCE.limit, 0, 1e9), "maintenance: nested and never negative [genome]");
 constexpr bool distanceWeightsValid(const DistanceWeights& w) {
     float total = 0.0f;
     for (float x : { w.period, w.pattern, w.targetLength, w.matureLength, w.growInterval, w.growThreshold, w.agility, w.moveWeight,

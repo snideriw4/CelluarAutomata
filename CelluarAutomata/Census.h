@@ -55,7 +55,7 @@ struct Census {
     int lineages = 0;
     double largestLineageShare = 0;              // 0..1 of the living population
 
-    // ---- families (living, by World::families, I20) ----
+    // ---- families (living, by World::families, [families]) ----
     int families = 0;                            // families with at least one living member
     double largestFamilyShare = 0;               // 0..1 of the living population
     double familyDiversity = 0;                  // effective number of families: exp(Shannon entropy of the shares)

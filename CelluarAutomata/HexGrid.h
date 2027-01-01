@@ -17,7 +17,8 @@
  *
  * Indexed as DIRS[row & 1][dir] = {dcol, drow}. Row parity matters because odd
  * rows are shifted half a cell right. Directions run counter-clockwise from
- * east: 0=E 1=NE 2=NW 3=W 4=SW 5=SE (see invariant I9).
+ * east: 0=E 1=NE 2=NW 3=W 4=SW 5=SE. An absolute direction (dir, facing) and one relative
+ * to facing (rel) are both 0..5; Genome::STAY is a move choice, never a direction.
  * @warning Genome::moveWeight[] is indexed by direction relative to facing and
  *          assumes this winding order. Reordering this table changes what
  *          "left" and "right" mean for every worm.
@@ -35,17 +36,17 @@ inline constexpr int DIRS[2][6][2] = {
  * hexes in "odd-r" offset layout (odd rows are shifted half a cell right).
  * Edges are hard walls (no wrapping).
  *
- * Arrays: type (CellType), orgId (see I1), hp (render mirror only, see I6), and
+ * Arrays: type (CellType), orgId (see [ids]), hp (render mirror only, see [grid]), and
  *         food (energy lying on each tile, 0..foodCap), and fertility (each
  *         tile's share of food production, normalized so the average tile is
- *         FERTILITY_MEAN; see World I17). 
+ *         FERTILITY_MEAN; see [fertility]). 
  *         Food belongs to the TILE: it is independent of what stands on the tile, 
  *         and a tile with food is still T_EMPTY for movement purposes.
- * Terrain: type T_ROCK marks rock (World I21); foodCap (the most food the tile
+ * Terrain: type T_ROCK marks rock [terrain]; foodCap (the most food the tile
  *         may hold) and roughness (percent movement surcharge) come from the map.
  *         Only World::setTerrain writes rock, foodCap and roughness.
  * Meat:   meat (the dead's energy lying on each tile: no capacity, never diffuses, never on
- *         rock) and meatTick (the tick of the last deposit on the tile); see World I23.
+ *         rock) and meatTick (the tick of the last deposit on the tile); see [meat].
  *  
  * @note All arrays always hold exactly w*h elements. Never resize them after
  *       construction.
@@ -56,12 +57,12 @@ struct HexGrid {
     std::vector<uint8_t>  type;    // CellType
     std::vector<uint32_t> orgId;   // 0 = none, else index+1 into World::orgs
     std::vector<uint16_t> hp;      // mirror of segment hp, for rendering
-    std::vector<uint16_t> food;    // energy on each tile (0..foodCap, I14); NOT cleared by clearCell
-    std::vector<uint32_t> fertility;  // share of food production; average tile == FERTILITY_MEAN (I17); kept by clear()
-    std::vector<uint16_t> foodCap;    // most food the tile may hold (I14): FOOD_MAX unless the map says otherwise; 0 on rock (I21); kept by clear()
-    std::vector<int16_t>  roughness;  // percent movement surcharge per segment on the tile; 0 on rock (I21); kept by clear()
-    std::vector<uint32_t> meat;       // energy of the dead on each tile (I23): no capacity, no diffusion; NOT cleared by clearCell
-    std::vector<uint64_t> meatTick;   // tick of the tile's last meat deposit (I23); 0 = never
+    std::vector<uint16_t> food;    // energy on each tile (0..foodCap, [food]); NOT cleared by clearCell
+    std::vector<uint32_t> fertility;  // share of food production; average tile == FERTILITY_MEAN [fertility]; kept by clear()
+    std::vector<uint16_t> foodCap;    // most food the tile may hold [food]: FOOD_MAX unless the map says otherwise; 0 on rock [terrain]; kept by clear()
+    std::vector<int16_t>  roughness;  // percent movement surcharge per segment on the tile; 0 on rock [terrain]; kept by clear()
+    std::vector<uint32_t> meat;       // energy of the dead on each tile [meat]: no capacity, no diffusion; NOT cleared by clearCell
+    std::vector<uint64_t> meatTick;   // tick of the tile's last meat deposit [meat]; 0 = never
 
     /** Fertility of an average tile. A tile at 2 * FERTILITY_MEAN gets twice the average production. */
     static constexpr uint32_t FERTILITY_MEAN = 1000;
@@ -106,7 +107,7 @@ struct HexGrid {
      * @brief Reset one cell to empty (type, orgId and hp mirror).
      * @param i Flat cell index.
      * @note Touches only the grid, not any Organism. The caller is responsible
-     *       for removing the cell from the owning organism's body (see I5).
+     *       for removing the cell from the owning organism's body (see [retype]).
      * @note Deliberately leaves `food` alone: food belongs to the tile, not to whatever
      *       was standing on it.
      * Called by: World::applyMove (vacated tail), World::kill.
@@ -117,7 +118,7 @@ struct HexGrid {
      * @brief Reset every non-rock cell to empty and remove all food and meat. The landscape is kept:
      *        rock, fertility, foodCap and roughness.
      * @note Grid only. World::clear() pairs this with orgs.clear(); calling it
-     *       alone would leave organisms pointing at empty cells (breaks I3/I6).
+     *       alone would leave organisms pointing at empty cells (breaks [body] [grid]).
      */
     void clear() {
         for (uint8_t& t : type) if (t != T_ROCK) t = T_EMPTY;

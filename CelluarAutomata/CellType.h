@@ -24,5 +24,5 @@
   */
 enum CellType : uint8_t {
     T_EMPTY = 0, T_HEAD, T_MOVER, T_STORAGE, T_DEFENSE, T_OFFENSE, T_TAIL, T_COUNT,
-    T_ROCK = 0xFF    // terrain: immovable, impassable, holds no food (World I21)
+    T_ROCK = 0xFF    // terrain: immovable, impassable, holds no food [terrain]
 };

@@ -17,7 +17,7 @@
  * rows cannot drift apart. Rates are per tick, averaged over the window since the previous row.
  *
  * Simulation layer only (no raylib). Dependencies: World, Census, Fertility, Tuning.
- * Determinism: seeds are fixed, so a run repeats exactly on the same build (I11).
+ * Determinism: seeds are fixed, so a run repeats exactly on the same build [rng].
  */
 #include <algorithm>
 #include <chrono>
@@ -128,7 +128,7 @@ static std::vector<Column> makeColumns() {
         // lineages
         { "lineages",       [](const Window& x) { return whole(x.now.lineages); } },
         { "lineage_top",    [](const Window& x) { return num(x.now.largestLineageShare); } },
-        // families (I20): splits and extinctions over the window
+        // families [families]: splits and extinctions over the window
         { "families",       [](const Window& x) { return whole(x.now.families); } },
         { "fam_split",      [](const Window& x) { return whole((long long)(x.now.familySplits - x.prev.familySplits)); } },
         { "fam_joined",     [](const Window& x) { return whole((long long)(x.now.familyJoins - x.prev.familyJoins)); } },

@@ -9,7 +9,7 @@
  *     HexGrid.h         flat structure-of-arrays grid + neighbor table
  *     Genome.h/.cpp     heritable body plan and behavior parameters
  *     Organism.h        per-worm state, Intent (a proposed move)
- *     World.h/.cpp      invariants I1-I23 and the tick pipeline (DECIDE -> RESOLVE
+ *     World.h/.cpp      the project invariants and the tick pipeline (DECIDE -> RESOLVE
  *                       -> APPLY -> EAT -> METABOLISM -> LAY -> ENVIRONMENT)
  *     Fertility.h/.cpp  terrain maps (shaped regions on four layers) and the preset list
  *     Presentation (the only code allowed to include raylib.h)

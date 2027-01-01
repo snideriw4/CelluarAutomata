@@ -38,7 +38,7 @@ static constexpr float FOOD_HUE = 120.0f;
 /** Meat view: red, on the same scale as food so the two compare directly. */
 static constexpr float MEAT_HUE = 0.0f;
 static constexpr float MEAT_SAT = 0.85f;
-/** Fertility view: blue, full at FERTILITY_FULL_SCALE x the mean (I17). */
+/** Fertility view: blue, full at FERTILITY_FULL_SCALE x the mean [fertility]. */
 static constexpr float FERTILITY_HUE = 200.0f;
 static constexpr float FERTILITY_SAT = 0.7f;
 static constexpr float FERTILITY_FULL_SCALE = 2.0f;
@@ -115,7 +115,7 @@ static Color wormColor(const HexGrid& g, int i, uint8_t t, int worm, const ViewD
  *       return ColorFromHSV(hue, t == T_HEAD ? 0.25f : 0.65f, 0.95f);
  *   }
  *
- * Health view: each segment red (hurt) to green (full). Reads grid.hp, only a mirror (I6): correct as of
+ * Health view: each segment red (hurt) to green (full). Reads grid.hp, only a mirror [grid]: correct as of
  * the last retype(), for display only.
  *   case WORM_HEALTH: {
  *       float frac = std::clamp(float(g.hp[i]) / float(Tune::SEGMENT_HP[t]), 0.0f, 1.0f);

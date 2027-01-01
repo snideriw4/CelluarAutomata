@@ -3,7 +3,7 @@
  * @brief Whole-system tests: the validator itself, long random runs, and the regression goldens.
  *
  *   A. Validator soak: many seeds and grid sizes, fed and starving, sparse and crowded, validated
- *      after every tick, spawn and clear. Because validate() checks every invariant (I1-I17, the
+ *      after every tick, spawn and clear. Because validate() checks every STATE invariant (the
  *      ledger and the bookkeeping counters), this soak is what lets the unit tests skip re-checking
  *      them. It also confirms that a live world really eats, grows, lays and fights.
  *   B. Corruption catalogue: a checker that has never been seen failing cannot be trusted, so every
@@ -115,7 +115,7 @@ namespace th {
         // victim comes earlier in organism order than the worm being damaged.
         const std::string stolenExpect = (other > K) ? "not adjacent" : "already occupied";
         const std::vector<Corruption> cases = {
-            // ---- bodies and the grid (I3, I5, I6, I8) ----
+            // ---- bodies and the grid [body] [grid] ----
             { "hp shorter than body",            "but hp has",               [&](World& w) { w.orgs[K].hp.pop_back(); } },
             { "biomass shorter than body",       "but biomass has",          [&](World& w) { w.orgs[K].biomass.pop_back(); } },
             { "biomass not its type's",          "biomass is",               [&](World& w) { w.orgs[K].biomass[1] += 1; } },
@@ -142,18 +142,18 @@ namespace th {
             { "grid array wrong size",           "w*h elements",             [&](World& w) { w.grid.hp.pop_back(); } },
             { "facing out of range",             "facing",                   [&](World& w) { w.orgs[K].facing = 9; } },
             { "body longer than targetLength",   "more than genome.target",  [&](World& w) { w.orgs[K].genome.targetLength = 2; w.orgs[K].genome.matureLength = 1; } },
-            { "movement paid from health",       "I18",                      [&](World& w) { w.movesOnCredit = 1; } },
-            // ---- life and death (I1, I2) ----
+            { "movement paid from health",       "[credit]",                 [&](World& w) { w.movesOnCredit = 1; } },
+            // ---- life and death [ids] [life] ----
             { "killed worm, grid not cleared",   "no living organism owns",  [&](World& w) {
                 const size_t c = size_t(w.orgs[K].body[1]);
                 w.kill(w.orgs[K]);
                 w.grid.type[c] = T_HEAD; w.grid.orgId[c] = uint32_t(K + 1); w.grid.hp[c] = 5; } },
-            { "living list out of order",        "I19",                      [&](World& w) { std::swap(w.living[0], w.living[1]); } },
+            { "living list out of order",        "[ids]",                    [&](World& w) { std::swap(w.living[0], w.living[1]); } },
             { "living worm missing from list",   "missing from the living",  [&](World& w) { std::erase(w.living, uint32_t(K + 1)); } },
             { "marked dead without kill()",      "dead but still has",       [&](World& w) { w.orgs[K].alive = false; } },
             { "alive with empty body",           "empty body",               [&](World& w) { w.orgs[K].body.clear(); w.orgs[K].hp.clear(); } },
             { "deaths counter wrong",            "deaths counter",           [&](World& w) { ++w.deaths; } },
-            // ---- genome structure (I4, I10) ----
+            // ---- genome structure [body] [genome] ----
             { "genome.period = 0",               "genome.period",            [&](World& w) { w.orgs[K].genome.period = 0; } },
             { "genome.period past the slots",    "genome.period",            [&](World& w) { w.orgs[K].genome.period = uint8_t(Genome::PATTERN_SLOTS + 1); } },
             { "genome.growInterval = 0",         "growInterval",             [&](World& w) { w.orgs[K].genome.growInterval = 0; } },
@@ -171,7 +171,7 @@ namespace th {
             { "head type past T_COUNT",          "invalid cell type",        [&](World& w) { w.orgs[K].genome.headType = T_COUNT; } },
             { "agility negative",                "genome.agility",           [&](World& w) { w.orgs[K].genome.agility = -0.5f; } },
             { "agility not a number",            "genome.agility",           [&](World& w) { w.orgs[K].genome.agility = std::numeric_limits<float>::quiet_NaN(); } },
-            // ---- lineage and life records (I16) ----
+            // ---- lineage and life records [life] ----
             { "parentId points at itself",       "not an earlier organism",  [&](World& w) { Organism& o = w.orgs.back(); o.parentId = uint32_t(w.orgs.size()); } },
             { "child generation not parent + 1", "but parent",               [&](World& w) { Organism& o = w.orgs.back(); o.parentId = 1; o.generation = w.orgs[0].generation + 5; } },
             { "no parent but generation 3",      "has no parent",            [&](World& w) { Organism& o = w.orgs.back(); o.parentId = 0; o.generation = 3; } },
@@ -185,7 +185,7 @@ namespace th {
             { "births counter wrong",            "births counter",           [&](World& w) { ++w.births; } },
             { "starvations exceed deaths",       "starvations counter",      [&](World& w) { w.starvations = w.deaths + 1; } },
             { "starved count mismatch",          "organisms starved",        [&](World& w) { w.kill(w.orgs[K]); ++w.starvations; } },
-            // ---- families (I20) ----
+            // ---- families [families] ----
             { "familyId of no family",           "is not a family",          [&](World& w) { w.orgs[K].familyId = uint32_t(w.families.size() + 1); } },
             { "root family given a parent",      "root family",              [&](World& w) { w.families[0].parentFamily = 1; } },
             { "family depth wrong",              "depth",                    [&](World& w) { w.families[0].depth = 3; } },
@@ -196,7 +196,7 @@ namespace th {
             { "family joined count wrong",       "joined count",             [&](World& w) { ++w.families[w.orgs[K].familyId - 1].joined; } },
             { "family peak below its living",    "peakLiving",               [&](World& w) { w.families[w.orgs[K].familyId - 1].peakLiving = 0; } },
             { "living family marked extinct",    "extinctTick",              [&](World& w) { w.families[w.orgs[K].familyId - 1].extinctTick = w.tick; } },
-            // ---- energy pools, food and the ledger (I13-I15) ----
+            // ---- energy pools, food and the ledger [reserve] [food] [ledger] ----
             { "living worm with negative energy","outside 0..",              [&](World& w) { w.orgs[K].energy = -1; } },
             { "energy above capacity",           "outside 0..",              [&](World& w) { w.orgs[K].energy = w.energyCapacity(w.orgs[K]) + 1; } },
             { "dead worm still holds energy",    "dead but still holds energy", [&](World& w) { w.kill(w.orgs[K]); w.orgs[K].energy = 5; } },
@@ -211,9 +211,9 @@ namespace th {
             { "negative ledger counter",         "counters are negative",    [&](World& w) { w.flows.outUpkeep = -1; } },
             { "food accumulator negative",       "food accumulator",         [&](World& w) { w.foodAccum = -1; } },
             { "food accumulator too large",      "food accumulator",         [&](World& w) { w.foodAccum = int64_t(Tune::FOOD_DROP); } },
-            // ---- fertility (I17) ----
+            // ---- fertility [fertility] ----
             { "fertility not normalized",        "fertility sums",           [&](World& w) { w.grid.fertility[0] += 1; } },
-            // ---- terrain (I21) ----
+            // ---- terrain [terrain] ----
             { "rock with fertility and food",    "is rock but",              [&](World& w) { w.grid.type[size_t(emptyCell)] = T_ROCK; } },
             { "rock under a living worm",        "grid type",                [&](World& w) { w.grid.type[size_t(w.orgs[K].body[1])] = T_ROCK; } },
             { "roughness out of range",          "roughness",                [&](World& w) { w.grid.roughness[size_t(emptyCell)] = int16_t(Tune::ROUGHNESS_MAX + 1); } },
@@ -259,7 +259,7 @@ namespace th {
      * HOW TO RECORD: run once; each scenario prints "Set golden = 0x...ULL". Paste the values into the
      * last column and rebuild. Re-record deliberately, in the same commit, after any change MEANT to
      * alter behavior. If a pure refactor changes a golden, the refactor changed behavior.
-     * @warning A golden is valid only for the compiler + standard library that recorded it (I11).
+     * @warning A golden is valid only for the compiler + standard library that recorded it [rng].
      */
      /** Ticks of food growth with no worms before a regression scenario spawns, so founders start fed
       *  (the same idea as Calibrate's warmup). Changing it changes every golden. */
