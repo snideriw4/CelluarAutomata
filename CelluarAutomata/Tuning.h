@@ -72,13 +72,10 @@ constexpr float dietCurve(float x) { float r = 1.0f; for (int i = 0; i < DIET_CU
 /** A non-negative float rounded to the nearest whole percent (std::lround is not constexpr before C++23). */
 constexpr int roundPercent(float x) { return int(x + 0.5f); }
 /** % of plant energy kept: PLANT_EFF_BEST at diet 0 falling to PLANT_EFF_WORST at diet 1. */
-constexpr int plantEfficiency(float diet) {
-    return roundPercent(float(PLANT_EFF_WORST) + float(PLANT_EFF_BEST - PLANT_EFF_WORST) * (1.0f - dietCurve(diet)));
-}
+constexpr int plantEfficiency(float diet) { return roundPercent(float(PLANT_EFF_WORST) + float(PLANT_EFF_BEST - PLANT_EFF_WORST) * (1.0f - dietCurve(diet))); }
 /** % of meat energy kept: MEAT_EFF_WORST at diet 0 rising to MEAT_EFF_BEST at diet 1. */
-constexpr int meatEfficiency(float diet) {
-    return roundPercent(float(MEAT_EFF_WORST) + float(MEAT_EFF_BEST - MEAT_EFF_WORST) * (1.0f - dietCurve(1.0f - diet)));
-}constexpr bool prefersMeat(float diet) { return meatEfficiency(diet) >= plantEfficiency(diet); }
+constexpr int meatEfficiency(float diet) { return roundPercent(float(MEAT_EFF_WORST) + float(MEAT_EFF_BEST - MEAT_EFF_WORST) * (1.0f - dietCurve(1.0f - diet))); }
+constexpr bool prefersMeat(float diet) { return meatEfficiency(diet) >= plantEfficiency(diet); }
 // Biting (World::eatPhase): a head may bite the worm segment in its facing cell instead of its tile, if that feeds
 // it more. Damage = biteFor + attack - the victim's defense (at least 0, at most that segment's hp). The
 // attacker eats BITE_MEAT_PERCENT of the hp removed, as meat; the rest, and whatever it has no room for, falls
