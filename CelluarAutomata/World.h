@@ -94,7 +94,7 @@
  *              body's cells: the caller clears vacated ones (HexGrid::clearCell).
  *  [phases]    DECIDE (with the step roll and affordability check) changes only the rng, scratch and
  *              refused-step stats; RESOLVE only scratch and stats. Only APPLY (moves, and contest losers turning),
-*               EAT, METABOLISM, HEAL, LAY and ENVIRONMENT change world state.
+ *              EAT, METABOLISM, HEAL, LAY and ENVIRONMENT change world state.
  *  [targets]   decide() targets only cells empty in the round's snapshot, and resolve gives each cell
  *              one winner, so moves never overlap. Targeting occupied cells (a tail about to move)
  *              would need a new resolve.
@@ -138,6 +138,12 @@ struct EnergyFlows {
         return outUpkeep + outAgility + outAge + outMove + outGrow + outLay + outHeal + outSpill + outDecay + outDigest + outExternal;
     }
 };
+
+/** @brief A segment that can be bitten: the owner's id (0 = none) and its index in the owner's body. */
+struct Prey { uint32_t id = 0; int segment = -1; };
+
+/** @brief What a tile bite would take and give: plants and meat taken, digested gain. */
+struct TileBite { int plants = 0, meat = 0, gain = 0; };
 
 /**
  * @brief The whole simulation: grid, organisms, families, rng, ledger, statistics and the
@@ -186,6 +192,7 @@ struct World {
     uint64_t segmentsGrown = 0;          // segments added (each paid growCost)
     uint64_t hpStarved = 0;              // hp moved into energy to pay costs energy could not (payFromHealth)
     uint64_t segmentsShed = 0;           // segments shed at 0 hp (payFromHealth)
+    uint64_t segmentsCut = 0;            // segments lost to bites: the bitten one and every one behind it (cutAt)
     uint64_t hpHealed = 0;               // hp restored (healPhase); it cost HEAL_ENERGY_PER_HP each
     uint64_t stepsRefused = 0;           // budgeted steps refused: the tick's bill was unaffordable (HP2)
     uint64_t strandedTicks = 0;          // worm-ticks unable to afford even the first step (HP2)
@@ -336,10 +343,13 @@ struct World {
     int attackPower(const Organism& o) const;
     /** @brief Sum of DEFENSE over the body's types (whole body; position ignored). */
     int defensePower(const Organism& o) const;
-    /** @brief hp a bite by `attacker` removes from `victim`'s head: biteFor + attackPower - defensePower, clamped to 0..its head's hp. */
-    int biteDamageOf(const Organism& attacker, const Organism& victim) const;
-    /** @brief Id of the living worm whose HEAD is in o's facing cell, or 0 (off the grid, empty, rock, or not a head). */
-    uint32_t preyAhead(const Organism& o) const;
+    /**
+     * @brief hp a bite by `attacker` removes from segment `segment` of `victim`: biteFor + attackPower - defensePower
+     *        (the victim's whole body), clamped to 0..that segment's hp.
+     */
+    int biteDamageOf(const Organism& attacker, const Organism& victim, int segment = 0) const;
+    /** @brief The segment of another living worm in o's facing cell, if any (o is organism `id`; its own body is never prey). */
+    Prey preyAhead(const Organism& o, uint32_t id) const;
     /** @brief The worm's bite: biteSize x (100 + BITE_LENGTH_PERCENT x (length - 1)) / 100, rounded down. */
     int biteFor(const Organism& o) const;
 
@@ -462,32 +472,38 @@ struct World {
     /**
      * @brief Graze, then one head bite each:
      *        1. Graze: each grazeCells tile gives its worm up to biteFor / 2, in the order left (takeBite).
-     *        2. Decide, on the world as grazing left it: a worm with a living head in its facing cell (preyAhead)
-     *           bites it if wormBiteGain(biteDamageOf) beats its tile bite's gain (planTileBite); otherwise it
-     *           will bite its tile. (A stand-in for the mind: it picks whatever feeds it more now.)
-     *        3. Apply every worm bite together (applyBite, in attacker id order: if several bites on one head
-     *           exceed its hp, the later ones remove only what is left), then kill (Combat) every victim at 0 hp
-     *           and retype the bitten survivors.
+     *        2. Decide, on the world as grazing left it: a worm with another worm's segment in its facing cell
+     *           (preyAhead) bites it if wormBiteGain(biteDamageOf) beats its tile bite's gain (planTileBite);
+     *           otherwise it will bite its tile. (A stand-in for the mind: it picks whatever feeds it more now.)
+     *        3. Apply every worm bite together (applyBite, in attacker id order: if several bites on one segment
+     *           exceed its hp, the later ones remove only what is left). Then, per bitten worm: a head at 0 hp
+     *           dies (Combat); otherwise the frontmost segment at 0 hp is cut off with everything behind it
+     *           (cutAt); otherwise it is retyped.
      *        4. Every living worm that did not bite a worm bites its tile (takeBite).
      *        lastAteTick = tick for any bite that took food. No draws.
      */
     void eatPhase();
 
     /**
-     * @brief Digested energy o would gain from a bite removing `hpRemoved` from a head: BITE_MEAT_PERCENT of it,
+     * @brief Digested energy o would gain from a bite removing `hpRemoved` from a segment: BITE_MEAT_PERCENT of it,
      *        eaten as meat at meatEfficiency, within o's free room (the same rounding as applyBite). No draws.
      */
     int wormBiteGain(const Organism& o, int hpRemoved) const;
 
     /**
-     * @brief Land one decided bite: remove min(b.damage, the victim head's hp) (hpBitten, bites); the attacker eats
+     * @brief Land one decided bite: remove min(b.damage, the bitten segment's hp) (hpBitten, bites); the attacker eats
      *        BITE_MEAT_PERCENT of it as meat (energyEaten, meatEaten, outDigest, within its room); the rest falls as meat
      *        on the attacker's head tile (dropMeat). Moves energy only [ledger]. Does not kill or retype.
      */
     void applyBite(const Bite& b);
 
-    /** @brief What a tile bite would take and give: plants and meat taken, digested gain. */
-    struct TileBite { int plants = 0, meat = 0, gain = 0; };
+    /**
+     * @brief Cut a bitten worm at segment `i` (1..length - 1): that segment and every one behind it are lost, each
+     *        leaving its hp and biomass as meat on its own tile (dropMeat); their cells are cleared. The worm keeps
+     *        segments 0..i - 1 and is tailless; reserve above its new capacity becomes meat on the cut segment's tile.
+     *        Counts segmentsCut; retypes. Moves energy only [ledger]; no draws.
+     */
+    void cutAt(Organism& o, uint32_t id, int i);
 
     /**
      * @brief Plan a bite of up to `most` food from `tile` (the mouth's size, counted before digestion): the food o

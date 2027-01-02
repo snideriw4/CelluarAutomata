@@ -61,7 +61,7 @@ void World::clear() {
     contests = deaths = 0; starvations = 0;
     flows = EnergyFlows{};
     foodAccum = 0; energyEaten = 0;
-    segmentsGrown = 0; births = 0;
+    segmentsGrown = 0; segmentsCut = 0; births = 0;
     hpStarved = segmentsShed = hpHealed = 0;
     stepsRefused = strandedTicks = movesOnCredit = 0;
     wormTicks = 0; upkeepDiscounted = 0; 
@@ -358,18 +358,23 @@ int World::defensePower(const Organism& o) const {
     return sum;
 }
 
-int World::biteDamageOf(const Organism& attacker, const Organism& victim) const {
-    if (victim.hp.empty()) return 0;
+int World::biteDamageOf(const Organism& attacker, const Organism& victim, int segment) const {
+    if (segment < 0 || size_t(segment) >= victim.hp.size()) return 0;
     const int64_t raw = int64_t(biteFor(attacker)) + attackPower(attacker) - defensePower(victim);
-    return int(std::clamp<int64_t>(raw, 0, std::max(0, victim.hp[0])));
+    return int(std::clamp<int64_t>(raw, 0, std::max(0, victim.hp[size_t(segment)])));
 }
 
-uint32_t World::preyAhead(const Organism& o) const {
-    if (o.body.empty()) return 0;
+Prey World::preyAhead(const Organism& o, uint32_t id) const {
+    Prey p;
+    if (o.body.empty()) return p;
     const int cell = grid.neighbor(o.body.front(), o.facing);
-    if (cell < 0 || grid.type[size_t(cell)] != T_HEAD) return 0;
-    const uint32_t id = grid.orgId[size_t(cell)];
-    return (id != 0 && id <= orgs.size() && orgs[id - 1].alive) ? id : 0;
+    if (cell < 0) return p;
+    const uint32_t owner = grid.orgId[size_t(cell)];
+    if (owner == 0 || owner == id || owner > orgs.size() || !orgs[owner - 1].alive) return p;   // empty, rock, itself, or dead
+    const Organism& v = orgs[owner - 1];
+    for (size_t k = 0; k < v.body.size(); ++k)
+        if (v.body[k] == cell) { p.id = owner; p.segment = int(k); break; }
+    return p;
 }
 
 int World::biteFor(const Organism& o) const {
@@ -645,23 +650,27 @@ void World::eatPhase() {
     for (uint32_t id : living) {
         const Organism& o = orgs[id - 1];
         if (!o.alive) continue;
-        const uint32_t prey = preyAhead(o);
-        if (prey == 0) continue;
-        const int damage = biteDamageOf(o, orgs[prey - 1]);
+        const Prey prey = preyAhead(o, id);
+        if (prey.id == 0) continue;
+        const int damage = biteDamageOf(o, orgs[prey.id - 1], prey.segment);
         const int tileGain = planTileBite(o, size_t(o.body.front()), biteFor(o)).gain;
         if (wormBiteGain(o, damage) > tileGain) {
-            bitePlans.push_back({ id, prey, damage });
+            bitePlans.push_back({ id, prey.id, prey.segment, damage });
             biting[id] = 1;
         }
     }
 
-    // 3. land them all, then the deaths: a worm bitten to death this tick still bit
+    // 3. land them all, then the outcomes: a worm bitten to death (or cut) this tick still bit
     for (const Bite& b : bitePlans) applyBite(b);
     for (const Bite& b : bitePlans) {
         Organism& v = orgs[b.victim - 1];
-        if (!v.alive) continue;                              // already handled (several bites on one head)
-        if (v.hp[0] <= 0) kill(v, DeathCause::Combat);       // head destroyed: for now, the whole worm
-        else              retype(v, b.victim);                // the hp mirror
+        if (!v.alive) continue;                              // already dead (several bites on one worm)
+        if (v.hp[0] <= 0) { kill(v, DeathCause::Combat); continue; }   // head destroyed: for now, the whole worm
+        int cut = 0;                                          // the frontmost destroyed segment, if any
+        for (size_t k = 1; k < v.hp.size() && cut == 0; ++k)
+            if (v.hp[k] <= 0) cut = int(k);
+        if (cut > 0) cutAt(v, b.victim, cut);                 // (a second bite on the same worm then finds nothing to cut)
+        else         retype(v, b.victim);                     // the hp mirror
     }
 
     // 4. everyone else bites its tile
@@ -684,9 +693,11 @@ int World::wormBiteGain(const Organism& o, int hpRemoved) const {
 void World::applyBite(const Bite& b) {
     Organism& a = orgs[b.attacker - 1];
     Organism& v = orgs[b.victim - 1];
-    const int removed = std::min(b.damage, std::max(0, v.hp[0]));
+    const size_t seg = size_t(b.segment);
+    if (seg >= v.hp.size()) return;
+    const int removed = std::min(b.damage, std::max(0, v.hp[seg]));
     if (removed <= 0) return;
-    v.hp[0] -= removed;                                     // health is energy: it moves [ledger]
+    v.hp[seg] -= removed;                                   // health is energy: it moves [ledger]
     ++bites;
     hpBitten += uint64_t(removed);
     const int share = int(int64_t(removed) * Tune::BITE_MEAT_PERCENT / 100);
@@ -702,7 +713,23 @@ void World::applyBite(const Bite& b) {
     dropMeat(a.body.front(), removed - take);               // the rest, and what it had no room for, at its own head [meat]
 }
 
-World::TileBite World::planTileBite(const Organism& o, size_t tile, int most) const {
+void World::cutAt(Organism& o, uint32_t id, int i) {
+    if (i <= 0 || size_t(i) >= o.body.size()) return;
+    const int cutCell = o.body[size_t(i)];
+    while (o.body.size() > size_t(i)) {                      // from the back to the cut: each lost segment stays where it lay
+        const int cell = o.body.back();
+        dropMeat(cell, std::max(0, o.hp.back()) + o.biomass.back());   // its health and biomass are energy [ledger] [body]
+        grid.clearCell(cell);
+        o.body.pop_back(); o.hp.pop_back(); o.biomass.pop_back();
+        ++segmentsCut;
+    }
+    o.tailless = true;                                       // the rear, tail included, is gone [body]
+    const int excess = o.energy - energyCapacity(o);         // capacity shrank with the body [reserve]
+    if (excess > 0) { o.energy -= excess; dropMeat(cutCell, excess); }
+    retype(o, id);
+}
+
+TileBite World::planTileBite(const Organism& o, size_t tile, int most) const {
     TileBite b;
     int room = energyCapacity(o) - o.energy;                 // digested energy that still fits
     // Take from one source: as much as the mouth, the tile and the room allow; keep eff %.

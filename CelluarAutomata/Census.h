@@ -87,6 +87,7 @@ struct Census {
     int64_t meatRotted = 0;                              // meat that decayed: part to plants, the rest flows.outDecay (World::meatRotted)
     uint64_t segmentsGrown = 0;
     uint64_t hpStarved = 0, segmentsShed = 0, hpHealed = 0;
+    uint64_t segmentsCut = 0;                            // segments lost to bites (World::segmentsCut)
     uint64_t stepsRefused = 0, strandedTicks = 0, wormTicks = 0;
     int64_t  upkeepDiscounted = 0;                       // upkeep the juvenile discount saved (World::upkeepDiscounted)
     int64_t  terrainCharged = 0;                         // net terrain part of movement cost (World::terrainCharged)

@@ -94,9 +94,10 @@ struct Intent {
     float    score;   // contest strength if another worm wants the same cell
 };
 
-/** @brief One worm's bite of another worm's head, decided in World::eatPhase and applied with all the others. */
+/** @brief One worm's bite of another worm's segment, decided in World::eatPhase and applied with all the others. */
 struct Bite {
     uint32_t attacker;   // organism id of the biter
-    uint32_t victim;     // organism id whose head is in the biter's facing cell
-    int      damage;     // hp it will remove (World::biteDamageOf, capped at the head's hp when decided)
+    uint32_t victim;     // organism id with a segment in the biter's facing cell
+    int      segment;    // index of that segment in the victim's body (0 = its head)
+    int      damage;     // hp it will remove (World::biteDamageOf, capped at the segment's hp when decided)
 };

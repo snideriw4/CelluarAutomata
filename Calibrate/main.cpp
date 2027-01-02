@@ -158,6 +158,7 @@ static std::vector<Column> makeColumns() {
         { "tailless",       [](const Window& x) { return num(x.now.taillessShare); } },
         { "r_hp_starve",    [=](const Window& x) { return num(rate(x, int64_t(x.now.hpStarved), int64_t(x.prev.hpStarved))); } },
         { "shed",           [](const Window& x) { return whole((long long)(x.now.segmentsShed - x.prev.segmentsShed)); } },
+        { "cut",            [](const Window& x) { return whole((long long)(x.now.segmentsCut - x.prev.segmentsCut)); } },
         { "stranded",       [](const Window& x) { const uint64_t n = x.now.wormTicks - x.prev.wormTicks;
                                                   return num(n > 0 ? double(x.now.strandedTicks - x.prev.strandedTicks) / double(n) : 0.0); } },
         { "r_refused",      [=](const Window& x) { return num(rate(x, int64_t(x.now.stepsRefused), int64_t(x.prev.stepsRefused))); } },

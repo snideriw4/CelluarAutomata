@@ -485,7 +485,7 @@ namespace th {
                  && c.segmentsShed == w.segmentsShed && c.hpHealed == w.hpHealed && c.wormTicks == w.wormTicks
                  && c.flows.totalIn() == w.energyIn() && c.flows.totalOut() == w.energyOut() && c.food == w.foodEnergy()
                  && c.meat == w.meatEnergy() && c.meatEaten == w.meatEaten && c.meatRotted == w.meatRotted
-                 && c.bites == w.bites && c.hpBitten == w.hpBitten && c.stepsRefused == w.stepsRefused && c.strandedTicks == w.strandedTicks,
+                 && c.bites == w.bites && c.hpBitten == w.hpBitten && c.segmentsCut == w.segmentsCut && c.stepsRefused == w.stepsRefused && c.strandedTicks == w.strandedTicks,
               "eating resets the meal gap, and the census copies the cumulative counters and the ledger");
     }
 

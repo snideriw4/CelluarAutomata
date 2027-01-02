@@ -65,8 +65,8 @@ constexpr int plantEfficiency(float diet) { return 100 - int(diet * float(PLANT_
 constexpr int meatEfficiency(float diet) { return 100 - int((1.0f - diet) * float(MEAT_LOSS) + 0.5f); }
 /** True if a worm of this diet digests meat at least as well as plants, so it eats meat first. */
 constexpr bool prefersMeat(float diet) { return meatEfficiency(diet) >= plantEfficiency(diet); }
-// Biting (World::eatPhase): a head may bite the head in its facing cell instead of its tile, if that feeds it
-// more. Damage = biteFor + attack - the victim's defense (at least 0, at most the victim head's hp). The
+// Biting (World::eatPhase): a head may bite the worm segment in its facing cell instead of its tile, if that feeds
+// it more. Damage = biteFor + attack - the victim's defense (at least 0, at most that segment's hp). The
 // attacker eats BITE_MEAT_PERCENT of the hp removed, as meat; the rest, and whatever it has no room for, falls
 // as meat on the attacker's tile.
 inline constexpr int BITE_MEAT_PERCENT = 50;

@@ -9,7 +9,8 @@
  *   C. Movement: step budgets, rounds on the updated world [targets], growth once per tick, grazing
  *      on tiles passed through, and the stay option.
  *   D. Contests and biting: resolution (the loser turns to face the cell), the bite choice, a bite's damage
- *      and where its energy goes, kills, simultaneous bites.
+ *      and where its energy goes, kills, simultaneous bites, bites on body segments and the cut they make,
+ *      and no worm biting itself.
  *
  * Each test builds a small hand-made world, so expected values are exact. Long random runs, the
  * ledger and the counters are covered by SystemTests (validator soak and regression).
@@ -660,9 +661,9 @@ namespace th {
     }
 
     /**
-     * The bite choice (a stand-in for the mind): a worm bites the head ahead only if that feeds it more than its tile
+     * The bite choice (a stand-in for the mind): a worm bites the worm ahead only if that feeds it more than its tile
      * would. A grazer with plants underfoot keeps grazing; the same grazer on bare ground bites (meat at 25% beats
-     * nothing); a full worm never bites; only a HEAD in the facing cell can be bitten (K3a); nothing ahead, no bite.
+     * nothing); a full worm never bites; nothing ahead, no bite.
      */
     static void testBiteChoice(Stats& s) {
         std::string bad;
@@ -680,22 +681,12 @@ namespace th {
             w.eatPhase();
             if (w.bites != 0) bad += "a full worm bit; ";
         }
-        {   World v(9, 5);                                  // B's tail straight ahead, its head beyond it
-            const int a = v.grid.idx(3, 2);
-            Genome ga = makeGenome({ T_MOVER }, 2, Moves::Never), gb = makeGenome({ T_MOVER }, 2, Moves::Never);
-            ga.diet = 1.0f; ga.biteSize = 200;
-            placeWorm(v, a, 0, ga, lineFrom(v, a, 3, 1));
-            const int tail = v.grid.neighbor(a, 0);
-            placeWorm(v, v.grid.neighbor(tail, 0), 0, gb, { tail });
-            v.eatPhase();
-            if (v.bites != 0 || !v.validate().empty()) bad += "a body segment was bitten (K3a bites heads only); ";
-        }
         {   World w = makeDuel(1.0f, 200);                  // turned away: nothing ahead
             w.orgs[0].facing = 1;
             w.eatPhase();
             if (w.bites != 0) bad += "bit with nothing ahead; ";
         }
-        check(s, bad.empty(), "a worm bites the head ahead only when that feeds it more than its tile; full worms and non-heads are left alone", bad);
+        check(s, bad.empty(), "a worm bites the worm ahead only when that feeds it more than its tile; full worms never bite", bad);
     }
 
     /** The attacker eats only what fits its room: the rest of its share also falls on its own tile. */
@@ -757,6 +748,87 @@ namespace th {
         check(s, bad.empty(), "facing heads bite each other at once, whatever their ids; a worm killed this tick still lands its bite", bad);
     }
 
+    /**
+     * @brief A 12x7 world: attacker A (H T, head at (3,3), facing east, diet 1, biteSize 200) with segment 1 of B
+     *        (H M M T) straight ahead: B's head is north-east of that cell and its rear runs east. Neither moves.
+     */
+    static World makeFlank() {
+        World w(12, 7);
+        const int a = w.grid.idx(3, 3);
+        const int x = w.grid.neighbor(a, 0);                 // the bitten cell: B's segment 1
+        Genome ga = makeGenome({ T_MOVER }, 2, Moves::Never), gb = makeGenome({ T_MOVER }, 4, Moves::Never);
+        ga.diet = 1.0f;
+        ga.biteSize = 200;
+        placeWorm(w, a, 0, ga, lineFrom(w, a, 3, 1));
+        std::vector<int> rest = { x };
+        for (int c : lineFrom(w, x, 0, 2)) rest.push_back(c);
+        placeWorm(w, w.grid.neighbor(x, 1), 1, gb, rest);   // B faces north-east, away from A
+        return w;
+    }
+
+    /** A bite on a body segment: the same damage rule, capped at that segment's hp; a segment left with hp keeps the body whole. */
+    static void testBiteSegment(Stats& s) {
+        World w = makeFlank();
+        Organism& b = w.orgs[1];
+        const Prey prey = w.preyAhead(w.orgs[0], 1u);
+        const int damage = w.biteDamageOf(w.orgs[0], b, 1);
+        const int expect = std::clamp(w.biteFor(w.orgs[0]) + w.attackPower(w.orgs[0]) - w.defensePower(b), 0, b.hp[1]);
+        const std::vector<int> hpBefore = b.hp;
+        w.eatPhase();
+        check(s, prey.id == 2u && prey.segment == 1 && damage == expect && damage > 0 && damage < hpBefore[1]
+                 && w.bites == 1 && b.hp[1] == hpBefore[1] - damage && b.hp[0] == hpBefore[0] && b.body.size() == 4
+                 && w.segmentsCut == 0 && w.validate().empty(),
+              "a worm bites the body segment ahead like a head: biteFor + attack - defense, from that segment's hp; the body stays whole",
+              w.validate());
+    }
+
+    /**
+     * A cut: a bite that empties a body segment cuts the worm there. That segment and every one behind it are lost, each
+     * leaving its hp and biomass as meat on its own tile; the worm keeps the front, becomes tailless, and reserve above its
+     * smaller capacity falls as meat on the cut segment's tile. It lives on; only energy moves.
+     */
+    static void testBiteCutsTheRear(Stats& s) {
+        World w = makeFlank();
+        Organism& b = w.orgs[1];
+        setHp(w, b, 2u, 1, 50);                              // a worn segment 1
+        setEnergy(w, b, w.energyCapacity(b));                // full, so the cut leaves it over capacity
+        const std::vector<int> cells(b.body.begin(), b.body.end());
+        const std::vector<int> hp = b.hp, bio = b.biomass;
+        const int energyBefore = b.energy;
+        const int64_t total = w.totalEnergy();
+        w.eatPhase();
+        const int cap = w.energyCapacity(b);                 // the head alone
+        const int excess = energyBefore - cap;
+        bool meat = int(w.grid.meat[size_t(cells[1])]) == bio[1] + excess;     // the cut segment: its biomass (hp 0) and the excess
+        for (size_t k = 2; k < 4; ++k) meat = meat && int(w.grid.meat[size_t(cells[k])]) == hp[k] + bio[k];
+        bool cleared = true;
+        for (size_t k = 1; k < 4; ++k) cleared = cleared && w.grid.type[size_t(cells[k])] == T_EMPTY && w.grid.orgId[size_t(cells[k])] == 0;
+        const int share = 50 * Tune::BITE_MEAT_PERCENT / 100;
+        check(s, b.alive && b.body.size() == 1 && b.tailless && b.hp.size() == 1 && b.biomass.size() == 1 && b.energy == cap && excess > 0
+                 && meat && cleared && w.segmentsCut == 3 && w.hpBitten == 50
+                 && int(w.grid.meat[size_t(w.orgs[0].body.front())]) == 50 - share
+                 && w.totalEnergy() == total - w.flows.outDigest && w.validate().empty(),
+              "a bite that empties a body segment cuts the rear off: each lost segment's hp and biomass on its tile, the rest of the worm tailless, excess reserve as meat",
+              w.validate());
+    }
+
+    /** A worm curled round so its head faces its own body never bites itself. */
+    static void testNoSelfBite(Stats& s) {
+        World w(9, 9);
+        const int c = w.grid.idx(4, 4);
+        std::vector<int> ring;
+        for (int d = 0; d < 6; ++d) ring.push_back(w.grid.neighbor(c, d));   // consecutive ring cells are neighbors
+        Genome g = makeGenome({ T_MOVER }, 6, Moves::Never);
+        g.diet = 1.0f;
+        placeWorm(w, ring[0], 0, g, std::vector<int>(ring.begin() + 1, ring.end()));
+        int toTail = -1;
+        for (int d = 0; d < 6; ++d) if (w.grid.neighbor(ring[0], d) == ring[5]) toTail = d;
+        w.orgs[0].facing = toTail;                           // facing its own tail
+        const Prey p = w.preyAhead(w.orgs[0], 1u);
+        w.eatPhase();
+        check(s, toTail >= 0 && p.id == 0 && w.bites == 0 && w.validate().empty(), "a worm facing its own body does not bite itself", w.validate());
+    }
+
     void runWorldTests(Stats& s) {
         std::printf("[world]\n");
         testNeighbors(s);
@@ -778,6 +850,9 @@ namespace th {
         testBiteRoom(s);
         testBiteKills(s);
         testMutualBites(s);
+        testBiteSegment(s);
+        testBiteCutsTheRear(s);
+        testNoSelfBite(s);
     }
 
 } // namespace th

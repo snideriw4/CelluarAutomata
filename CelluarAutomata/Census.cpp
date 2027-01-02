@@ -166,7 +166,8 @@ Census takeCensus(const World& w, uint64_t sinceTick, uint64_t infantAge) {
     c.meatEaten = w.meatEaten;                  c.bites = w.bites;  c.hpBitten = w.hpBitten;
     c.meatRotted = w.meatRotted;
     c.segmentsGrown = w.segmentsGrown;          c.hpStarved = w.hpStarved; 
-    c.segmentsShed = w.segmentsShed;            c.hpHealed = w.hpHealed;                
+    c.segmentsShed = w.segmentsShed;            c.segmentsCut = w.segmentsCut;
+    c.hpHealed = w.hpHealed;                
     c.stepsRefused = w.stepsRefused;            c.wormTicks = w.wormTicks;
     c.upkeepDiscounted = w.upkeepDiscounted;    c.terrainCharged = w.terrainCharged;
     c.familiesFounded = w.families.size();      c.strandedTicks = w.strandedTicks;
