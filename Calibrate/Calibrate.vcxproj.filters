@@ -31,14 +31,4 @@
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>
-  <ItemGroup>
-    <None Include="calibration.csv" />
-    <None Include="calibration_T1_V1.csv">
-      <Filter>Source Files</Filter>
-    </None>
-    <None Include="calibration_preT3.csv">
-      <Filter>Source Files</Filter>
-    </None>
-    <None Include="calibration_T3_V1.csv" />
-  </ItemGroup>
 </Project>
