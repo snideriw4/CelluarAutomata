@@ -93,8 +93,8 @@
  *  [retype]    After any change to a body's length or position, call retype(). It writes only the
  *              body's cells: the caller clears vacated ones (HexGrid::clearCell).
  *  [phases]    DECIDE (with the step roll and affordability check) changes only the rng, scratch and
- *              refused-step stats; RESOLVE only scratch and stats. Only APPLY, EAT, METABOLISM, HEAL,
- *              LAY and ENVIRONMENT change world state.
+ *              refused-step stats; RESOLVE only scratch and stats. Only APPLY (moves, and contest losers turning),
+*               EAT, METABOLISM, HEAL, LAY and ENVIRONMENT change world state.
  *  [targets]   decide() targets only cells empty in the round's snapshot, and resolve gives each cell
  *              one winner, so moves never overlap. Targeting occupied cells (a tail about to move)
  *              would need a new resolve.
@@ -180,7 +180,8 @@ struct World {
     uint64_t births = 0;                 // eggs laid; equals the organisms with a parent
     int64_t  energyEaten = 0;            // food taken from tiles by worms (plants and meat), before digestion
     int64_t  meatEaten = 0;              // the part of energyEaten that was meat
-    uint64_t hpDamaged = 0;              // hp removed by contest damage (applyDamage); it becomes meat on the head's tile
+    uint64_t bites = 0;                  // worm bites landed (eatPhase)
+    uint64_t hpBitten = 0;               // hp removed by bites: eaten by the attacker or left as meat on its tile
     int64_t  meatRotted = 0;             // meat that decayed (decayMeat): its plant part moved, the rest outDecay
     uint64_t segmentsGrown = 0;          // segments added (each paid growCost)
     uint64_t hpStarved = 0;              // hp moved into energy to pay costs energy could not (payFromHealth)
@@ -194,12 +195,13 @@ struct World {
     int64_t  terrainCharged = 0;         // net part of outMove due to terrain (negative where smooth ground saved more); not a flow
 
     // ==================================================================== 4. scratch (reused every tick, no meaning between ticks)
-    std::vector<Intent> intents, winners;
+    std::vector<Intent> intents, winners, losers;   // losers: intents that lost a contest this round (resolvePhase)
     std::vector<uint8_t> stepBudget;     // per id: steps allowed this tick (rollSteps)
     int maxSteps = 0;                    // largest stepBudget: the number of movement rounds
     std::vector<uint8_t> moved;          // per id: steps taken this tick (moveRounds)
     std::vector<std::pair<uint32_t, int>> grazeCells;   // (id, tile) for tiles a head passed through (APPLY), grazed by EAT
-    std::vector<int> damage;             // per id: collision damage this round (resolvePhase)
+    std::vector<Bite> bitePlans;         // this tick's worm bites, decided together (eatPhase)
+    std::vector<uint8_t> biting;         // per id: 1 if its head bites a worm this tick instead of its tile (eatPhase)
     std::vector<uint16_t> foodSnapshot;  // grid.food when diffuseFood began
     std::vector<uint64_t> fertilityPrefix;   // running total of grid.fertility (buildFertilityPrefix)
 
@@ -211,7 +213,7 @@ struct World {
 
     /**
      * @brief Advance one tick: pruneLiving, then
-     *   1 ROLL (rollSteps) · 2 MOVE (moveRounds: DECIDE -> RESOLVE -> APPLY -> damage, once per step) ·
+     *   1 ROLL (rollSteps) · 2 MOVE (moveRounds: DECIDE -> RESOLVE -> APPLY, once per step).
      *   3 EAT · 4 METABOLISM · 5 HEAL · 6 LAY · 7 ENVIRONMENT.
      * Results do not depend on update order beyond the (deterministic) rng order.
      * @warning Never call spawn() from inside it [pointers].
@@ -330,12 +332,17 @@ struct World {
     int fullHealth(const Organism& o) const;
     /** @brief Number of T_MOVER segments (by type, [body]). */
     int moverCount(const Organism& o) const;
-    /** @brief Sum of ATTACK over the body's types (whole body; position ignored for now). */
+    /** @brief Sum of ATTACK over the body's types (whole body; position ignored). */
     int attackPower(const Organism& o) const;
-    /** @brief Sum of DEFENSE over the body's types (whole body; position ignored for now). */
+    /** @brief Sum of DEFENSE over the body's types (whole body; position ignored). */
     int defensePower(const Organism& o) const;
+    /** @brief hp a bite by `attacker` removes from `victim`'s head: biteFor + attackPower - defensePower, clamped to 0..its head's hp. */
+    int biteDamageOf(const Organism& attacker, const Organism& victim) const;
+    /** @brief Id of the living worm whose HEAD is in o's facing cell, or 0 (off the grid, empty, rock, or not a head). */
+    uint32_t preyAhead(const Organism& o) const;
     /** @brief The worm's bite: biteSize x (100 + BITE_LENGTH_PERCENT x (length - 1)) / 100, rounded down. */
     int biteFor(const Organism& o) const;
+
     /**
      * @brief The youth discount on `upkeep`: round(upkeep x JUVENILE_DISCOUNT_PERCENT / 100 x (1 - age / JUVENILE_TICKS))
      *        while age < JUVENILE_TICKS, else 0. Integer arithmetic.
@@ -417,9 +424,9 @@ struct World {
     /**
      * @brief For round 1..maxSteps: every worm with budget left that can afford the step
      *        (energy >= tickBill(o, moved + 1), [credit]) decides, then resolvePhase, applyMove for the
-     *        winners, applyDamage. A worm that cannot afford it is refused without deciding or drawing
-     *        (stepsRefused; strandedTicks in round 1). A round is spent however it ends; the dead take
-     *        no later steps.
+     *        winners, and the contest losers turn to face the cell they wanted. A worm that cannot 
+     *        afford it is refused without deciding or drawing (stepsRefused; strandedTicks in round 1). 
+     *        A round is spent however it ends; the dead take no later steps.
      */
     void moveRounds();
 
@@ -433,8 +440,8 @@ struct World {
     bool decide(const Organism& o, uint32_t id, Intent& out);
 
     /**
-     * @brief RESOLVE: per target cell the highest score wins (ties: lowest id); each loser deals
-     *        max(0, its attack - the winner's defense) to the winner. contests counts cells wanted twice or more.
+     * @brief RESOLVE: per target cell the highest score wins (ties: lowest id) into winners; the rest go to losers.
+     *        contests counts cells wanted twice or more. No damage: a loser may bite the winner in EAT.
      */
     void resolvePhase();
 
@@ -451,26 +458,48 @@ struct World {
      */
     void applyMove(Organism& o, uint32_t id, const Intent& in);
 
-    /** 
-    * @brief Subtract this round's damage from heads (at most the hp they have, counted in hpDamaged): the hp
-    *        removed is left as meat on the head's tile (dropMeat). Kill (Combat) at 0 hp, retype the rest.
-    */
-    void applyDamage();
-
     // ---- 3. EAT ----
     /**
-     * @brief Graze, then bite: each grazeCells tile gives its worm up to biteFor / 2 (in the order
-     *        left), then each living head eats up to biteFor from its tile (takeBite: the better-digested
-     *        food first, the loss booked to outDigest); lastAteTick = tick if anything was eaten.
+     * @brief Graze, then one head bite each:
+     *        1. Graze: each grazeCells tile gives its worm up to biteFor / 2, in the order left (takeBite).
+     *        2. Decide, on the world as grazing left it: a worm with a living head in its facing cell (preyAhead)
+     *           bites it if wormBiteGain(biteDamageOf) beats its tile bite's gain (planTileBite); otherwise it
+     *           will bite its tile. (A stand-in for the mind: it picks whatever feeds it more now.)
+     *        3. Apply every worm bite together (applyBite, in attacker id order: if several bites on one head
+     *           exceed its hp, the later ones remove only what is left), then kill (Combat) every victim at 0 hp
+     *           and retype the bitten survivors.
+     *        4. Every living worm that did not bite a worm bites its tile (takeBite).
+     *        lastAteTick = tick for any bite that took food. No draws.
      */
     void eatPhase();
 
     /**
-     * @brief Eat up to `most` food from `tile` (the mouth's size, counted before digestion): the food o digests
-     *        better first (meat on a tie, Tune::prefersMeat), then the other. Each unit eaten gives o its efficiency %
-     *        (Tune::plantEfficiency / meatEfficiency, rounded down per source), never more than o's free room; the rest
-     *        is booked to flows.outDigest. Food at 0% efficiency is left alone. energyEaten counts what left the tile,
-     *        meatEaten its meat part. No draws.
+     * @brief Digested energy o would gain from a bite removing `hpRemoved` from a head: BITE_MEAT_PERCENT of it,
+     *        eaten as meat at meatEfficiency, within o's free room (the same rounding as applyBite). No draws.
+     */
+    int wormBiteGain(const Organism& o, int hpRemoved) const;
+
+    /**
+     * @brief Land one decided bite: remove min(b.damage, the victim head's hp) (hpBitten, bites); the attacker eats
+     *        BITE_MEAT_PERCENT of it as meat (energyEaten, meatEaten, outDigest, within its room); the rest falls as meat
+     *        on the attacker's head tile (dropMeat). Moves energy only [ledger]. Does not kill or retype.
+     */
+    void applyBite(const Bite& b);
+
+    /** @brief What a tile bite would take and give: plants and meat taken, digested gain. */
+    struct TileBite { int plants = 0, meat = 0, gain = 0; };
+
+    /**
+     * @brief Plan a bite of up to `most` food from `tile` (the mouth's size, counted before digestion): the food o
+     *        digests better first (meat on a tie, Tune::prefersMeat), then the other. Each unit eaten gives o its
+     *        efficiency % (Tune::plantEfficiency / meatEfficiency, rounded down per source), never more than o's
+     *        free room. Food at 0% efficiency is left alone. Pure: no draws, nothing changes.
+     */
+    TileBite planTileBite(const Organism& o, size_t tile, int most) const;
+
+    /**
+     * @brief Eat what planTileBite plans: the food leaves the tile, o gains the digested part, the rest is booked to
+     *        flows.outDigest. energyEaten counts what left the tile, meatEaten its meat part. No draws.
      * @return Food taken from the tile (> 0 means it ate).
      */
     int takeBite(Organism& o, size_t tile, int most);

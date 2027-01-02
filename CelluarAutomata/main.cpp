@@ -56,7 +56,7 @@ struct HudSettings {
     bool visible    = true;    // H : the whole panel
     bool sim        = true;    // F1: tick, speed, paused, map; the worm and ground views
     bool population = true;    // F2: alive / total, births, highest living generation
-    bool combat     = true;    // F3: contests, deaths (starved)
+    bool combat     = true;    // F3: contests, bites, deaths (starved)
     bool energy     = true;    // F4: food on the ground, energy in worms
     bool controls   = true;    // F5: key help
 };
@@ -192,12 +192,13 @@ int main() {
                 world.tick, ticksPerSec, paused ? "   [PAUSED]" : "", maps[mapIndex].name), RAYWHITE });
             hudLines.push_back({ std::format("Worms: {}   Ground: {}",
                 WORM_VIEW_NAMES[view.worm], GROUND_VIEW_NAMES[view.ground]), RAYWHITE });
-        }        if (hudOn.population)
+        }        
+        if (hudOn.population)
             hudLines.push_back({ std::format("Alive {} / {}   Births {}   Gen {}",
                 world.aliveCount(), world.orgs.size(), world.births, world.maxLivingGeneration()), RAYWHITE });
         if (hudOn.combat)
-            hudLines.push_back({ std::format("Contests {}   Deaths {} (starved {})",
-                world.contests, world.deaths, world.starvations), RAYWHITE });
+            hudLines.push_back({ std::format("Contests {}   Bites {}   Deaths {} (starved {})",
+                world.contests, world.bites, world.deaths, world.starvations), RAYWHITE });
         if (hudOn.energy)
             hudLines.push_back({ std::format("Food {}   Meat {}   Worms {}   Health {}   Biomass {}",
                 world.foodEnergy(), world.meatEnergy(), world.wormEnergy(), world.healthEnergy(), world.biomassEnergy()), RAYWHITE });

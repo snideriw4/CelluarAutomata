@@ -82,7 +82,8 @@ struct Census {
     uint64_t births = 0, deaths = 0, starvations = 0;
     int64_t eaten = 0;                                   // food taken from tiles, before digestion (World::energyEaten)
     int64_t meatEaten = 0;                               // the meat part of eaten (World::meatEaten)
-    uint64_t hpDamaged = 0;                              // hp removed by contest damage, left as meat (World::hpDamaged)
+    uint64_t bites = 0;                                  // worm bites landed (World::bites)
+    uint64_t hpBitten = 0;                               // hp removed by bites (World::hpBitten)
     int64_t meatRotted = 0;                              // meat that decayed: part to plants, the rest flows.outDecay (World::meatRotted)
     uint64_t segmentsGrown = 0;
     uint64_t hpStarved = 0, segmentsShed = 0, hpHealed = 0;

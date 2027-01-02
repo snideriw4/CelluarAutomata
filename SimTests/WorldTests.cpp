@@ -8,7 +8,8 @@
  *   B. Spawning and clear: newborn endowment, crowded spawning, spawned lineage [life], clear().
  *   C. Movement: step budgets, rounds on the updated world [targets], growth once per tick, grazing
  *      on tiles passed through, and the stay option.
- *   D. Contests and combat: resolution, collision damage, and death between rounds.
+ *   D. Contests and biting: resolution (the loser turns to face the cell), the bite choice, a bite's damage
+ *      and where its energy goes, kills, simultaneous bites.
  *
  * Each test builds a small hand-made world, so expected values are exact. Long random runs, the
  * ledger and the counters are covered by SystemTests (validator soak and regression).
@@ -418,7 +419,7 @@ namespace th {
         const bool zeroed = w.tick == 0 && w.contests == 0 && w.deaths == 0 && w.starvations == 0 && w.births == 0
                             && w.energyIn() == 0 && w.energyOut() == 0 && w.foodAccum == 0 && w.energyEaten == 0 && w.segmentsGrown == 0 && w.wormTicks == 0
                             && w.hpStarved == 0 && w.segmentsShed == 0 && w.hpHealed == 0 && w.stepsRefused == 0 && w.strandedTicks == 0 && w.movesOnCredit == 0
-                            && w.meatEaten == 0 && w.hpDamaged == 0 && w.meatRotted == 0;
+                            && w.meatEaten == 0 && w.bites == 0 && w.hpBitten == 0 && w.meatRotted == 0;
         check(s, w.orgs.empty() && w.living.empty() && w.families.empty() && gridEmpty && zeroed,
             "clear removes every worm, family, segment and unit of food and meat, and resets every counter and the ledger");
         check(s, w.grid.fertility == landscape && w.validate().empty(), "clear keeps the fertility map, and the cleared world is valid", w.validate());
@@ -587,45 +588,173 @@ namespace th {
         return w;
     }
 
-    /** RESOLVE: two heads wanting one cell are one contest; the higher score moves in, the loser stays put, and the loser's collision costs the winner's head max(0, attack - defense). */
+    /**
+     * RESOLVE and the loser's bite: two heads wanting one cell are one contest; the higher score moves in, the loser stays
+     * and turns to face the cell it wanted (B faced east into its own tail, so it turns round). Nothing is damaged in MOVE.
+     * In EAT, with nothing on either tile, each head is now facing the other's and bites it: both heads lose exactly the
+     * other's biteDamageOf, and each leftover lies on its biter's own tile.
+     */
     static void testContest(Stats& s) {
         World w = makeContest();
-        const int damage = std::max(0, w.attackPower(w.orgs[1]) - w.defensePower(w.orgs[0]));
+        w.orgs[1].facing = 0;                                // B faces east, into its tail: west (rel 3) is its only free way
+        w.orgs[0].genome.biteSize = 100;                     // small bites: the heads survive
+        w.orgs[1].genome.biteSize = 100;
+        const int toA = w.biteDamageOf(w.orgs[1], w.orgs[0]), toB = w.biteDamageOf(w.orgs[0], w.orgs[1]);
         check(s, w.validate().empty() && w.orgs[0].genome.agility > w.orgs[1].genome.agility + Tune::JITTER
-                 && w.defensePower(w.orgs[0]) > 0 && damage > 0 && damage < Tune::SEGMENT_HP[T_HEAD],
-              "setup: valid world; A always outscores B; A has defense; B's collision does some, but not lethal, damage", w.validate());
-        w.step();
-        check(s, w.contests == 1 && w.orgs[0].body.front() == 2 && w.orgs[1].body.front() == 3
-            && w.orgs[0].hp[0] == Tune::SEGMENT_HP[T_HEAD] - damage && w.deaths == 0 && w.validate().empty()
-            && w.hpDamaged == uint64_t(damage)
-            && int64_t(w.grid.meat[2]) + w.meatEaten == damage,           // left on the head's tile; the head's own bite may eat it this tick
-            "one contest: the winner moves in, the loser stays, and the winner's head takes max(0, loser attack - winner defense), left as meat on its tile",
-            "head hp " + std::to_string(w.orgs[0].hp[0]) + ", expected " + std::to_string(Tune::SEGMENT_HP[T_HEAD] - damage)
-            + "; meat on its tile " + std::to_string(w.grid.meat[2]) + " + eaten " + std::to_string(w.meatEaten) + ", expected " + std::to_string(damage));
+                 && toA > 0 && toA < Tune::SEGMENT_HP[T_HEAD] && toB > 0 && toB < Tune::SEGMENT_HP[T_HEAD],
+              "setup: valid world; A always outscores B; each bite does some, but not lethal, damage", w.validate());
+        setBudget(w, { 1, 1 });
+        w.moveRounds();
+        check(s, w.contests == 1 && w.orgs[0].body.front() == 2 && w.orgs[1].body.front() == 3 && w.orgs[1].facing == 3
+                 && w.orgs[0].hp[0] == Tune::SEGMENT_HP[T_HEAD] && w.orgs[1].hp[0] == Tune::SEGMENT_HP[T_HEAD] && w.validate().empty(),
+              "one contest: the winner moves in, the loser stays and turns to face the cell it wanted, and nobody is hurt in MOVE",
+              "B facing " + std::to_string(w.orgs[1].facing) + "; " + w.validate());
+        w.eatPhase();
+        check(s, w.bites == 2 && w.hpBitten == uint64_t(toA + toB) && w.orgs[0].hp[0] == Tune::SEGMENT_HP[T_HEAD] - toA
+                 && w.orgs[1].hp[0] == Tune::SEGMENT_HP[T_HEAD] - toB && w.deaths == 0 && w.validate().empty(),
+              "in EAT the two heads, each facing the other, both bite: each loses exactly the other's biteDamageOf",
+              "A hp " + std::to_string(w.orgs[0].hp[0]) + ", B hp " + std::to_string(w.orgs[1].hp[0]) + "; " + w.validate());
     }
 
-    /** 
-    * Combat death: a head destroyed in a round dies at the end of that round (cause Combat), takes no later steps, and its energy and 
-    * the hp of its other segments go onto the tiles it occupied. 
-    */
-    static void testCombatDeath(Stats& s) {
-        World w(16, 12);
-        const int x = w.grid.idx(4, 8);
-        const int w0 = w.grid.neighbor(x, 3);                                       // W: H M T west of x, facing east, 2 steps
-        const int a0 = w.grid.neighbor(x, 1);                                       // A: H O O O O O T, head north-east of x
-        placeWorm(w, w0, 0, makeGenome({ T_MOVER }, 3, Moves::Straight), lineFrom(w, w0, 3, 2));
-        placeWorm(w, a0, 4, makeGenome({ T_OFFENSE }, 7, Moves::Straight), lineFrom(w, a0, 0, 6));
-        w.orgs[0].genome.agility = 10.0f; 
-        setHp(w, w.orgs[0], 1u, 0, std::min(w.orgs[0].hp[0], w.attackPower(w.orgs[1]) - w.defensePower(w.orgs[0])));   // W's head is already worn down that far
-        const int held = w.orgs[0].energy + w.orgs[0].hp[0] + w.orgs[0].hp[1] + w.orgs[0].hp[2]   // its reserve and all its health:
-            + w.orgs[0].biomass[0] + w.orgs[0].biomass[1] + w.orgs[0].biomass[2];   // the head's as the wound, the rest with the carcass
-        check(s, w.attackPower(w.orgs[1]) - w.defensePower(w.orgs[0]) >= w.orgs[0].hp[0], "setup: A's collision is lethal to W's head");
-        setBudget(w, { 2, 1 });
-        w.moveRounds();
-        check(s, !w.orgs[0].alive && w.orgs[0].deathCause == DeathCause::Combat && w.deaths == 1 && w.starvations == 0
-            && w.grid.type[size_t(w.grid.neighbor(x, 0))] == T_EMPTY && w.meatEnergy() == held && w.foodEnergy() == 0 && w.validate().empty(),
-            "W wins round 1, dies of the collision at the end of it (Combat), takes no second step, and its whole body lies on its tiles as meat",
-            w.validate());
+    /**
+     * @brief A 9x5 world: attacker A (H T, head at (3,2), facing east) with B's head straight ahead (H T, facing east, away
+     *        from A). Neither moves. A's diet and bite are set by the caller; the tiles are empty.
+     */
+    static World makeDuel(float dietA, int biteA) {
+        World w(9, 5);
+        const int a = w.grid.idx(3, 2);
+        const int b = w.grid.neighbor(a, 0);
+        Genome ga = makeGenome({ T_MOVER }, 2, Moves::Never), gb = makeGenome({ T_MOVER }, 2, Moves::Never);
+        ga.diet = dietA;
+        ga.biteSize = uint16_t(biteA);
+        placeWorm(w, a, 0, ga, lineFrom(w, a, 3, 1));
+        placeWorm(w, b, 0, gb, lineFrom(w, b, 0, 1));
+        return w;
+    }
+
+    /**
+     * A bite: damage = biteFor + attack - the victim's defense, capped at its head's hp; the attacker eats
+     * BITE_MEAT_PERCENT of it as meat at meatEfficiency (the undigested part to outDigest), and the rest falls as meat
+     * on the attacker's own tile. Only energy moves: the ledger holds. A bite counts as eating (lastAteTick).
+     */
+    static void testBite(Stats& s) {
+        World w = makeDuel(1.0f, 200);
+        Organism& a = w.orgs[0];
+        const int damage = w.biteDamageOf(a, w.orgs[1]);
+        const int expectDamage = std::clamp(w.biteFor(a) + w.attackPower(a) - w.defensePower(w.orgs[1]), 0, Tune::SEGMENT_HP[T_HEAD]);
+        const int share = damage * Tune::BITE_MEAT_PERCENT / 100;
+        const int eff = Tune::meatEfficiency(1.0f);
+        const int gain = share * eff / 100;
+        const int before = a.energy;
+        const int64_t total = w.totalEnergy();
+        w.tick = 7;
+        w.eatPhase();
+        const size_t tileA = size_t(a.body.front());
+        check(s, damage == expectDamage && damage > 0 && w.bites == 1 && w.hpBitten == uint64_t(damage)
+                 && w.orgs[1].hp[0] == Tune::SEGMENT_HP[T_HEAD] - damage && a.energy == before + gain
+                 && int(w.grid.meat[tileA]) == damage - share && w.grid.meat[size_t(w.orgs[1].body.front())] == 0
+                 && w.meatEaten == share && w.energyEaten == share && w.flows.outDigest == share - gain
+                 && w.totalEnergy() == total - (share - gain) && a.lastAteTick == 7 && w.validate().empty(),
+              "a bite removes biteFor + attack - defense from the head ahead; the attacker eats its share as meat, the rest lies on its own tile",
+              "damage " + std::to_string(damage) + ", gained " + std::to_string(a.energy - before) + "; " + w.validate());
+    }
+
+    /**
+     * The bite choice (a stand-in for the mind): a worm bites the head ahead only if that feeds it more than its tile
+     * would. A grazer with plants underfoot keeps grazing; the same grazer on bare ground bites (meat at 25% beats
+     * nothing); a full worm never bites; only a HEAD in the facing cell can be bitten (K3a); nothing ahead, no bite.
+     */
+    static void testBiteChoice(Stats& s) {
+        std::string bad;
+        {   World w = makeDuel(0.0f, 200);                  // grazer on a full tile
+            setFood(w, size_t(w.orgs[0].body.front()), Tune::FOOD_MAX);
+            w.eatPhase();
+            if (w.bites != 0 || w.orgs[1].hp[0] != Tune::SEGMENT_HP[T_HEAD]) bad += "a grazer on plants bit; ";
+        }
+        {   World w = makeDuel(0.0f, 200);                  // grazer on bare ground
+            w.eatPhase();
+            if (w.bites != 1) bad += "a grazer on bare ground did not bite; ";
+        }
+        {   World w = makeDuel(1.0f, 200);                  // a full meat eater
+            setEnergy(w, w.orgs[0], w.energyCapacity(w.orgs[0]));
+            w.eatPhase();
+            if (w.bites != 0) bad += "a full worm bit; ";
+        }
+        {   World v(9, 5);                                  // B's tail straight ahead, its head beyond it
+            const int a = v.grid.idx(3, 2);
+            Genome ga = makeGenome({ T_MOVER }, 2, Moves::Never), gb = makeGenome({ T_MOVER }, 2, Moves::Never);
+            ga.diet = 1.0f; ga.biteSize = 200;
+            placeWorm(v, a, 0, ga, lineFrom(v, a, 3, 1));
+            const int tail = v.grid.neighbor(a, 0);
+            placeWorm(v, v.grid.neighbor(tail, 0), 0, gb, { tail });
+            v.eatPhase();
+            if (v.bites != 0 || !v.validate().empty()) bad += "a body segment was bitten (K3a bites heads only); ";
+        }
+        {   World w = makeDuel(1.0f, 200);                  // turned away: nothing ahead
+            w.orgs[0].facing = 1;
+            w.eatPhase();
+            if (w.bites != 0) bad += "bit with nothing ahead; ";
+        }
+        check(s, bad.empty(), "a worm bites the head ahead only when that feeds it more than its tile; full worms and non-heads are left alone", bad);
+    }
+
+    /** The attacker eats only what fits its room: the rest of its share also falls on its own tile. */
+    static void testBiteRoom(Stats& s) {
+        World w = makeDuel(1.0f, 200);
+        Organism& a = w.orgs[0];
+        setEnergy(w, a, w.energyCapacity(a) - 10);
+        const int damage = w.biteDamageOf(a, w.orgs[1]);
+        w.eatPhase();
+        check(s, w.bites == 1 && a.energy == w.energyCapacity(a) && int(w.grid.meat[size_t(a.body.front())]) == damage - 10
+                 && w.meatEaten == 10 && w.validate().empty(),
+              "an attacker with little room eats what fits; the rest of its share falls on its own tile", w.validate());
+    }
+
+    /**
+     * A kill: a bite that empties the victim's head kills it (Combat) after all the bites land. Its carcass (reserve, the
+     * rest of its hp, its biomass) lies on its own tiles as meat; the killer got only its share of the bite and must move
+     * there to eat more. The dead worm makes no tile bite.
+     */
+    static void testBiteKills(Stats& s) {
+        World w = makeDuel(1.0f, 2000);
+        Organism& v = w.orgs[1];
+        setHp(w, v, 2u, 0, 100);                             // a worn head
+        setFood(w, size_t(v.body.front()), 500);             // food it would have eaten
+        const int removed = w.biteDamageOf(w.orgs[0], v);
+        const int carcass = v.energy + v.hp[1] + v.biomass[0] + v.biomass[1];   // what is left once the head is empty
+        const std::vector<int> tiles(v.body.begin(), v.body.end());
+        const int64_t meatBefore = w.meatEnergy();
+        w.eatPhase();
+        const int share = removed * Tune::BITE_MEAT_PERCENT / 100;
+        check(s, removed == 100 && !v.alive && v.deathCause == DeathCause::Combat && w.deaths == 1
+                 && w.grid.type[size_t(tiles[0])] == T_EMPTY && w.grid.food[size_t(tiles[0])] == 500
+                 && int64_t(w.grid.meat[size_t(tiles[0])]) + w.grid.meat[size_t(tiles[1])] == carcass
+                 && w.meatEnergy() == meatBefore + carcass + (removed - share) && w.validate().empty(),
+              "a bite that empties a head kills it (Combat): its carcass lies on its own tiles, the killer has only its share, the dead eat nothing",
+              w.validate());
+    }
+
+    /**
+     * Bites are simultaneous: two heads facing each other both bite, whichever has the lower id, and a worm bitten to
+     * death in the same tick still lands its own bite.
+     */
+    static void testMutualBites(Stats& s) {
+        std::string bad;
+        for (int order = 0; order < 2; ++order) {
+            World w(9, 5);
+            const int a = w.grid.idx(3, 2), b = w.grid.neighbor(a, 0);
+            Genome g = makeGenome({ T_MOVER }, 2, Moves::Never);
+            g.diet = 1.0f; g.biteSize = 300;
+            if (order == 0) { placeWorm(w, a, 0, g, lineFrom(w, a, 3, 1)); placeWorm(w, b, 3, g, lineFrom(w, b, 0, 1)); }
+            else            { placeWorm(w, b, 3, g, lineFrom(w, b, 0, 1)); placeWorm(w, a, 0, g, lineFrom(w, a, 3, 1)); }
+            setHp(w, w.orgs[0], 1u, 0, 50);                  // the lower id dies of the bite it takes ...
+            const int first = w.biteDamageOf(w.orgs[1], w.orgs[0]), second = w.biteDamageOf(w.orgs[0], w.orgs[1]);
+            w.eatPhase();
+            if (!(w.bites == 2 && first == 50 && !w.orgs[0].alive && w.orgs[1].alive
+                  && w.orgs[1].hp[0] == Tune::SEGMENT_HP[T_HEAD] - second && w.validate().empty()))   // ... but still bites
+                bad += "order " + std::to_string(order) + "; ";
+        }
+        check(s, bad.empty(), "facing heads bite each other at once, whatever their ids; a worm killed this tick still lands its bite", bad);
     }
 
     void runWorldTests(Stats& s) {
@@ -644,7 +773,11 @@ namespace th {
         testGrazingEveryTilePassed(s);
         testStay(s);
         testContest(s);
-        testCombatDeath(s);
+        testBite(s);
+        testBiteChoice(s);
+        testBiteRoom(s);
+        testBiteKills(s);
+        testMutualBites(s);
     }
 
 } // namespace th

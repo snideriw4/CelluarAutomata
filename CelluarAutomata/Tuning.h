@@ -38,8 +38,8 @@ inline constexpr int SEGMENT_HP[] = {    0, 1500,  600, 1000, 1500,  600, 1000 }
 inline constexpr int CAPACITY[]   = {    0, 5000, 1000, 6000, 1000, 500, 1500 };
 inline constexpr int UPKEEP[]     = {    0,  200,  150,  100,  150,  50,    0 };  // energy it costs per tick
 inline constexpr int GROW_COST[]  = {    0,  500, 1000, 2000, 1000, 1500, 1000 };  // energy to grow it (the head is never grown)
-inline constexpr int ATTACK[]     = {    0,    0,    0,    0,    0,  200,    0 };  // collision damage it deals
-inline constexpr int DEFENSE[]    = {    0,    0,    0,    0,  100,    0,    0 };  // collision damage it blocks
+inline constexpr int ATTACK[]     = {    0,    0,    0,    0,    0,  200,    0 };  // bite damage it adds (World::biteDamageOf)
+inline constexpr int DEFENSE[]    = {    0,    0,    0,    0,  100,    0,    0 };  // bite damage it blocks
 
 // ==================================================================== 3. ground (World::seedFood, environmentPhase, decayMeat, diffuseFood)
 inline constexpr int FOOD_MAX = 10000; // 100% food capacity: what a tile holds unless its map says otherwise (also the food view's full scale)
@@ -65,6 +65,11 @@ constexpr int plantEfficiency(float diet) { return 100 - int(diet * float(PLANT_
 constexpr int meatEfficiency(float diet) { return 100 - int((1.0f - diet) * float(MEAT_LOSS) + 0.5f); }
 /** True if a worm of this diet digests meat at least as well as plants, so it eats meat first. */
 constexpr bool prefersMeat(float diet) { return meatEfficiency(diet) >= plantEfficiency(diet); }
+// Biting (World::eatPhase): a head may bite the head in its facing cell instead of its tile, if that feeds it
+// more. Damage = biteFor + attack - the victim's defense (at least 0, at most the victim head's hp). The
+// attacker eats BITE_MEAT_PERCENT of the hp removed, as meat; the rest, and whatever it has no room for, falls
+// as meat on the attacker's tile.
+inline constexpr int BITE_MEAT_PERCENT = 50;
 // Diffusion is the discrete heat equation: each neighbouring pair moves floor(difference x NUM / DEN)
 // toward the emptier tile. NUM/DEN <= 1/6 or it overshoots; differences under DEN/NUM never move, so
 // slow diffusion with the interval rather than the rate.
@@ -251,6 +256,7 @@ static_assert(FOOD_RATE >= 0 && FOOD_DROP > 0 && FOOD_DROP <= FOOD_MAX, "food ra
 static_assert(MEAT_FRESH_TICKS >= 0 && MEAT_DECAY_PERCENT >= 0 && MEAT_DECAY_PERCENT <= 100
     && MEAT_TO_PLANT_PERCENT >= 0 && MEAT_TO_PLANT_PERCENT <= 100,
     "meat stays fresh a non-negative time and decays (and feeds plants) 0..100 %");
+static_assert(BITE_MEAT_PERCENT >= 0 && BITE_MEAT_PERCENT <= 100, "BITE_MEAT_PERCENT is a percentage");
 static_assert(BITE_LENGTH_PERCENT >= 0
     && int64_t(BITE.limit[1]) * (100 + int64_t(BITE_LENGTH_PERCENT) * (LENGTH.limit[1] - 1)) < 2147483647,
     "the length bonus is non-negative and the largest bite fits in an int");

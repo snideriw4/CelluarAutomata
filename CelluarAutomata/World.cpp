@@ -66,7 +66,7 @@ void World::clear() {
     stepsRefused = strandedTicks = movesOnCredit = 0;
     wormTicks = 0; upkeepDiscounted = 0; 
     terrainCharged = 0; meatEaten = 0; 
-    hpDamaged = 0; meatRotted = 0;
+    bites = 0; hpBitten = 0; meatRotted = 0;
 }
 
 void World::step() {
@@ -358,6 +358,20 @@ int World::defensePower(const Organism& o) const {
     return sum;
 }
 
+int World::biteDamageOf(const Organism& attacker, const Organism& victim) const {
+    if (victim.hp.empty()) return 0;
+    const int64_t raw = int64_t(biteFor(attacker)) + attackPower(attacker) - defensePower(victim);
+    return int(std::clamp<int64_t>(raw, 0, std::max(0, victim.hp[0])));
+}
+
+uint32_t World::preyAhead(const Organism& o) const {
+    if (o.body.empty()) return 0;
+    const int cell = grid.neighbor(o.body.front(), o.facing);
+    if (cell < 0 || grid.type[size_t(cell)] != T_HEAD) return 0;
+    const uint32_t id = grid.orgId[size_t(cell)];
+    return (id != 0 && id <= orgs.size() && orgs[id - 1].alive) ? id : 0;
+}
+
 int World::biteFor(const Organism& o) const {
     const int64_t scale = 100 + int64_t(Tune::BITE_LENGTH_PERCENT) * (int64_t(o.body.size()) - 1);
     return int(int64_t(o.genome.biteSize) * scale / 100);
@@ -521,7 +535,10 @@ void World::moveRounds() {
             applyMove(orgs[in.id - 1], in.id, in);       // reads moved[id] (first step?) before it is set
             ++moved[in.id];
         }
-        applyDamage();                                    // deaths now, so the dead take no later steps
+        for (const Intent& in : losers) {                // a loser turns to face the cell it wanted: the winner's head is there now
+            Organism& o = orgs[in.id - 1];
+            o.facing = (o.facing + in.rel) % 6;
+        }
     }
 }
 
@@ -558,7 +575,7 @@ bool World::decide(const Organism& o, uint32_t id, Intent& out) {
 
 void World::resolvePhase() {
     winners.clear();
-    damage.assign(orgs.size() + 1, 0);
+    losers.clear();
     std::sort(intents.begin(), intents.end(), [](const Intent& a, const Intent& b) {
         return a.target != b.target ? a.target < b.target : a.id < b.id;
         });
@@ -570,11 +587,8 @@ void World::resolvePhase() {
             if (intents[k].score > intents[win].score) win = k;
         if (b - a > 1) {
             ++contests;
-            const int winnerDef = defensePower(orgs[intents[win].id - 1]);
-            for (size_t k = a; k < b; ++k) {
-                if (k == win) continue;
-                damage[intents[win].id] += std::max(0, attackPower(orgs[intents[k].id - 1]) - winnerDef);
-            }
+            for (size_t k = a; k < b; ++k)
+                if (k != win) losers.push_back(intents[k]);
         }
         winners.push_back(intents[win]);
         a = b;
@@ -615,62 +629,108 @@ void World::applyMove(Organism& o, uint32_t id, const Intent& in) {
     retype(o, id);
 }
 
-void World::applyDamage() {
-    for (uint32_t id : living) {
-        const size_t i = id - 1;
-        if (!orgs[i].alive || id >= damage.size() || damage[id] <= 0) continue;
-        const int removed = std::min(damage[id], orgs[i].hp[0]);
-        orgs[i].hp[0] -= removed;
-        hpDamaged += uint64_t(removed);
-        dropMeat(orgs[i].body.front(), removed);                        // the wound's hp is left on the head's tile [meat]
-        if (orgs[i].hp[0] <= 0) kill(orgs[i], DeathCause::Combat);      // head destroyed (for now: the whole worm)
-        else                    retype(orgs[i], id);
-    }
-}
-
 // ---- 3. EAT ----
 
 void World::eatPhase() {
-    for (const auto& [id, cell] : grazeCells) {             // tiles passed through, in the order left: half a bite
+    // 1. graze: tiles passed through, in the order left, half a bite each
+    for (const auto& [id, cell] : grazeCells) {
         Organism& o = orgs[id - 1];
         if (o.alive && takeBite(o, size_t(cell), biteFor(o) / 2) > 0) o.lastAteTick = tick;
     }
     grazeCells.clear();
-    for (uint32_t id : living) {                             // then the full bite at the head
-        Organism& o = orgs[id - 1];
+
+    // 2. decide every head's bite on the world as grazing left it: a worm ahead, if it feeds more than the tile
+    bitePlans.clear();
+    biting.assign(orgs.size() + 1, 0);
+    for (uint32_t id : living) {
+        const Organism& o = orgs[id - 1];
         if (!o.alive) continue;
+        const uint32_t prey = preyAhead(o);
+        if (prey == 0) continue;
+        const int damage = biteDamageOf(o, orgs[prey - 1]);
+        const int tileGain = planTileBite(o, size_t(o.body.front()), biteFor(o)).gain;
+        if (wormBiteGain(o, damage) > tileGain) {
+            bitePlans.push_back({ id, prey, damage });
+            biting[id] = 1;
+        }
+    }
+
+    // 3. land them all, then the deaths: a worm bitten to death this tick still bit
+    for (const Bite& b : bitePlans) applyBite(b);
+    for (const Bite& b : bitePlans) {
+        Organism& v = orgs[b.victim - 1];
+        if (!v.alive) continue;                              // already handled (several bites on one head)
+        if (v.hp[0] <= 0) kill(v, DeathCause::Combat);       // head destroyed: for now, the whole worm
+        else              retype(v, b.victim);                // the hp mirror
+    }
+
+    // 4. everyone else bites its tile
+    for (uint32_t id : living) {
+        Organism& o = orgs[id - 1];
+        if (!o.alive || biting[id]) continue;
         if (takeBite(o, size_t(o.body.front()), biteFor(o)) > 0) o.lastAteTick = tick;
     }
 }
 
-int World::takeBite(Organism& o, size_t tile, int most) {
+int World::wormBiteGain(const Organism& o, int hpRemoved) const {
+    const int share = int(int64_t(std::max(0, hpRemoved)) * Tune::BITE_MEAT_PERCENT / 100);
+    const int eff = Tune::meatEfficiency(o.genome.diet);
+    const int room = energyCapacity(o) - o.energy;
+    if (share <= 0 || eff <= 0 || room <= 0) return 0;
+    const int take = int(std::min<int64_t>(share, int64_t(room) * 100 / eff));
+    return int(int64_t(take) * eff / 100);
+}
+
+void World::applyBite(const Bite& b) {
+    Organism& a = orgs[b.attacker - 1];
+    Organism& v = orgs[b.victim - 1];
+    const int removed = std::min(b.damage, std::max(0, v.hp[0]));
+    if (removed <= 0) return;
+    v.hp[0] -= removed;                                     // health is energy: it moves [ledger]
+    ++bites;
+    hpBitten += uint64_t(removed);
+    const int share = int(int64_t(removed) * Tune::BITE_MEAT_PERCENT / 100);
+    const int eff = Tune::meatEfficiency(a.genome.diet);
+    const int room = energyCapacity(a) - a.energy;
+    const int take = (eff > 0 && room > 0) ? int(std::min<int64_t>(share, int64_t(room) * 100 / eff)) : 0;
+    const int gain = int(int64_t(take) * eff / 100);
+    a.energy += gain;
+    flows.outDigest += take - gain;
+    energyEaten += take;
+    meatEaten += take;
+    if (take > 0) a.lastAteTick = tick;
+    dropMeat(a.body.front(), removed - take);               // the rest, and what it had no room for, at its own head [meat]
+}
+
+World::TileBite World::planTileBite(const Organism& o, size_t tile, int most) const {
+    TileBite b;
     int room = energyCapacity(o) - o.energy;                 // digested energy that still fits
-    if (most <= 0 || room <= 0) return 0;
-    int taken = 0;
-    // Take from one source: as much as the mouth, the tile and the room allow; keep eff %, book the rest.
+    // Take from one source: as much as the mouth, the tile and the room allow; keep eff %.
     auto eat = [&](int64_t available, int eff) -> int {
         if (eff <= 0 || most <= 0 || room <= 0) return 0;
         const int64_t fits = int64_t(room) * 100 / eff;      // the most whose digested part fits the room
         const int take = int(std::min<int64_t>({ int64_t(most), available, fits }));
         if (take <= 0) return 0;
         const int gain = int(int64_t(take) * eff / 100);
-        o.energy += gain;
-        flows.outDigest += take - gain;
-        most -= take; room -= gain; taken += take;
+        most -= take; room -= gain; b.gain += gain;
         return take;
         };
-    auto eatMeat = [&] {
-        const int t = eat(grid.meat[tile], Tune::meatEfficiency(o.genome.diet));
-        grid.meat[tile] -= uint32_t(t);
-        meatEaten += t;
-        };
-    auto eatPlants = [&] {
-        const int t = eat(grid.food[tile], Tune::plantEfficiency(o.genome.diet));
-        grid.food[tile] = uint16_t(grid.food[tile] - t);
-        };
-    if (Tune::prefersMeat(o.genome.diet)) { eatMeat(); eatPlants(); }
-    else { eatPlants(); eatMeat(); }
+    const int pe = Tune::plantEfficiency(o.genome.diet), me = Tune::meatEfficiency(o.genome.diet);
+    if (Tune::prefersMeat(o.genome.diet)) { b.meat = eat(grid.meat[tile], me); b.plants = eat(grid.food[tile], pe); }
+    else { b.plants = eat(grid.food[tile], pe); b.meat = eat(grid.meat[tile], me); }
+    return b;
+}
+
+int World::takeBite(Organism& o, size_t tile, int most) {
+    const TileBite b = planTileBite(o, tile, most);
+    const int taken = b.plants + b.meat;
+    if (taken <= 0) return 0;
+    grid.food[tile] = uint16_t(grid.food[tile] - b.plants);
+    grid.meat[tile] -= uint32_t(b.meat);
+    o.energy += b.gain;
+    flows.outDigest += taken - b.gain;
     energyEaten += taken;
+    meatEaten += b.meat;
     return taken;
 }
 

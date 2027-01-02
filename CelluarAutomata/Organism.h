@@ -16,7 +16,7 @@
 enum class DeathCause : uint8_t {
     Alive = 0,      // not dead
     Starved,        // could not pay METABOLISM and its head's hp, spent on the debt, reached 0
-    Combat,         // head hp reached 0 from contest damage
+    Combat,         // head hp reached 0 from a bite (World::eatPhase)
     External,       // killed from outside the rules: tests, tools
 };
 
@@ -42,7 +42,7 @@ struct Organism {
                               // never heals or drains; returned to the ground when the segment is lost [ledger]
     bool tailless = false;    // has no tail segment: true from birth (a lone head) until its first growth, and again 
                               // after shedding (payFromHealth); always true for a single cell [body]. The next growth adds the tail.
-    int facing = 0;           // absolute direction of the last move, 0..5 [body]; random for a newborn
+    int facing = 0;           // absolute direction of its last move or lost contest, 0..5 [body]; random for a newborn
     int footing = 0;          // summed roughness (percent) of the tiles under its body, taken at ROLL and fixed for the
                               // tick, so every step of a tick costs the same (World::moveCost); 0 until its first ROLL
     bool alive = true;        // false once killed; the slot stays in World::orgs [ids]
@@ -84,13 +84,19 @@ struct Family {
 /**
  * @brief A proposed move produced by World::decide and consumed by World::step.
  *
- * @note An Intent is a request, not a result. Only the winner of each target
- *       cell is applied [targets]. A worm that is boxed in or chooses to stay makes
- *       no Intent.
+ * @note Only the winner of each target cell is applied [targets]; the losers 
+ *       turn to face it. A worm that is boxed in or chooses to stay makes no Intent.
  */
 struct Intent {
     uint32_t id;      // organism id (index + 1, [ids])
     int      rel;     // chosen direction relative to facing at decide time, 0..5 (never Genome::STAY)
     int      target;  // flat grid index of the cell it wants to enter (empty in this round's grid, [targets])
     float    score;   // contest strength if another worm wants the same cell
+};
+
+/** @brief One worm's bite of another worm's head, decided in World::eatPhase and applied with all the others. */
+struct Bite {
+    uint32_t attacker;   // organism id of the biter
+    uint32_t victim;     // organism id whose head is in the biter's facing cell
+    int      damage;     // hp it will remove (World::biteDamageOf, capped at the head's hp when decided)
 };
