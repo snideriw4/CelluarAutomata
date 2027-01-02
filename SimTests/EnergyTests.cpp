@@ -51,30 +51,35 @@ namespace th {
     // A. Eating
     // =================================================================================
 
-    /** 
-     *  The bite rule (a lone head, so biteFor == biteSize): a worm eats the smallest of its bite,
-     *  the food on its tile and its free room; a grazer (diet 0) digests plants fully, so eating only moves energy (tile -> worm), counted in energyEaten.
+    /**
+     *  The bite rule (a lone grazer head, so biteFor == biteSize): a worm takes the smallest of its bite, the food on
+     *  its tile and what its free room can hold once digested (room x 100 / plantEfficiency(0)); it keeps plantEfficiency(0) %
+     *  of what it takes (rounded down), the rest is booked to outDigest. energyEaten counts what left the tile.
      */
     static void testBiteRule(Stats& s) {
-        struct Case { const char* name; int bite, room, food, taken; };
+        struct Case { const char* name; int bite, room, food; };
         const Case cases[] = {
-            { "limited by biteSize",        5, 8, 50, 5 },
-            { "limited by the tile's food", 5, 8,  3, 3 },
-            { "limited by free room",       5, 2, 50, 2 },
-            { "a full worm eats nothing",   5, 0, 50, 0 },
-            { "a worm with bite 0",         0, 8, 50, 0 },
-            { "an empty tile",              5, 8,  0, 0 },
+            { "limited by biteSize",        5, 80, 50 },
+            { "limited by the tile's food", 5, 80,  3 },
+            { "limited by free room",      50,  2, 50 },
+            { "a full worm eats nothing",   5,  0, 50 },
+            { "a worm with bite 0",         0, 80, 50 },
+            { "an empty tile",              5, 80,  0 },
         };
+        const int pe = Tune::plantEfficiency(0.0f);
         std::string bad;
         for (const Case& c : cases) {
             World w = makeEater(c.bite, c.room, c.food);
+            const int taken = pe > 0 ? std::min({ c.bite, c.food, c.room * 100 / pe }) : 0;
+            const int gain = taken * pe / 100;
             const int before = w.orgs[0].energy;
             const int64_t total = w.totalEnergy();
             w.eatPhase();
-            if (w.orgs[0].energy != before + c.taken || w.grid.food[55] != c.food - c.taken || w.energyEaten != c.taken || w.totalEnergy() != total)
-                bad += std::string(c.name) + " (took " + std::to_string(w.orgs[0].energy - before) + ", expected " + std::to_string(c.taken) + "); ";
+            if (w.orgs[0].energy != before + gain || w.grid.food[55] != c.food - taken || w.energyEaten != taken
+                || w.flows.outDigest != taken - gain || w.totalEnergy() != total - (taken - gain))
+                bad += std::string(c.name) + " (gained " + std::to_string(w.orgs[0].energy - before) + ", expected " + std::to_string(gain) + "); ";
         }
-        check(s, bad.empty(), "a bite is min(biteSize, tile food, free room), moved from tile to worm and counted in energyEaten", bad);
+        check(s, bad.empty(), "a bite takes min(biteSize, tile food, what the room holds once digested), keeps plantEfficiency % of it, books the rest", bad);
     }
 
     /**
@@ -123,15 +128,16 @@ namespace th {
         }
         check(s, bad.empty(), "a bite eats the better-digested food first, keeps its efficiency %, and books the rest to outDigest", bad);
 
-        // The curves: full efficiency at each end, linear in between, and the grazer eats plants first.
-        bool curves = Tune::plantEfficiency(0.0f) == 100 && Tune::meatEfficiency(1.0f) == 100
-            && Tune::plantEfficiency(1.0f) == 100 - Tune::PLANT_LOSS && Tune::meatEfficiency(0.0f) == 100 - Tune::MEAT_LOSS;
+        // The curves: each food's best and worst at the ends, monotonic in between, and the grazer eats plants first.
+        bool curves = Tune::plantEfficiency(0.0f) == Tune::PLANT_EFF_BEST && Tune::meatEfficiency(1.0f) == Tune::MEAT_EFF_BEST
+            && Tune::plantEfficiency(1.0f) == Tune::PLANT_EFF_WORST && Tune::meatEfficiency(0.0f) == Tune::MEAT_EFF_WORST;
         for (int i = 1; i <= 100; ++i) {
             const float a = float(i - 1) / 100.0f, b = float(i) / 100.0f;
             curves = curves && Tune::plantEfficiency(b) <= Tune::plantEfficiency(a) && Tune::meatEfficiency(b) >= Tune::meatEfficiency(a);
         }
-        check(s, curves && (Tune::MEAT_LOSS == 0 || !Tune::prefersMeat(0.0f)) && Tune::prefersMeat(1.0f),
-            "plant efficiency falls and meat efficiency rises with diet, each 100% at its own end; diet 0 grazes, diet 1 eats meat first");
+        check(s, curves && (Tune::MEAT_EFF_WORST >= Tune::PLANT_EFF_BEST || !Tune::prefersMeat(0.0f))
+                 && (Tune::PLANT_EFF_WORST > Tune::MEAT_EFF_BEST || Tune::prefersMeat(1.0f)),
+            "plant efficiency falls and meat efficiency rises with diet between their ends; diet 0 grazes, diet 1 eats meat first");
     }
 
     /**
@@ -176,7 +182,7 @@ namespace th {
         const int bite = w.biteFor(w.orgs[0]);                     // a 3-segment body: more than the gene's 7
         w.eatPhase();
         check(s, w.grid.food[size_t(p)] == 50 - bite && w.grid.food[size_t(body[0])] == 50 && w.grid.food[size_t(body[1])] == 50
-            && w.orgs[0].energy == 1 + bite && w.grid.food[size_t(q)] == 60 && w.orgs[1].energy == 0 && w.validate().empty(),
+            && w.orgs[0].energy == 1 + bite * Tune::plantEfficiency(0.0f) / 100 && w.grid.food[size_t(q)] == 60 && w.orgs[1].energy == 0 && w.validate().empty(),
             "only the head's tile loses a bite, the body's tiles are untouched, and a dead worm eats nothing", w.validate());
     }
 
@@ -187,7 +193,8 @@ namespace th {
         const int upkeep = w.upkeepDue(o);                 // a newborn: the youth discount applies
         setEnergy(w, o, upkeep);                           // would starve if it had to pay first
         w.step();
-        check(s, o.alive && o.energy == upkeep + 10 - upkeep && o.lastAteTick == w.tick - 1,
+        const int gain = 10 * Tune::plantEfficiency(0.0f) / 100;     // the grazer keeps this much of its bite
+        check(s, o.alive && o.energy == upkeep + gain - upkeep && o.lastAteTick == w.tick - 1,
               "a worm on food eats one bite before paying upkeep, survives, and records the meal",
               "energy is " + std::to_string(o.energy));
     }

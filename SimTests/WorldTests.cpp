@@ -525,9 +525,10 @@ namespace th {
         setBudget(w, { 3 });
         w.moveRounds();
         const int bite = w.biteFor(w.orgs[0]), half = bite / 2;     // a 3-segment body bites more than the gene's 10
+        const int pe = Tune::plantEfficiency(0.0f);                  // each bite keeps this %, rounded down per bite
         w.eatPhase();
         check(s, w.grid.food[size_t(p)] == 30 && w.grid.food[size_t(path[0])] == 30 - half && w.grid.food[size_t(path[1])] == 30 - half
-            && w.grid.food[size_t(path[2])] == 30 - bite && w.orgs[0].energy == start + half + half + bite && w.orgs[0].lastAteTick == w.tick
+            && w.grid.food[size_t(path[2])] == 30 - bite && w.orgs[0].energy == start + 2 * (half * pe / 100) + bite * pe / 100 && w.orgs[0].lastAteTick == w.tick
             && w.validate().empty(),
               "two tiles passed give half a bite each, the final tile a full bite, the starting tile nothing; it counts as a meal", w.validate());
         const int64_t moveBefore = w.flows.outMove;
@@ -695,9 +696,11 @@ namespace th {
         Organism& a = w.orgs[0];
         setEnergy(w, a, w.energyCapacity(a) - 10);
         const int damage = w.biteDamageOf(a, w.orgs[1]);
+        const int eff = Tune::meatEfficiency(1.0f);
+        const int take = std::min(damage * Tune::BITE_MEAT_PERCENT / 100, 10 * 100 / eff);   // what 10 room holds once digested
         w.eatPhase();
-        check(s, w.bites == 1 && a.energy == w.energyCapacity(a) && int(w.grid.meat[size_t(a.body.front())]) == damage - 10
-                 && w.meatEaten == 10 && w.validate().empty(),
+        check(s, w.bites == 1 && a.energy == w.energyCapacity(a) - 10 + take * eff / 100 && int(w.grid.meat[size_t(a.body.front())]) == damage - take
+                 && w.meatEaten == take && w.validate().empty(),
               "an attacker with little room eats what fits; the rest of its share falls on its own tile", w.validate());
     }
 
